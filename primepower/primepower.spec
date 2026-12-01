@@ -58,15 +58,13 @@ Definition modulus : N := 1000000007.
     prime to [exponent] and multiply the results. If none of these integers is
     prime, including when [remaining] is zero, the product is one. *)
 Fixpoint prime_power_product_from (exponent start : N)
-  (remaining : nat)
-    : N :=
+  (remaining : nat) : N :=
   match remaining with
   | O => 1
   | S remaining' =>
       (if prime_dec (Z.of_N start) then start ^ exponent
         else 1)
-      * prime_power_product_from exponent (start + 1)
-        remaining'
+      * prime_power_product_from exponent (start + 1) remaining'
   end.
 
 (** The product of $p^{\mathit{exponent}}$ over primes $p$ from [low] through
@@ -92,11 +90,8 @@ Record valid_input (exponent low high : N) : Prop := {
     The output is the product of the specified power of every prime in the inclusive
     interval, modulo $10^9 + 7$. *)
 Definition primepower_spec
-  (exponent low high : N)
-  (output : N)
-  : Prop :=
-  output = prime_power_product exponent low high mod
-    modulus.
+  (exponent low high : N) (output : N) : Prop :=
+  output = prime_power_product exponent low high mod modulus.
 
 (** ** Complexity *)
 
@@ -129,14 +124,13 @@ Program primepower : uint -> uint -> uint -> uint.
     the program returns a represented [output] satisfying
     [primepower_spec]. *)
 Specification primepower_correct :
-  forall (exponent low high : N) (exponent_int low_int
-    high_int : uint),
+  forall (exponent low high : N) (exponent_int low_int high_int : uint),
   valid_input exponent low high ->
-  repr exponent_int exponent -> repr low_int low -> repr
-    high_int high ->
+  repr exponent_int exponent ->
+  repr low_int low ->
+  repr high_int high ->
   exists output : N,
-    repr (primepower exponent_int low_int high_int) output
-      /\
+    repr (primepower exponent_int low_int high_int) output /\
     primepower_spec exponent low high output.
 
 (** ** Complexity *)
@@ -148,11 +142,11 @@ Complexity primepower_cost for primepower.
 (** [@fold complexity bound] ... and runs in at most c1 * (R + 1) * (log2 R + log2 E + 1) + c2 steps of the cost model on a valid input, R the upper end of the range and E the exponent (the sieve up to R, then one modular exponentiation per prime), for two constants
     quantified before the inputs, on every valid input. [@requirement primepower_time_spec] *)
 Specification primepower_time : exists c1 c2 : nat,
-  forall (exponent low high : N) (exponent_int low_int
-  high_int : uint),
+  forall (exponent low high : N) (exponent_int low_int high_int : uint),
   valid_input exponent low high ->
-  repr exponent_int exponent -> repr low_int low -> repr
-  high_int high ->
+  repr exponent_int exponent ->
+  repr low_int low ->
+  repr high_int high ->
   primepower_time_spec c1 c2 (size high_int) (size exponent_int) (cost3 primepower_cost exponent_int low_int high_int).
 
 (** [@hide] The permitted kernel primitives and their

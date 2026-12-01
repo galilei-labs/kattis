@@ -30,11 +30,29 @@ impl Clone for ht {
   }
 }
 
+pub struct relationship<A: 'static> {
+  pub subject: A,
+  pub relationship_kind: relkind,
+  pub object: A,
+}
+
+impl<A: Clone + 'static> Clone for relationship<A> {
+  fn clone(&self) -> Self {
+    match self {
+      relationship { subject: __field0, relationship_kind: __field1, object: __field2 } => relationship { subject: Clone::clone(__field0), relationship_kind: Clone::clone(__field1), object: Clone::clone(__field2) },
+    }
+  }
+}
+
 #[derive(Clone, Copy)]
 pub enum relkind {
   IsA,
   HasA,
 }
+
+pub type relation_cell = relationship<rocq_string::RocqString>;
+
+pub type relation_array = Array<relationship<rocq_string::RocqString>>;
 
 pub type pstr = rocq_string::RocqString;
 
@@ -224,40 +242,106 @@ pub fn intern(st: Rc<ht>, s: rocq_string::RocqString) -> (Rc<ht>, Int63) {
   }
 }
 
+// Rocq: Isahasa.spec.Prelude.subject
+pub fn subject<A: Clone + 'static>(r: relationship<A>) -> A {
+  let r_subject_clone = Clone::clone(&r.subject);
+  std::mem::drop(r);
+  r_subject_clone
+}
+
+// Rocq: Isahasa.isahasa_implem.src_at
+// Variant: uncurried
+pub fn src_at_owned(xf: Array<relationship<rocq_string::RocqString>>, i: Int63) -> rocq_string::RocqString {
+  let xf_ref = &xf;
+  let tmp = xf_ref.get_cloned(i);
+  std::mem::drop(xf);
+  subject::<rocq_string::RocqString>(tmp)
+}
+
+// Rocq: Isahasa.isahasa_implem.src_at
+// Variant: borrowed, uncurried
+pub fn src_at(xf: &Array<relationship<rocq_string::RocqString>>, i: Int63) -> rocq_string::RocqString {
+  let i_1 = i;
+  subject::<rocq_string::RocqString>(xf.get_cloned(i_1))
+}
+
+// Rocq: Isahasa.spec.Prelude.object
+pub fn object<A: Clone + 'static>(r: relationship<A>) -> A {
+  let r_object_clone = Clone::clone(&r.object);
+  std::mem::drop(r);
+  r_object_clone
+}
+
+// Rocq: Isahasa.isahasa_implem.dst_at
+// Variant: uncurried
+pub fn dst_at_owned(xf: Array<relationship<rocq_string::RocqString>>, i: Int63) -> rocq_string::RocqString {
+  let xf_ref = &xf;
+  let tmp = xf_ref.get_cloned(i);
+  std::mem::drop(xf);
+  object::<rocq_string::RocqString>(tmp)
+}
+
+// Rocq: Isahasa.isahasa_implem.dst_at
+// Variant: borrowed, uncurried
+pub fn dst_at(xf: &Array<relationship<rocq_string::RocqString>>, i: Int63) -> rocq_string::RocqString {
+  let i_1 = i;
+  object::<rocq_string::RocqString>(xf.get_cloned(i_1))
+}
+
 // Rocq: Isahasa.isahasa_implem.iloop
 // Variant: uncurried
-pub fn iloop_1(xsrc: Array<rocq_string::RocqString>, xdst: Array<rocq_string::RocqString>, n: Int63, i: Int63, st: Rc<ht>, ia: Array<Int63>, ib: Array<Int63>) -> ((Rc<ht>, Array<Int63>), Array<Int63>) {
-  iloop(xsrc, xdst, n, i, st, ia, ib, ())
+pub fn iloop_1(xf: Array<relationship<rocq_string::RocqString>>, n: Int63, i: Int63, st: Rc<ht>, ia: Array<Int63>, ib: Array<Int63>) -> ((Rc<ht>, Array<Int63>), Array<Int63>) {
+  iloop(xf, n, i, st, ia, ib, ())
 }
 
 // Rocq: Isahasa.isahasa_implem.iloop (local: iloop)
 // Variant: uncurried, lifted
-pub fn iloop(xsrc: Array<rocq_string::RocqString>, xdst: Array<rocq_string::RocqString>, n: Int63, i: Int63, st: Rc<ht>, ia: Array<Int63>, ib: Array<Int63>, _H: ()) -> ((Rc<ht>, Array<Int63>), Array<Int63>) {
+pub fn iloop(xf: Array<relationship<rocq_string::RocqString>>, n: Int63, i: Int63, st: Rc<ht>, ia: Array<Int63>, ib: Array<Int63>, _H: ()) -> ((Rc<ht>, Array<Int63>), Array<Int63>) {
   let tmp = i < n;
   match bdec(tmp) {
     sumbool::left => {
-      let xsrc_ref = &xsrc;
-      let tmp_1 = xsrc_ref.get_cloned(i);
-      let tmp_2 = intern(st, tmp_1);
-      match tmp_2 {
-        (v30, v32) => {
-          let xdst_ref = &xdst;
-          let tmp_3 = xdst_ref.get_cloned(i);
-          let tmp_4 = intern(v30, tmp_3);
-          match tmp_4 {
-            (v45, v47) => {
-              iloop(xsrc, xdst, n, i + int63!(1), v45, ia.set(i, v32), ib.set(i, v47), ())
+      let xf_clone = Clone::clone(&xf);
+      let tmp_1 = intern(st, src_at_owned(xf_clone, i));
+      match tmp_1 {
+        (v32, v34) => {
+          let xf_clone_1 = Clone::clone(&xf);
+          let tmp_2 = intern(v32, dst_at_owned(xf_clone_1, i));
+          match tmp_2 {
+            (v50, v52) => {
+              iloop(xf, n, i + int63!(1), v50, ia.set(i, v34), ib.set(i, v52), ())
             },
           }
         },
       }
     },
     sumbool::right => {
-      std::mem::drop(xsrc);
-      std::mem::drop(xdst);
+      std::mem::drop(xf);
       ((st, ia), ib)
     },
   }
+}
+
+// Rocq: Isahasa.spec.Prelude.relationship_kind
+pub fn relationship_kind<A: 'static>(r: relationship<A>) -> relkind {
+  let r_relationship_kind_clone = Clone::clone(&r.relationship_kind);
+  std::mem::drop(r);
+  r_relationship_kind_clone
+}
+
+// Rocq: Isahasa.isahasa_implem.kind_at
+// Variant: uncurried
+pub fn kind_at_owned(xf: Array<relationship<rocq_string::RocqString>>, i: Int63) -> relkind {
+  let xf_ref = &xf;
+  let tmp = xf_ref.get_cloned(i);
+  std::mem::drop(xf);
+  relationship_kind::<rocq_string::RocqString>(tmp)
+}
+
+// Rocq: Isahasa.isahasa_implem.kind_at
+// Variant: borrowed, uncurried
+pub fn kind_at(xf: &Array<relationship<rocq_string::RocqString>>, i: Int63) -> relkind {
+  let i_1 = i;
+  relationship_kind::<rocq_string::RocqString>(xf.get_cloned(i_1))
 }
 
 // Rocq: Isahasa.isahasa_implem.setbit
@@ -270,33 +354,33 @@ pub fn setbit(T: Array<Int63>, W: Int63, u: Int63, v: Int63) -> Array<Int63> {
 
 // Rocq: Isahasa.isahasa_implem.eloop
 // Variant: uncurried
-pub fn eloop_1(xrs: Array<relkind>, ia: Array<Int63>, ib: Array<Int63>, k: Int63, W: Int63, n: Int63, l: Int63, T: Array<Int63>) -> Array<Int63> {
-  eloop(xrs, ia, ib, k, W, n, l, T, ())
+pub fn eloop_1(xf: Array<relationship<rocq_string::RocqString>>, ia: Array<Int63>, ib: Array<Int63>, k: Int63, W: Int63, n: Int63, l: Int63, T: Array<Int63>) -> Array<Int63> {
+  eloop(xf, ia, ib, k, W, n, l, T, ())
 }
 
 // Rocq: Isahasa.isahasa_implem.eloop (local: eloop)
 // Variant: uncurried, lifted
-pub fn eloop(xrs: Array<relkind>, ia: Array<Int63>, ib: Array<Int63>, k: Int63, W: Int63, n: Int63, l: Int63, T: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn eloop(xf: Array<relationship<rocq_string::RocqString>>, ia: Array<Int63>, ib: Array<Int63>, k: Int63, W: Int63, n: Int63, l: Int63, T: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = l < n;
   match bdec(tmp) {
     sumbool::left => {
       let a_1 = ia.get_cloned(l);
       let b_1 = ib.get_cloned(l);
-      let tmp_1 = xrs.get_cloned(l);
-      let T_ = match tmp_1 {
+      let xf_clone = Clone::clone(&xf);
+      let T_ = match kind_at_owned(xf_clone, l) {
         relkind::IsA => {
-          let tmp_2 = setbit(T, W, a_1, b_1);
-          setbit(tmp_2, W, a_1 + k, b_1 + k)
+          let tmp_1 = setbit(T, W, a_1, b_1);
+          setbit(tmp_1, W, a_1 + k, b_1 + k)
         },
         relkind::HasA => {
-          let tmp_3 = setbit(T, W, a_1, b_1 + k);
-          setbit(tmp_3, W, a_1 + k, b_1 + k)
+          let tmp_2 = setbit(T, W, a_1, b_1 + k);
+          setbit(tmp_2, W, a_1 + k, b_1 + k)
         },
       };
-      eloop(xrs, ia, ib, k, W, n, l + int63!(1), T_, ())
+      eloop(xf, ia, ib, k, W, n, l + int63!(1), T_, ())
     },
     sumbool::right => {
-      std::mem::drop(xrs);
+      std::mem::drop(xf);
       std::mem::drop(ia);
       std::mem::drop(ib);
       T
@@ -450,42 +534,41 @@ pub fn answer(st: Rc<ht>, T: Array<Int63>, W: Int63, k: Int63, s1: rocq_string::
 
 // Rocq: Isahasa.isahasa_implem.isahasa_impl
 // Variant: uncurried
-pub fn isahasa_impl(xsrc: Array<rocq_string::RocqString>, xrs: Array<relkind>, xdst: Array<rocq_string::RocqString>, xqsrc: Array<rocq_string::RocqString>, xqrs: Array<relkind>, xqdst: Array<rocq_string::RocqString>) -> Array<bool> {
-  let n = xsrc.length();
+pub fn isahasa_impl(xf: Array<relationship<rocq_string::RocqString>>, xq: Array<relationship<rocq_string::RocqString>>) -> Array<bool> {
+  let n = xf.length();
   let cap = n + n;
   let tmp = rocq_string::StringPayload::from_static(b"");
   let st0 = Rc::new(ht { hkeys: Array::<rocq_string::RocqString>::make(cap, rocq_string::RocqString::from_payload(tmp)), hnxt: Array::<Int63>::make(cap, int63!(0)), hhead: Array::<Int63>::make(int63!(1024), int63!(0)), hcnt: int63!(0) });
   let tmp_1 = Array::<Int63>::make(n, int63!(0));
   let tmp_2 = Array::<Int63>::make(n, int63!(0));
-  let tmp_3 = iloop_1(xsrc, xdst, n, int63!(0), st0, tmp_1, tmp_2);
+  let xf_clone = Clone::clone(&xf);
+  let tmp_3 = iloop_1(xf_clone, n, int63!(0), st0, tmp_1, tmp_2);
   match tmp_3 {
-    (v83, v85) => {
-      match v83 {
-        (v88, v90) => {
-          let ia = &v88;
+    (v78, v80) => {
+      match v78 {
+        (v83, v85) => {
+          let ia = &v83;
           let k = hcnt(ia);
           let N = k + k;
           let W = (N + int63!(62)) / int63!(63);
           let tmp_4 = N * W;
-          let T0 = eloop_1(xrs, v90, v85, k, W, n, int63!(0), Array::<Int63>::make(tmp_4, int63!(0)));
+          let T0 = eloop_1(xf, v85, v80, k, W, n, int63!(0), Array::<Int63>::make(tmp_4, int63!(0)));
           let T = fw_outer_1(T0, N, W, int63!(0));
-          let m = xqsrc.length();
+          let m = xq.length();
           let callback: Rc<dyn Fn(Int63) -> bool> = Rc::new({
-            let __anf_capture_181 = xqsrc;
-            let __anf_capture_187 = v88;
-            let __anf_capture_191 = W;
-            let __anf_capture_193 = k;
+            let __anf_capture_172 = xq;
+            let __anf_capture_174 = v83;
+            let __anf_capture_178 = W;
+            let __anf_capture_180 = k;
             move |j: Int63| -> bool {
-              let xqsrc = &__anf_capture_181;
-              let xqdst = &xqdst;
-              let xqrs = &xqrs;
-              let ia = &__anf_capture_187;
+              let xq = &__anf_capture_172;
+              let ia = &__anf_capture_174;
               let T = &T;
-              let W = &__anf_capture_191;
-              let k = &__anf_capture_193;
-              let tmp_5 = xqsrc.get_cloned(j);
-              let tmp_6 = xqdst.get_cloned(j);
-              let tmp_7 = xqrs.get_cloned(j);
+              let W = &__anf_capture_178;
+              let k = &__anf_capture_180;
+              let tmp_5 = src_at(xq, j);
+              let tmp_6 = dst_at(xq, j);
+              let tmp_7 = kind_at(xq, j);
               let ia_clone = Rc::clone(ia);
               let T_clone = Clone::clone(T);
               let W_clone = Clone::clone(W);

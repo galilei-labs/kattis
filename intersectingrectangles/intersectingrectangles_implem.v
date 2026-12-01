@@ -5,15 +5,15 @@
    Code.  One AVL tree type [tree] (key, value, height: three ints; keys
    compared as signed integers) serves twice.
    - The event queue.  Rectangle i gives two events: its left side at
-     x = x1.[i] (value i) and its right side at x = x2.[i] (value n + i).
+     x = (left_of rects.[i]) (value i) and its right side at x = (right_of rects.[i]) (value n + i).
      The 2n events are inserted into an AVL tree keyed by x, and the sweep
      is an in-order traversal of that tree: a tree sort, O(n log n) in the
      worst case (all x values are distinct, so no key collides).
    - The sweep-line status: the y values of the horizontal edges crossed
      by the sweep line, an AVL tree keyed by y (value unused).
    At a left event of rectangle i, the status is queried for a key
-   strictly between y1.[i] and y2.[i] (the left side of i crosses a
-   horizontal edge), then y1.[i], y2.[i] are inserted; at a right event
+   strictly between (bottom_of rects.[i]) and (top_of rects.[i]) (the left side of i crosses a
+   horizontal edge), then (bottom_of rects.[i]), (top_of rects.[i]) are inserted; at a right event
    they are removed, then the status is queried the same way.  The sweep
    stops at the first crossing.  All operations are O(log n).
 
@@ -29,7 +29,7 @@
 From Intersectingrectangles.spec Require Import Prelude.
 From StdGalilei Require Import repr.
 From Stdlib Require Import ZArith NArith List Uint63 PArray ZifyUint63 Lia Zwf.
-From Stdlib Require Import Reals Sorted.
+From Stdlib Require Import Reals Sorted Permutation.
 From Stdlib Require Sint63.
 From KattisLib Require Import Cost.
 Import ListNotations.
@@ -55,6 +55,8 @@ Definition bdec (b : bool) : {b = true} + {b = false} :=
   end.
 Elpi complexity sumbool.
 Elpi complexity bdec.
+Elpi complexity fst.
+Elpi complexity snd.
 
 Definition gap (m j : int) : Z := ((φ m) - (φ j))%Z.
 
@@ -179,22 +181,22 @@ Arguments between_cost : simpl never.
 (* ------------------------------------------------------------------ *)
 
 (* Events of rectangles i, i+1, ..., n-1 into the event tree. *)
-Fixpoint build (x1 x2 : array sint) (n i : int) (t : tree)
+Fixpoint build (rects : array (rectangle sint)) (n i : int) (t : tree)
     (H : Acc (Zwf 0) (gap n i)) {struct H} : tree :=
   match bdec (i <? n) with
   | left Hi =>
-      build x1 x2 n (i + 1) (insert x2.[i] (n + i) (insert x1.[i] i t))
+      build rects n (i + 1) (insert (right_of rects.[i]) (n + i) (insert (left_of rects.[i]) i t))
         (Acc_inv H (dec_step n i Hi))
   | right _ => t
   end.
 Elpi complexity build.
 Arguments build_cost : simpl never.
 
-Lemma build_eq : forall x1 x2 n i t H,
-  build x1 x2 n i t H =
+Lemma build_eq : forall rects n i t H,
+  build rects n i t H =
   match bdec (i <? n) with
   | left Hi =>
-      build x1 x2 n (i + 1) (insert x2.[i] (n + i) (insert x1.[i] i t))
+      build rects n (i + 1) (insert (right_of rects.[i]) (n + i) (insert (left_of rects.[i]) i t))
         (Acc_inv H (dec_step n i Hi))
   | right _ => t
   end.
@@ -202,42 +204,42 @@ Proof. intros. destruct H. reflexivity. Qed.
 
 (* One event: v < n is the left side of rectangle v, v >= n the right
    side of rectangle v - n.  None: a crossing was found. *)
-Definition step (n : int) (y1 y2 : array sint) (v : int) (s : tree)
+Definition step (n : int) (rects : array (rectangle sint)) (v : int) (s : tree)
     : option tree :=
   if v <? n then
-    let lo := y1.[v] in
-    let hi := y2.[v] in
+    let lo := (bottom_of rects.[v]) in
+    let hi := (top_of rects.[v]) in
     if between lo hi s then None else Some (insert hi 0 (insert lo 0 s))
   else
     let i := v - n in
-    let lo := y1.[i] in
-    let hi := y2.[i] in
+    let lo := (bottom_of rects.[i]) in
+    let hi := (top_of rects.[i]) in
     let s' := remove hi (remove lo s) in
     if between lo hi s' then None else Some s'.
 Elpi complexity step.
 Arguments step_cost : simpl never.
 
 (* In-order traversal of the event tree, threading the status. *)
-Fixpoint sweep (n : int) (y1 y2 : array sint) (t s : tree) : option tree :=
+Fixpoint sweep (n : int) (rects : array (rectangle sint)) (t s : tree) : option tree :=
   match t with
   | Leaf => Some s
   | Node l _ v r _ =>
-      match sweep n y1 y2 l s with
+      match sweep n rects l s with
       | None => None
       | Some s1 =>
-          match step n y1 y2 v s1 with
+          match step n rects v s1 with
           | None => None
-          | Some s2 => sweep n y1 y2 r s2
+          | Some s2 => sweep n rects r s2
           end
       end
   end.
 Elpi complexity sweep.
 Arguments sweep_cost : simpl never.
 
-Definition intersecting_rectangles_impl (x1 y1 x2 y2 : array sint) : bool :=
-  let n := PArray.length x1 in
-  let ev := build x1 x2 n 0 Leaf (Zwf_well_founded 0 (gap n 0)) in
-  match sweep n y1 y2 ev Leaf with
+Definition intersecting_rectangles_impl (rects : array (rectangle sint)) : bool :=
+  let n := PArray.length rects in
+  let ev := build rects n 0 Leaf (Zwf_well_founded 0 (gap n 0)) in
+  match sweep n rects ev Leaf with
   | None => true
   | Some _ => false
   end.
@@ -485,34 +487,34 @@ Qed.
 (* Prop side: the sweep as a list traversal                            *)
 (* ------------------------------------------------------------------ *)
 
-Fixpoint sweepL (n : int) (y1 y2 : array sint) (E : list (int * int)) (s : tree)
+Fixpoint sweepL (n : int) (rects : array (rectangle sint)) (E : list (int * int)) (s : tree)
     : option tree :=
   match E with
   | [] => Some s
   | (_, v) :: E' =>
-      match step n y1 y2 v s with
+      match step n rects v s with
       | None => None
-      | Some s' => sweepL n y1 y2 E' s'
+      | Some s' => sweepL n rects E' s'
       end
   end.
 
-Lemma sweepL_app : forall n y1 y2 A B s,
-  sweepL n y1 y2 (A ++ B) s =
-  match sweepL n y1 y2 A s with
+Lemma sweepL_app : forall n rects A B s,
+  sweepL n rects (A ++ B) s =
+  match sweepL n rects A s with
   | None => None
-  | Some s' => sweepL n y1 y2 B s'
+  | Some s' => sweepL n rects B s'
   end.
 Proof.
-  intros n y1 y2 A. induction A as [| [k v] A IH]; intros B s; [reflexivity|].
-  simpl. destruct (step n y1 y2 v s); [apply IH | reflexivity].
+  intros n rects A. induction A as [| [k v] A IH]; intros B s; [reflexivity|].
+  simpl. destruct (step n rects v s); [apply IH | reflexivity].
 Qed.
 
-Lemma sweep_elems : forall n y1 y2 t s,
-  sweep n y1 y2 t s = sweepL n y1 y2 (elems t) s.
+Lemma sweep_elems : forall n rects t s,
+  sweep n rects t s = sweepL n rects (elems t) s.
 Proof.
-  intros n y1 y2 t. induction t as [| l IHl k v r IHr h]; intros s; [reflexivity|].
-  simpl. rewrite sweepL_app, <- IHl. destruct (sweep n y1 y2 l s); [|reflexivity].
-  simpl. destruct (step n y1 y2 v t); [apply IHr | reflexivity].
+  intros n rects t. induction t as [| l IHl k v r IHr h]; intros s; [reflexivity|].
+  simpl. rewrite sweepL_app, <- IHl. destruct (sweep n rects l s); [|reflexivity].
+  simpl. destruct (step n rects v t); [apply IHr | reflexivity].
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -521,12 +523,12 @@ Qed.
 
 Section Sweep.
 
-Variables (n : int) (ax1 ay1 ax2 ay2 : array sint).
+Variables (n : int) (rects : array (rectangle sint)).
 
-Definition X1 (j : int) : Z := Sint63.to_Z ax1.[j].
-Definition X2 (j : int) : Z := Sint63.to_Z ax2.[j].
-Definition Y1 (j : int) : Z := Sint63.to_Z ay1.[j].
-Definition Y2 (j : int) : Z := Sint63.to_Z ay2.[j].
+Definition X1 (j : int) : Z := Sint63.to_Z (left_of rects.[j]).
+Definition X2 (j : int) : Z := Sint63.to_Z (right_of rects.[j]).
+Definition Y1 (j : int) : Z := Sint63.to_Z (bottom_of rects.[j]).
+Definition Y2 (j : int) : Z := Sint63.to_Z (top_of rects.[j]).
 
 Hypothesis Hn : ((φ n) <= 100000)%Z.
 Hypothesis Hxo : forall j, ((φ j) < (φ n))%Z -> (X1 j < X2 j)%Z.
@@ -538,8 +540,8 @@ Hypothesis Hyd : forall i j, ((φ i) < (φ n))%Z -> ((φ j) < (φ n))%Z -> i <> 
   Y1 i <> Y1 j /\ Y2 i <> Y2 j.
 Hypothesis Hyd12 : forall i j, ((φ i) < (φ n))%Z -> ((φ j) < (φ n))%Z -> Y1 i <> Y2 j.
 
-Definition ev1 (j : int) : int * int := (ax1.[j], j).
-Definition ev2 (j : int) : int * int := (ax2.[j], n + j).
+Definition ev1 (j : int) : int * int := ((left_of rects.[j]), j).
+Definition ev2 (j : int) : int * int := ((right_of rects.[j]), n + j).
 
 Definition is_event (p : int * int) : Prop :=
   exists j, ((φ j) < (φ n))%Z /\ (p = ev1 j \/ p = ev2 j).
@@ -612,7 +614,7 @@ Proof. reflexivity. Qed.
 Lemma sweepL_correct : forall E,
   StronglySorted ltk E -> (forall p, In p E <-> is_event p) ->
   forall R P s, E = P ++ R -> status_ok P s ->
-  (sweepL n ay1 ay2 R s = None <-> exists p, In p R /\ cond p).
+  (sweepL n rects R s = None <-> exists p, In p R /\ cond p).
 Proof.
   intros E HE Hev R. induction R as [| p R IH]; intros P s HPR [Hs Hk].
   - simpl. split; [discriminate | intros (p & [] & _)].
@@ -636,7 +638,7 @@ Proof.
       simpl. unfold step.
       replace (i <? n) with true by (symmetry; apply ltb_spec; exact Hi).
       pose proof (Hxo i Hi). pose proof (Hyo i Hi).
-      assert (Hq : between ay1.[i] ay2.[i] s = true <-> cond (ev1 i)).
+      assert (Hq : between (bottom_of rects.[i]) (top_of rects.[i]) s = true <-> cond (ev1 i)).
       { rewrite between_spec by exact Hs. unfold cond. simpl snd.
         rewrite rect_left by exact Hi. rewrite kz_ev1. split.
         - intros (q & Hq & Hb). assert (Ka : active P (kz q)) by (apply Hk; exists q; auto).
@@ -652,19 +654,19 @@ Proof.
             destruct (Z_lt_dec (Y1 i) (Y1 j)); [left | right]; reflexivity. }
           apply Hk in Ka. destruct Ka as (q & Hq & Eq). exists q. split; [exact Hq|].
           rewrite Eq. unfold Y1, Y2 in *.
-          destruct (Z_lt_dec (Sint63.to_Z ay1.[i]) (Sint63.to_Z ay1.[j])); lia. }
-      destruct (between ay1.[i] ay2.[i] s) eqn:Eb.
+          destruct (Z_lt_dec (Sint63.to_Z (bottom_of rects.[i])) (Sint63.to_Z (bottom_of rects.[j]))); lia. }
+      destruct (between (bottom_of rects.[i]) (top_of rects.[i]) s) eqn:Eb.
       * split; [intros _|reflexivity]. exists (ev1 i). split; [left; reflexivity|].
         apply Hq. reflexivity.
       * assert (Hnc : ~ cond (ev1 i)) by (rewrite <- Hq; discriminate).
-        assert (Hlo : forall q, In q (elems s) -> kz q <> Sint63.to_Z ay1.[i]).
+        assert (Hlo : forall q, In q (elems s) -> kz q <> Sint63.to_Z (bottom_of rects.[i])).
         { intros q Hin Eq. assert (Ka : active P (kz q)) by (apply Hk; exists q; auto).
           destruct Ka as (j & Hj & H1 & _ & H3). rewrite Hd1 in H1 by exact Hj.
           destruct (int_eq_dec i j) as [<- | Nij]; [lia|].
           pose proof (Hyd i j Hi Hj Nij). pose proof (Hyd12 i j Hi Hj).
           unfold Y1, Y2 in *. lia. }
-        assert (Hhi : forall q, In q (elems (insert ay1.[i] 0 s)) ->
-                      kz q <> Sint63.to_Z ay2.[i]).
+        assert (Hhi : forall q, In q (elems (insert (bottom_of rects.[i]) 0 s)) ->
+                      kz q <> Sint63.to_Z (top_of rects.[i])).
         { intros q Hin. apply insert_in in Hin; [|exact Hlo].
           destruct Hin as [-> | Hin]; [unfold kz, Y1, Y2 in *; simpl; lia|].
           intros Eq. assert (Ka : active P (kz q)) by (apply Hk; exists q; auto).
@@ -710,10 +712,10 @@ Proof.
                  apply insert_in; [exact Hlo|]. right. exact Hin.
               ** apply ev1_inj in H1. subst j.
                  destruct H3 as [-> | ->].
-                 --- exists (ay1.[i], 0). split; [|reflexivity].
+                 --- exists ((bottom_of rects.[i]), 0). split; [|reflexivity].
                      apply insert_in; [exact Hhi|]. right.
                      apply insert_in; [exact Hlo|]. left. reflexivity.
-                 --- exists (ay2.[i], 0). split; [|reflexivity].
+                 --- exists ((top_of rects.[i]), 0). split; [|reflexivity].
                      apply insert_in; [exact Hhi|]. left. reflexivity.
     + (* right side of rectangle i *)
       rewrite kz_ev2 in Hd1, Hd2.
@@ -723,9 +725,9 @@ Proof.
         by (symmetry; apply Bool.not_true_iff_false; rewrite ltb_spec; lia).
       replace (n + i - n) with i by (apply to_Z_inj; sia).
       pose proof (Hxo i Hi) as Oxi. pose proof (Hyo i Hi) as Oyi.
-      destruct (remove_spec ay1.[i] s Hs) as [S1 I1].
-      destruct (remove_spec ay2.[i] _ S1) as [S2 I2].
-      set (s' := remove ay2.[i] (remove ay1.[i] s)) in *.
+      destruct (remove_spec (bottom_of rects.[i]) s Hs) as [S1 I1].
+      destruct (remove_spec (top_of rects.[i]) _ S1) as [S2 I2].
+      set (s' := remove (top_of rects.[i]) (remove (bottom_of rects.[i]) s)) in *.
       assert (Hk' : forall y, keys_of s' y <->
                     active P y /\ y <> Y1 i /\ y <> Y2 i).
       { intros y. rewrite <- Hk. unfold keys_of. split.
@@ -734,7 +736,7 @@ Proof.
           split; [exists q; auto | split; assumption].
         - intros ((q & Hin & Eq) & N1 & N2). exists q. split; [|exact Eq].
           apply I2. split; [apply I1; split; [exact Hin|]|]; unfold Y1, Y2 in *; lia. }
-      assert (Hq : between ay1.[i] ay2.[i] s' = true <-> cond (ev2 i)).
+      assert (Hq : between (bottom_of rects.[i]) (top_of rects.[i]) s' = true <-> cond (ev2 i)).
       { rewrite between_spec by exact S2. unfold cond. simpl snd.
         rewrite rect_right by exact Hi. rewrite kz_ev2. split.
         - intros (q & Hq & Hb). assert (Ka : keys_of s' (kz q)) by (exists q; auto).
@@ -756,7 +758,7 @@ Proof.
             unfold y. destruct (Z_lt_dec (Y1 i) (Y1 j)); [left | right]; reflexivity. }
           destruct Ka as (q & Hq & Eq). exists q. split; [exact Hq|].
           rewrite Eq. exact Hyb. }
-      destruct (between ay1.[i] ay2.[i] s') eqn:Eb.
+      destruct (between (bottom_of rects.[i]) (top_of rects.[i]) s') eqn:Eb.
       * split; [intros _|reflexivity]. exists (ev2 i). split; [left; reflexivity|].
         apply Hq. reflexivity.
       * assert (Hnc : ~ cond (ev2 i)) by (rewrite <- Hq; discriminate).
@@ -788,7 +790,7 @@ Definition crossM (i j : int) : Prop :=
 
 Lemma sweep_result : forall t,
   sorted t -> (forall p, In p (elems t) <-> is_event p) ->
-  sweep n ay1 ay2 t Leaf = None <->
+  sweep n rects t Leaf = None <->
   exists i j, ((φ i) < (φ n))%Z /\ ((φ j) < (φ n))%Z /\ crossM i j.
 Proof.
   intros t Ht Hev. rewrite sweep_elems.
@@ -797,9 +799,11 @@ Proof.
     + intros (p & Hin & (j & Hj & Hx & Hy)). apply Hev in Hin.
       destruct Hin as (i & Hi & [-> | ->]).
       * simpl snd in Hy. rewrite rect_left in Hy by exact Hi.
-        exists i, j. repeat split; auto.
+        exists i, j. split; [exact Hi|]. split; [exact Hj|].
+        split; [left; exact Hx|exact Hy].
       * simpl snd in Hy. rewrite rect_right in Hy by exact Hi.
-        exists i, j. repeat split; auto.
+        exists i, j. split; [exact Hi|]. split; [exact Hj|].
+        split; [right; exact Hx|exact Hy].
     + intros (i & j & Hi & Hj & [[Hx | Hx] Hy]).
       * exists (ev1 i). split; [apply Hev; exists i; auto|].
         exists j. simpl snd. rewrite rect_left by exact Hi. auto.
@@ -814,8 +818,8 @@ Lemma build_spec : forall z i t H,
   gap n i = z -> ((φ i) <= (φ n))%Z -> sorted t ->
   (forall p, In p (elems t) <->
      exists j, ((φ j) < (φ i))%Z /\ (p = ev1 j \/ p = ev2 j)) ->
-  sorted (build ax1 ax2 n i t H) /\
-  forall p, In p (elems (build ax1 ax2 n i t H)) <-> is_event p.
+  sorted (build rects n i t H) /\
+  forall p, In p (elems (build rects n i t H)) <-> is_event p.
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i t H Hz Hin Hs Ht. rewrite build_eq.
@@ -824,19 +828,19 @@ Proof.
     pose proof (to_Z_bounded i) as Bi.
     assert (Hi1 : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
     pose proof (Hxo i Hi').
-    assert (H1 : forall p, In p (elems t) -> kz p <> Sint63.to_Z ax1.[i]).
+    assert (H1 : forall p, In p (elems t) -> kz p <> Sint63.to_Z (left_of rects.[i])).
     { intros p Hp. apply Ht in Hp as (j & Hj & [-> | ->]).
       - rewrite kz_ev1. assert (Nij : j <> i) by (intros ->; lia).
-        apply (Hxd j i ltac:(lia) Hi' Nij).
-      - rewrite kz_ev2. intros E. apply (Hxd12 i j Hi' ltac:(lia)). symmetry. exact E. }
-    assert (H2 : forall p, In p (elems (insert ax1.[i] i t)) ->
-                 kz p <> Sint63.to_Z ax2.[i]).
+        exact (proj1 (Hxd j i (Z.lt_trans _ _ _ Hj Hi') Hi' Nij)).
+      - rewrite kz_ev2. intros E. apply (Hxd12 i j Hi' (Z.lt_trans _ _ _ Hj Hi')). symmetry. exact E. }
+    assert (H2 : forall p, In p (elems (insert (left_of rects.[i]) i t)) ->
+                 kz p <> Sint63.to_Z (right_of rects.[i])).
     { intros p Hp. apply insert_in in Hp; [|exact H1].
       destruct Hp as [-> | Hp]; [unfold kz, X1, X2 in *; simpl; lia|].
       apply Ht in Hp as (j & Hj & [-> | ->]).
-      - rewrite kz_ev1. apply (Hxd12 j i ltac:(lia) Hi').
+      - rewrite kz_ev1. apply (Hxd12 j i (Z.lt_trans _ _ _ Hj Hi') Hi').
       - rewrite kz_ev2. assert (Nij : j <> i) by (intros ->; lia).
-        apply (Hxd j i ltac:(lia) Hi' Nij). }
+        exact (proj2 (Hxd j i (Z.lt_trans _ _ _ Hj Hi') Hi' Nij)). }
     eapply IH; [ | reflexivity | lia | | ].
     + rewrite <- Hz. apply dec_step. exact Hi.
     + apply insert_sorted; [apply insert_sorted; assumption | exact H2].
@@ -858,8 +862,8 @@ Proof.
 Qed.
 
 Lemma impl_iff :
-  match sweep n ay1 ay2
-          (build ax1 ax2 n 0 Leaf (Zwf_well_founded 0 (gap n 0))) Leaf with
+  match sweep n rects
+          (build rects n 0 Leaf (Zwf_well_founded 0 (gap n 0))) Leaf with
   | None => true
   | Some _ => false
   end = true <->
@@ -873,7 +877,7 @@ Proof.
                     pose proof (to_Z_bounded j); lia]))
     as [Hs Hev].
   rewrite <- (sweep_result _ Hs Hev).
-  destruct (sweep n ay1 ay2 _ Leaf); split; congruence.
+  destruct (sweep n rects _ Leaf); split; congruence.
 Qed.
 
 End Sweep.
@@ -881,6 +885,40 @@ End Sweep.
 (* ------------------------------------------------------------------ *)
 (* Geometry: two boundaries meet iff a side crosses a side             *)
 (* ------------------------------------------------------------------ *)
+
+(** The integer coordinate at zero-based rectangle index [i] in [column], or zero
+    beyond the end. *)
+Definition entry (column : list Z) (i : N) : Z :=
+  nth (N.to_nat i) column 0%Z.
+(** The coordinate at index [i] in [column], embedded in the real numbers. *)
+Definition coord (column : list Z) (i : N) : R :=
+  IZR (entry column i).
+
+(** The point [(point_x, point_y)] lies in the closed rectangle at index [i]
+    and on at least one of its four sides. *)
+Definition column_boundary
+  (lefts bottoms rights tops : list Z) (i : N)
+    (point_x point_y : R) : Prop :=
+  (coord lefts i <= point_x <= coord rights i)%R /\
+  (coord bottoms i <= point_y <= coord tops i)%R /\
+  (point_x = coord lefts i \/ point_x = coord rights i \/
+   point_y = coord bottoms i \/ point_y = coord tops i).
+
+(** The boundaries of rectangles [i] and [j] have a common point. *)
+Definition column_intersect
+  (lefts bottoms rights tops : list Z) (i j : N)
+    : Prop :=
+  exists point_x point_y : R,
+    column_boundary lefts bottoms rights tops i point_x point_y
+      /\
+    column_boundary lefts bottoms rights tops j point_x point_y.
+
+(** The boundaries of some two distinct input rectangles have a common point. *)
+Definition column_intersections
+  (lefts bottoms rights tops : list Z)
+    : Prop :=
+  exists i j : N, (i < j < len lefts)%N /\
+    column_intersect lefts bottoms rights tops i j.
 
 Section Geometry.
 
@@ -904,11 +942,11 @@ Hypothesis Hyd12 : forall i j, (i < len x1)%N -> (j < len x1)%N ->
   entry y1 i <> entry y2 j.
 
 Lemma intersect_sym : forall i j,
-  intersect x1 y1 x2 y2 i j -> intersect x1 y1 x2 y2 j i.
+  column_intersect x1 y1 x2 y2 i j -> column_intersect x1 y1 x2 y2 j i.
 Proof. intros i j (p & q & H1 & H2). exists p, q. split; assumption. Qed.
 
 Lemma cross_intersect : forall i j, (i < len x1)%N -> (j < len x1)%N ->
-  crossN i j -> intersect x1 y1 x2 y2 i j.
+  crossN i j -> column_intersect x1 y1 x2 y2 i j.
 Proof.
   intros i j Hi Hj [Hx Hy]. pose proof (Hxo i Hi). pose proof (Hyo j Hj).
   pose (c := if Z_lt_dec (entry x1 j) (entry x1 i) then
@@ -925,7 +963,7 @@ Proof.
       [destruct (Z_lt_dec (entry y1 j) (entry y2 i))|]; lia. }
   assert (Hxi : (entry x1 i <= entry x2 i)%Z) by lia.
   assert (Hyj : (entry y1 j <= entry y2 j)%Z) by lia.
-  exists (IZR c), (IZR d). unfold on_boundary, coord.
+  exists (IZR c), (IZR d). unfold column_boundary, coord.
   destruct Hc as [Hc1 Hc2]. destruct Hd as [Hd1 Hd2].
   split; split; [| split | | split].
   - split; apply IZR_le; lia.
@@ -937,7 +975,7 @@ Proof.
 Qed.
 
 Lemma intersect_cross : forall i j, (i < len x1)%N -> (j < len x1)%N -> i <> j ->
-  intersect x1 y1 x2 y2 i j -> crossN i j \/ crossN j i.
+  column_intersect x1 y1 x2 y2 i j -> crossN i j \/ crossN j i.
 Proof.
   intros i j Hi Hj Nij (p & q & (Hpi & Hqi & Si) & (Hpj & Hqj & Sj)).
   pose proof (Hxo i Hi). pose proof (Hxo j Hj).
@@ -958,7 +996,7 @@ Proof.
 Qed.
 
 Lemma geometry :
-  some_pair_intersects x1 y1 x2 y2 <->
+  column_intersections x1 y1 x2 y2 <->
   exists i j, (i < len x1)%N /\ (j < len x1)%N /\ crossN i j.
 Proof.
   split.
@@ -982,21 +1020,18 @@ End Geometry.
 (* From the machine arrays to the math lists                           *)
 (* ------------------------------------------------------------------ *)
 
-Lemma repr_get : forall (x : array sint) (a : list Z), repr x a ->
-  forall i : int, ((φ i) < Z.of_nat (List.length a))%Z ->
-  Sint63.to_Z x.[i] = entry a (Z.to_N (φ i)).
+Lemma repr_get (rects : array (rectangle sint)) (rectangles : list (rectangle Z)) :
+  repr rects rectangles -> forall i : int, ((φ i) < Z.of_nat (List.length rectangles))%Z ->
+  exists r, nth_error rectangles (Z.to_nat (φ i)) = Some r /\ repr rects.[i] r.
 Proof.
-  intros x a [Hl Hc] i Hi.
-  destruct (Hc (Z.to_nat (φ i)) ltac:(lia)) as (m & Hm & Hr).
-  unfold repr, repr_sint in Hr.
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded i); lia).
-  rewrite of_to_Z in Hr. rewrite Hr.
-  unfold entry. rewrite Z_N_nat. symmetry. apply nth_error_nth. exact Hm.
+  intros [_ Hc] i Hi. pose proof (to_Z_bounded i).
+  destruct (Hc (Z.to_nat (φ i)) ltac:(lia)) as (r & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia. exists r; split; assumption.
 Qed.
 
-Lemma repr_length : forall (x : array sint) (a : list Z), repr x a ->
-  (φ (PArray.length x)) = Z.of_nat (List.length a).
-Proof. intros x a [Hl _]. symmetry. exact Hl. Qed.
+Lemma repr_length (rects : array (rectangle sint)) (rectangles : list (rectangle Z)) :
+  repr rects rectangles -> (φ (PArray.length rects)) = Z.of_nat (List.length rectangles).
+Proof. intros [Hl _]. symmetry. exact Hl. Qed.
 
 Lemma nodup_parts : forall l1 l2 : list Z,
   NoDup (l1 ++ l2) -> List.length l2 = List.length l1 ->
@@ -1027,48 +1062,112 @@ Proof.
   intro p. discriminate (proj2 H p).
 Qed.
 
-Lemma intersecting_rectangles_impl_correct :
-  forall (x1 y1 x2 y2 : list Z) (ax1 ay1 ax2 ay2 : array sint),
-  valid_input x1 y1 x2 y2 ->
-  repr ax1 x1 -> repr ay1 y1 -> repr ax2 x2 -> repr ay2 y2 ->
-  exists b : bool,
-    repr (intersecting_rectangles_impl ax1 ay1 ax2 ay2) b /\
-    intersecting_rectangles_spec x1 y1 x2 y2 b.
+Lemma coordinates_nodup (f g : rectangle Z -> Z) rectangles :
+  NoDup (flat_map (fun r => [f r; g r]) rectangles) ->
+  NoDup (map f rectangles ++ map g rectangles).
 Proof.
-  intros x1 y1 x2 y2 ax1 ay1 ax2 ay2 Hv Rx1 Ry1 Rx2 Ry2.
-  destruct Hv as [Hn Ly1 Lx2 Ly2 _ _ _ _ Hxo Hyo Hxd Hyd].
-  unfold len in Hn, Ly1, Lx2, Ly2.
-  pose proof (repr_length _ _ Rx1) as Ln.
-  set (n := PArray.length ax1) in *.
-  assert (Lx2' : List.length x2 = List.length x1) by lia.
-  assert (Ly1' : List.length y1 = List.length x1) by lia.
-  assert (Ly2' : List.length y2 = List.length x1) by lia.
+  assert (P : Permutation (flat_map (fun r => [f r; g r]) rectangles)
+                         (map f rectangles ++ map g rectangles)).
+  { induction rectangles as [|r rs IH]; [constructor|]. cbn.
+    apply perm_skip. eapply Permutation_trans; [apply perm_skip; exact IH|].
+    apply Permutation_middle. }
+  exact (Permutation_NoDup P).
+Qed.
+
+Lemma boundary_fields rectangles k r : nth_error rectangles (N.to_nat k) = Some r ->
+  forall x y, column_boundary (map left_of rectangles) (map bottom_of rectangles)
+     (map right_of rectangles) (map top_of rectangles) k x y <-> on_boundary r x y.
+Proof.
+  intros E x y. unfold column_boundary, coord, entry, on_boundary. cbv zeta.
+  repeat match goal with |- context [nth (N.to_nat k) (map ?f rectangles) _] =>
+    let M := fresh in pose proof (f_equal (option_map f) E) as M;
+    rewrite <- nth_error_map in M; rewrite (nth_error_nth _ _ _ M); clear M end.
+  reflexivity.
+Qed.
+
+Lemma intersection_fields rectangles :
+  column_intersections (map left_of rectangles) (map bottom_of rectangles)
+    (map right_of rectangles) (map top_of rectangles) <-> some_pair_intersects rectangles.
+Proof.
+  unfold column_intersections, column_intersect, some_pair_intersects, intersect, len.
+  rewrite length_map. split.
+  - intros (i & j & [Bij Bj] & x & y & Hi & Hj).
+    assert (I : (N.to_nat i < List.length rectangles)%nat) by lia.
+    assert (J : (N.to_nat j < List.length rectangles)%nat) by lia.
+    destruct (nth_error rectangles (N.to_nat i)) as [r|] eqn:E1; [|apply nth_error_Some in I; contradiction].
+    destruct (nth_error rectangles (N.to_nat j)) as [s|] eqn:E2; [|apply nth_error_Some in J; contradiction].
+    exists (N.to_nat i), (N.to_nat j), r, s. split; [lia|]. split; [exact E1|]. split; [exact E2|].
+    exists x, y. split; [exact (proj1 (boundary_fields rectangles i r E1 x y) Hi)|
+      exact (proj1 (boundary_fields rectangles j s E2 x y) Hj)].
+  - intros (i & j & r & s & L & Ei & Ej & x & y & Hi & Hj).
+    exists (N.of_nat i), (N.of_nat j). split.
+    + assert (B : (j < List.length rectangles)%nat).
+      { apply nth_error_Some. intro E. discriminate (eq_trans (eq_sym Ej) E). }
+      lia.
+    + assert (E1 : nth_error rectangles (N.to_nat (N.of_nat i)) = Some r) by now rewrite Nat2N.id.
+      assert (E2 : nth_error rectangles (N.to_nat (N.of_nat j)) = Some s) by now rewrite Nat2N.id.
+      exists x, y. split; [exact (proj2 (boundary_fields rectangles _ _ E1 x y) Hi)|
+        exact (proj2 (boundary_fields rectangles _ _ E2 x y) Hj)].
+Qed.
+
+Lemma intersecting_rectangles_impl_correct :
+  forall (rectangles : list (rectangle Z)) (rects : array (rectangle sint)),
+    valid_input rectangles -> repr rects rectangles ->
+    exists b : bool,
+      repr (intersecting_rectangles_impl rects) b /\ intersecting_rectangles_spec rectangles b.
+Proof.
+  intros rectangles rects Hv Hr.
+  destruct Hv as [Hn Bounds Hxd Hyd].
+  apply coordinates_nodup in Hxd. apply coordinates_nodup in Hyd.
+  set (x1 := map left_of rectangles) in *.
+  set (y1 := map bottom_of rectangles) in *.
+  set (x2 := map right_of rectangles) in *.
+  set (y2 := map top_of rectangles) in *.
+  unfold len in Hn.
+  pose proof (repr_length _ _ Hr) as Lr.
+  assert (Ln : φ (PArray.length rects) = Z.of_nat (List.length x1)) by (unfold x1; now rewrite length_map).
+  set (n := PArray.length rects) in *.
+  assert (Lx2' : List.length x2 = List.length x1) by (unfold x2, x1; now rewrite !length_map).
+  assert (Ly1' : List.length y1 = List.length x1) by (unfold y1, x1; now rewrite !length_map).
+  assert (Ly2' : List.length y2 = List.length x1) by (unfold y2, x1; now rewrite !length_map).
+  assert (Orders : forall k, (k < len x1)%N -> entry x1 k < entry x2 k /\ entry y1 k < entry y2 k).
+  { intros k Hk. unfold len, x1 in Hk. rewrite length_map in Hk.
+    rewrite Forall_forall in Bounds.
+    specialize (Bounds _ (nth_In rectangles (Rectangle 0 0 0 0)%Z (n := N.to_nat k) ltac:(lia))).
+    unfold entry, x1, x2, y1, y2.
+    rewrite (map_nth left_of rectangles (Rectangle 0 0 0 0)%Z), (map_nth right_of rectangles (Rectangle 0 0 0 0)%Z),
+      (map_nth bottom_of rectangles (Rectangle 0 0 0 0)%Z), (map_nth top_of rectangles (Rectangle 0 0 0 0)%Z). lia. }
   destruct (nodup_parts x1 x2 Hxd Lx2') as [Dx Dx12].
   destruct (nodup_parts y1 y2 Hyd ltac:(lia)) as [Dy Dy12].
   unfold len in Dy, Dy12. rewrite Ly1' in Dy, Dy12.
   (* reading the four arrays *)
   assert (G : forall j : int, ((φ j) < (φ n))%Z ->
-     X1 ax1 j = entry x1 (Z.to_N (φ j)) /\ X2 ax2 j = entry x2 (Z.to_N (φ j)) /\
-     Y1 ay1 j = entry y1 (Z.to_N (φ j)) /\ Y2 ay2 j = entry y2 (Z.to_N (φ j))).
-  { intros j Hj. unfold X1, X2, Y1, Y2.
-    split; [|split; [|split]];
-      [exact (repr_get _ _ Rx1 j ltac:(lia)) | exact (repr_get _ _ Rx2 j ltac:(lia))
-      |exact (repr_get _ _ Ry1 j ltac:(lia)) | exact (repr_get _ _ Ry2 j ltac:(lia))]. }
+     X1 rects j = entry x1 (Z.to_N (φ j)) /\ X2 rects j = entry x2 (Z.to_N (φ j)) /\
+     Y1 rects j = entry y1 (Z.to_N (φ j)) /\ Y2 rects j = entry y2 (Z.to_N (φ j))).
+  { intros j Hj. unfold X1, X2, Y1, Y2, entry. rewrite Z_N_nat.
+    destruct (repr_get rects rectangles Hr j ltac:(lia)) as [r [E R]].
+    unfold x1, x2, y1, y2.
+    repeat match goal with |- context [nth _ (map ?f rectangles) _] =>
+      let L := fresh in pose proof (nth_error_map f (Z.to_nat (φ j)) rectangles) as L;
+      rewrite E in L; rewrite (nth_error_nth _ _ _ L); clear L end.
+    exact (conj (proj1 R) (conj (proj1 (proj2 (proj2 R)))
+      (conj (proj1 (proj2 R)) (proj2 (proj2 (proj2 R)))))). }
   assert (Bj : forall j : int, ((φ j) < (φ n))%Z -> (Z.to_N (φ j) < len x1)%N).
   { intros j Hj. unfold len. lia. }
   assert (Inj : forall i j : int, i <> j -> Z.to_N (φ i) <> Z.to_N (φ j)).
   { intros i j Nij E. apply Nij. apply to_Z_inj.
     pose proof (to_Z_bounded i). pose proof (to_Z_bounded j). lia. }
-  exists (intersecting_rectangles_impl ax1 ay1 ax2 ay2).
+  exists (intersecting_rectangles_impl rects).
   split; [reflexivity|].
   unfold intersecting_rectangles_spec, intersecting_rectangles_impl.
-  fold n.
-  unshelve refine (iff_trans (impl_iff n ax1 ay1 ax2 ay2 _ _ _ _ _ _ _) _).
-  - lia.
+  rewrite <- intersection_fields. fold n. fold x1 y1 x2 y2.
+  unshelve refine (iff_trans (impl_iff n rects _ _ _ _ _ _ _) _).
+  - change (φ n <= 100000)%Z. rewrite Lr, <- nat_N_Z.
+    exact (proj1 (N2Z.inj_le _ _) (proj2 Hn)).
   - intros j Hj. destruct (G j Hj) as (A1 & A2 & _ & _). rewrite A1, A2.
-    apply Hxo. auto.
+    apply (proj1 (Orders _ (Bj _ Hj))).
   - intros j Hj. destruct (G j Hj) as (_ & _ & A3 & A4). rewrite A3, A4.
-    apply Hyo. auto.
+    apply (proj2 (Orders _ (Bj _ Hj))).
   - intros i j Hi Hj Nij.
     destruct (G i Hi) as (A1 & A2 & _ & _). destruct (G j Hj) as (B1 & B2 & _ & _).
     rewrite A1, A2, B1, B2. apply Dx; auto.
@@ -1102,8 +1201,8 @@ Proof.
         exists ii, jj. split; [lia|]. split; [lia|].
         unfold crossM. rewrite A1, A2, A3, A4, B1, B2, B3, B4.
         split; assumption.
-    + intros i Hi. apply Hxo. exact Hi.
-    + intros i Hi. apply Hyo. exact Hi.
+    + intros i Hi. exact (proj1 (Orders i Hi)).
+    + intros i Hi. exact (proj2 (Orders i Hi)).
     + exact Dx.
     + exact Dx12.
     + exact Dy.
@@ -1115,17 +1214,15 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Definition intersecting_rectangles :
-  array sint -> array sint -> array sint -> array sint -> bool :=
+  array (rectangle sint) -> bool :=
   intersecting_rectangles_impl.
 Elpi complexity intersecting_rectangles.
 
 Definition intersecting_rectangles_correct :
-  forall (x1 y1 x2 y2 : list Z) (ax1 ay1 ax2 ay2 : array sint),
-  valid_input x1 y1 x2 y2 ->
-  repr ax1 x1 -> repr ay1 y1 -> repr ax2 x2 -> repr ay2 y2 ->
-  exists b : bool,
-    repr (intersecting_rectangles ax1 ay1 ax2 ay2) b /\
-    intersecting_rectangles_spec x1 y1 x2 y2 b
+  forall (rectangles : list (rectangle Z)) (rects : array (rectangle sint)),
+    valid_input rectangles -> repr rects rectangles ->
+    exists b : bool,
+      repr (intersecting_rectangles rects) b /\ intersecting_rectangles_spec rectangles b
   := intersecting_rectangles_impl_correct.
 
 (* ------------------------------------------------------------------ *)
@@ -1597,8 +1694,11 @@ Qed.
 Lemma good_insert k v t M : avl t -> (S (tsize t) <= M)%nat -> (Z.of_nat M < 2 ^ 50)%Z ->
   avl (insert k v t) /\ (tsize (insert k v t) <= S (tsize t))%nat.
 Proof.
-  intros A H HM. pose proof (depth_tsize t).
-  destruct (insert_avl k v t A ltac:(lia)) as [A' _]. split; [exact A'|]. apply tsize_insert.
+  intros A H HM.
+  assert (B : (Z.of_nat (depth t) <= Z.of_nat M)%Z).
+  { apply Nat2Z.inj_le. pose proof (depth_tsize t). lia. }
+  assert (C : (Z.of_nat (depth t) < HBnd - 1)%Z) by lia.
+  destruct (insert_avl k v t A C) as [A' _]. split; [exact A'|]. apply tsize_insert.
 Qed.
 
 Lemma good_remove k t M : avl t -> (tsize t <= M)%nat -> (Z.of_nat M < 2 ^ 50)%Z ->
@@ -1608,9 +1708,9 @@ Proof.
   destruct (remove_avl k t A ltac:(lia)) as [A' _]. split; [exact A'|]. apply tsize_remove.
 Qed.
 
-Lemma step_time n nC y1 y1C y2 y2C v vC s sC M :
+Lemma step_time n nC rects rectsC v vC s sC M :
   avl s -> (tsize s + 2 <= M)%nat -> (Z.of_nat M < 2 ^ 50)%Z ->
-  (cost (extract (extract (extract (extract (step_cost stepsCM n nC) y1 y1C) y2 y2C) v vC) s sC)
+  (cost (extract (extract (extract (step_cost stepsCM n nC) rects rectsC) v vC) s sC)
     <= Dm M * 1000 + 5000)%nat.
 Proof.
   intros A HS HM.
@@ -1623,36 +1723,42 @@ Proof.
   { intros a b. destruct (good_remove b s M A ltac:(lia) HM) as [A1 S1].
     destruct (good_remove a (remove b s) M A1 ltac:(lia) HM) as [A2 S2]. apply depth_Dm; [exact A2 | lia]. }
   set (D := Dm M) in *. clearbody D.
-  unfold step_cost. rhs. cost_simpl. bnd.
-  pose proof (D1 y1.[v]). pose proof (D2 y1.[v - n]). pose proof (D3 y2.[v - n] y1.[v - n]).
+  unfold step_cost, bottom_of_cost, top_of_cost. rhs. cost_simpl.
+  set (pC := array_elems rectsC v) in *.
+  set (qC := array_elems rectsC (v - n)) in *.
+  set (p := rects.[v]) in *; set (q := rects.[v - n]) in *.
+  clearbody pC qC p q.
+  destruct pC as [pl plC pb pbC p3 p3C p4 p4C],
+    qC as [ql qlC qb qbC q3 q3C q4 q4C]. cost_simpl. bnd.
+  pose proof (D1 pb). pose proof (D2 qb). pose proof (D3 q4 qb).
   split_all. all: lia.
 Qed.
 
-Lemma step_good n y1 y2 v s s' M :
+Lemma step_good n rects v s s' M :
   avl s -> (tsize s + 2 <= M)%nat -> (Z.of_nat M < 2 ^ 50)%Z ->
-  step n y1 y2 v s = Some s' -> avl s' /\ (tsize s' <= tsize s + 2)%nat.
+  step n rects v s = Some s' -> avl s' /\ (tsize s' <= tsize s + 2)%nat.
 Proof.
   intros A HS HM E. unfold step in E.
   destruct (v <? n).
   - destruct (between _ _ s); [discriminate|]. injection E as <-.
-    destruct (good_insert y1.[v] 0 s M A ltac:(lia) HM) as [A1 S1].
-    destruct (good_insert y2.[v] 0 _ M A1 ltac:(lia) HM) as [A2 S2]. split; [exact A2 | lia].
+    destruct (good_insert (bottom_of rects.[v]) 0 s M A ltac:(lia) HM) as [A1 S1].
+    destruct (good_insert (top_of rects.[v]) 0 _ M A1 ltac:(lia) HM) as [A2 S2]. split; [exact A2 | lia].
   - destruct (between _ _ _); [discriminate|]. injection E as <-.
-    destruct (good_remove y1.[v - n] s M A ltac:(lia) HM) as [A1 S1].
-    destruct (good_remove y2.[v - n] _ M A1 ltac:(lia) HM) as [A2 S2]. split; [exact A2 | lia].
+    destruct (good_remove (bottom_of rects.[v - n]) s M A ltac:(lia) HM) as [A1 S1].
+    destruct (good_remove (top_of rects.[v - n]) _ M A1 ltac:(lia) HM) as [A2 S2]. split; [exact A2 | lia].
 Qed.
 
-Lemma sweep_good n y1 y2 t : forall s s' M,
+Lemma sweep_good n rects t : forall s s' M,
   avl s -> (tsize s + 2 * tsize t <= M)%nat -> (Z.of_nat M < 2 ^ 50)%Z ->
-  sweep n y1 y2 t s = Some s' -> avl s' /\ (tsize s' <= tsize s + 2 * tsize t)%nat.
+  sweep n rects t s = Some s' -> avl s' /\ (tsize s' <= tsize s + 2 * tsize t)%nat.
 Proof.
   induction t as [|l IHl k v r IHr h]; intros s s' M A HS HM E; simpl in E.
   - injection E as <-. split; [exact A | lia].
   - simpl tsize in HS.
-    destruct (sweep n y1 y2 l s) as [s1|] eqn:E1; [|discriminate].
+    destruct (sweep n rects l s) as [s1|] eqn:E1; [|discriminate].
     destruct (IHl s s1 M A ltac:(lia) HM E1) as [A1 S1].
-    destruct (step n y1 y2 v s1) as [s2|] eqn:E2; [|discriminate].
-    destruct (step_good n y1 y2 v s1 s2 M A1 ltac:(lia) HM E2) as [A2 S2].
+    destruct (step n rects v s1) as [s2|] eqn:E2; [|discriminate].
+    destruct (step_good n rects v s1 s2 M A1 ltac:(lia) HM E2) as [A2 S2].
     destruct (IHr s2 s' M A2 ltac:(lia) HM E) as [A3 S3].
     split; [exact A3|]. simpl tsize. lia.
 Qed.
@@ -1661,31 +1767,31 @@ Definition swF (CM : costMonoid) := ltac:(
   let b := eval unfold sweep_cost in (sweep_cost CM) in
   match b with context [?F] => is_fix F; exact F end).
 
-Lemma sweep_cost_eq n nC y1 y1C y2 y2C t tC :
-  extract (extract (extract (sweep_cost stepsCM n nC) y1 y1C) y2 y2C) t tC = swF stepsCM n nC y1 y1C y2 y2C t tC.
+Lemma sweep_cost_eq n nC rects rectsC t tC :
+  extract (extract (sweep_cost stepsCM n nC) rects rectsC) t tC = swF stepsCM n nC rects rectsC t tC.
 Proof. reflexivity. Qed.
 
-Lemma swF_time n nC y1 y1C y2 y2C M t tC : forall s sC,
+Lemma swF_time n nC rects rectsC M t tC : forall s sC,
   avl s -> (tsize s + 2 * tsize t <= M)%nat -> (Z.of_nat M < 2 ^ 50)%Z ->
-  (cost (swF stepsCM n nC y1 y1C y2 y2C t tC) + cost (extract (swF stepsCM n nC y1 y1C y2 y2C t tC) s sC)
+  (cost (swF stepsCM n nC rects rectsC t tC) + cost (extract (swF stepsCM n nC rects rectsC t tC) s sC)
     <= tsize t * ((Dm M + 6) * 1000) + 10)%nat.
 Proof.
   induction tC as [|l lC IHl k kC v vC r rC IHr h hC]; intros s sC A HS HM; rhs; cost_simpl.
   - lia.
   - simpl tsize in HS, ER.
     pose proof (IHl s sC A ltac:(lia) HM) as Hl. cost_align Hl. revert Hl.
-    generalize (cost (swF stepsCM n nC y1 y1C y2 y2C l lC)), (cost (extract (swF stepsCM n nC y1 y1C y2 y2C l lC) s sC)).
+    generalize (cost (swF stepsCM n nC rects rectsC l lC)), (cost (extract (swF stepsCM n nC rects rectsC l lC) s sC)).
     intros c1 c2 Hl.
-    cost_destruct_witness (sweep n y1 y2 l s) as [s1 s1C|] eqn:E1; cost_simpl; [|lia].
-    destruct (sweep_good n y1 y2 l s s1 M A ltac:(lia) HM E1) as [A1 S1].
+    cost_destruct_witness (sweep n rects l s) as [s1 s1C|] eqn:E1; cost_simpl; [|lia].
+    destruct (sweep_good n rects l s s1 M A ltac:(lia) HM E1) as [A1 S1].
     bnd.
-    match goal with |- context [@cost ?T (extract (extract (extract (extract (step_cost stepsCM n nC) y1 y1C) y2 y2C) v vC) s1 ?w)] =>
-      pose proof (step_time n nC y1 y1C y2 y2C v vC s1 w M A1 ltac:(lia) HM) as Hs; cost_align Hs;
-      gen_cost T (extract (extract (extract (extract (step_cost stepsCM n nC) y1 y1C) y2 y2C) v vC) s1 w) Hs end.
-    cost_destruct_witness (step n y1 y2 v s1) as [s2 s2C|] eqn:E2; cost_simpl; [|nia].
-    destruct (step_good n y1 y2 v s1 s2 M A1 ltac:(lia) HM E2) as [A2 S2].
+    match goal with |- context [@cost ?T (extract (extract (extract (step_cost stepsCM n nC) rects rectsC) v vC) s1 ?w)] =>
+      pose proof (step_time n nC rects rectsC v vC s1 w M A1 ltac:(lia) HM) as Hs; cost_align Hs;
+      gen_cost T (extract (extract (extract (step_cost stepsCM n nC) rects rectsC) v vC) s1 w) Hs end.
+    cost_destruct_witness (step n rects v s1) as [s2 s2C|] eqn:E2; cost_simpl; [|nia].
+    destruct (step_good n rects v s1 s2 M A1 ltac:(lia) HM E2) as [A2 S2].
     pose proof (IHr s2 s2C A2 ltac:(lia) HM) as Hr. cost_align Hr. revert Hr.
-    generalize (cost (swF stepsCM n nC y1 y1C y2 y2C r rC)), (cost (extract (swF stepsCM n nC y1 y1C y2 y2C r rC) s2 s2C)).
+    generalize (cost (swF stepsCM n nC rects rectsC r rC)), (cost (extract (swF stepsCM n nC rects rectsC r rC) s2 s2C)).
     intros c3 c4 Hr. subst RR.
     assert (n0 + 100 <= (Dm M + 6) * 1000)%nat by lia.
     set (K := ((Dm M + 6) * 1000)%nat) in *. clearbody K. nia.
@@ -1693,10 +1799,10 @@ Qed.
 
 
 (* ---- T5.v ---- *)
-Lemma build_good x1 x2 n k : forall i t H,
+Lemma build_good rects n k : forall i t H,
   (Z.to_nat (gap n i) <= k)%nat -> avl t -> (tsize t <= 2 * Z.to_nat (φ i))%nat ->
   (φ i <= φ n)%Z -> (φ n <= 100000)%Z ->
-  avl (build x1 x2 n i t H) /\ (tsize (build x1 x2 n i t H) <= 2 * Z.to_nat (φ n))%nat.
+  avl (build rects n i t H) /\ (tsize (build rects n i t H) <= 2 * Z.to_nat (φ n))%nat.
 Proof.
   induction k as [|k IH]; intros i t H Hk A Ht Hi Hn; rewrite build_eq;
     destruct (bdec (i <? n)) as [Hlt|Hge].
@@ -1705,8 +1811,8 @@ Proof.
     split; [exact A|]. lia.
   - pose proof (proj1 (Uint63.ltb_spec _ _) Hlt) as Hlt'.
     assert (Ei : φ (i + 1) = (φ i + 1)%Z) by (rewrite add_spec; change (φ 1) with 1%Z; rewrite Z.mod_small; [lia|]; rewrite wB_val; lia).
-    destruct (good_insert x1.[i] i t (2 * Z.to_nat (φ n)) A ltac:(lia) ltac:(lia)) as [A1 S1].
-    destruct (good_insert x2.[i] (n + i) _ (2 * Z.to_nat (φ n)) A1 ltac:(lia) ltac:(lia)) as [A2 S2].
+    destruct (good_insert (left_of rects.[i]) i t (2 * Z.to_nat (φ n)) A ltac:(lia) ltac:(lia)) as [A1 S1].
+    destruct (good_insert (right_of rects.[i]) (n + i) _ (2 * Z.to_nat (φ n)) A1 ltac:(lia) ltac:(lia)) as [A2 S2].
     apply IH; auto; unfold gap in *; lia.
   - assert (~ (φ i < φ n)%Z) by (rewrite <- Uint63.ltb_spec; congruence).
     split; [exact A|]. lia.
@@ -1716,15 +1822,15 @@ Definition bF (CM : costMonoid) := ltac:(
   let b := eval unfold build_cost in (build_cost CM) in
   match b with context [?F] => is_fix F; exact F end).
 
-Lemma build_cost_eq x1 x1C x2 x2C n nC i iC t tC H HC :
-  extract (extract (extract (extract (extract (build_cost stepsCM x1 x1C) x2 x2C) n nC) i iC) t tC) H HC
-  = bF stepsCM x1 x1C x2 x2C n nC i iC t tC H HC.
+Lemma build_cost_eq rects rectsC n nC i iC t tC H HC :
+  extract (extract (extract (extract (build_cost stepsCM rects rectsC) n nC) i iC) t tC) H HC
+  = bF stepsCM rects rectsC n nC i iC t tC H HC.
 Proof. reflexivity. Qed.
 
-Lemma bF_time x1 x1C x2 x2C n nC k : forall i iC t tC H HC,
+Lemma bF_time rects rectsC n nC k : forall i iC t tC H HC,
   (Z.to_nat (gap n i) <= k)%nat -> avl t -> (tsize t <= 2 * Z.to_nat (φ i))%nat ->
   (φ i <= φ n)%Z -> (φ n <= 100000)%Z ->
-  (cost (bF stepsCM x1 x1C x2 x2C n nC i iC t tC H HC) <= k * ((Dm (2 * Z.to_nat (φ n)) + 2) * 1000) + 10)%nat.
+  (cost (bF stepsCM rects rectsC n nC i iC t tC H HC) <= k * ((Dm (2 * Z.to_nat (φ n)) + 2) * 1000) + 10)%nat.
 Proof.
   induction k as [|k IH]; intros i iC t tC [g] HC Hk A Ht Hi Hn; rhs; cost_simpl;
     pose proof (bdec_time (i <? n) (bool_w (i <? n))) as HBd; cost_align HBd;
@@ -1733,15 +1839,19 @@ Proof.
   - lia.
   - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt'.
     assert (Ei : φ (i + 1) = (φ i + 1)%Z) by (rewrite add_spec; change (φ 1) with 1%Z; rewrite Z.mod_small; [lia|]; rewrite wB_val; lia).
-    set (M := (2 * Z.to_nat (φ n))%nat) in *.
-    destruct (good_insert x1.[i] i t M A ltac:(lia) ltac:(lia)) as [A1 S1].
-    destruct (good_insert x2.[i] (n + i) _ M A1 ltac:(lia) ltac:(lia)) as [A2 S2].
+     set (M := (2 * Z.to_nat (φ n))%nat) in *.
+     unfold left_of_cost, right_of_cost.
+     set (pC := array_elems rectsC i) in *; set (p := rects.[i]) in *.
+     clearbody pC p.
+     destruct pC as [pl plC pb pbC pr prC p4 p4C]. cost_simpl.
+     destruct (good_insert pl i t M A ltac:(lia) ltac:(lia)) as [A1 S1].
+     destruct (good_insert pr (n + i) _ M A1 ltac:(lia) ltac:(lia)) as [A2 S2].
     assert (D0 : (depth t <= Dm M)%nat) by (apply depth_Dm; [exact A | lia]).
-    assert (D1 : (depth (insert x1.[i] i t) <= Dm M)%nat) by (apply depth_Dm; [exact A1 | lia]).
+     assert (D1 : (depth (insert pl i t) <= Dm M)%nat) by (apply depth_Dm; [exact A1 | lia]).
     bnd.
-    match goal with |- context [@cost ?T (bF stepsCM x1 x1C x2 x2C n nC (i + 1) ?w ?t' ?wt ?h ?e)] =>
+    match goal with |- context [@cost ?T (bF stepsCM rects rectsC n nC (i + 1) ?w ?t' ?wt ?h ?e)] =>
       pose proof (IH (i + 1) w t' wt h e ltac:(unfold gap in *; lia) A2 ltac:(lia) ltac:(lia) Hn) as HI; cost_align HI;
-      gen_cost T (bF stepsCM x1 x1C x2 x2C n nC (i + 1) w t' wt h e) HI end.
+      gen_cost T (bF stepsCM rects rectsC n nC (i + 1) w t' wt h e) HI end.
     subst RR. set (D := Dm M) in *. clearbody D. nia.
   - lia.
 Qed.
@@ -1750,33 +1860,30 @@ Qed.
 (* ---- T6.v ---- *)
 Ltac gen_hyp H := match type of H with (@cost ?T ?m <= _)%nat => gen_cost T m H end.
 
-Lemma impl_time x1 x1C y1 y1C x2 x2C y2 y2C :
-  (1 <= φ (PArray.length x1) <= 100000)%Z ->
-  (cost (intersecting_rectangles_impl_cost stepsCM x1 x1C) +
-   cost (extract (intersecting_rectangles_impl_cost stepsCM x1 x1C) y1 y1C) +
-   cost (extract (extract (intersecting_rectangles_impl_cost stepsCM x1 x1C) y1 y1C) x2 x2C) +
-   cost (extract (extract (extract (intersecting_rectangles_impl_cost stepsCM x1 x1C) y1 y1C) x2 x2C) y2 y2C)
-   <= (Z.to_nat (φ (PArray.length x1)) + 1) * (Nat.log2 (Z.to_nat (φ (PArray.length x1))) + 1) * (60 * 1000) + 100)%nat.
+Lemma impl_time rects rectsC :
+  (1 <= φ (PArray.length rects) <= 100000)%Z ->
+  (cost (intersecting_rectangles_impl_cost stepsCM rects rectsC)
+   <= (Z.to_nat (φ (PArray.length rects)) + 1) * (Nat.log2 (Z.to_nat (φ (PArray.length rects))) + 1) * (60 * 1000) + 100)%nat.
 Proof.
   intros Hn. unfold intersecting_rectangles_impl_cost. rhs. cost_simpl. bnd.
-  set (n := PArray.length x1) in *.
+  set (n := PArray.length rects) in *.
   set (N := Z.to_nat (φ n)) in *.
-  pose proof (bF_time x1 x1C x2 x2C n (int_val stepsCM n) N 0 (int_val stepsCM 0) Leaf (Leaf_cost stepsCM)
+  pose proof (bF_time rects rectsC n (int_val stepsCM n) N 0 (int_val stepsCM 0) Leaf (Leaf_cost stepsCM)
      (Zwf_well_founded 0 (gap n 0)) erased_I ltac:(unfold gap, N; change (φ 0) with 0%Z; lia) I
      ltac:(simpl; lia) ltac:(change (φ 0) with 0%Z; lia) ltac:(lia)) as HBb.
   rewrite <- build_cost_eq in HBb. cost_align HBb.
   gen_hyp HBb.
-  set (ev := build x1 x2 n 0 Leaf (Zwf_well_founded 0 (gap n 0))) in *.
-  destruct (build_good x1 x2 n N 0 Leaf (Zwf_well_founded 0 (gap n 0)) ltac:(unfold gap, N; change (φ 0) with 0%Z; lia) I
+  set (ev := build rects n 0 Leaf (Zwf_well_founded 0 (gap n 0))) in *.
+  destruct (build_good rects n N 0 Leaf (Zwf_well_founded 0 (gap n 0)) ltac:(unfold gap, N; change (φ 0) with 0%Z; lia) I
      ltac:(simpl; lia) ltac:(change (φ 0) with 0%Z; lia) ltac:(lia)) as [Aev Sev].
   fold ev in Aev, Sev.
-  match goal with |- context [extract (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) y1 y1C) y2 y2C) ev ?W] =>
-    pose proof (swF_time n (int_val stepsCM n) y1 y1C y2 y2C (4 * N) ev W Leaf (Leaf_cost stepsCM) I ltac:(simpl; lia) ltac:(lia)) as HS;
+  match goal with |- context [extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) rects rectsC) ev ?W] =>
+    pose proof (swF_time n (int_val stepsCM n) rects rectsC (4 * N) ev W Leaf (Leaf_cost stepsCM) I ltac:(simpl; lia) ltac:(lia)) as HS;
     rewrite <- sweep_cost_eq in HS; cost_align HS; revert HS;
-    generalize (cost (extract (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) y1 y1C) y2 y2C) ev W)),
-      (cost (extract (extract (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) y1 y1C) y2 y2C) ev W) Leaf (Leaf_cost stepsCM)));
+    generalize (cost (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) rects rectsC) ev W)),
+      (cost (extract (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) rects rectsC) ev W) Leaf (Leaf_cost stepsCM)));
     intros c1 c2 HS end.
-  cost_destruct_witness (sweep n y1 y2 ev Leaf) as [t tC|] eqn:E; cost_simpl.
+  cost_destruct_witness (sweep n rects ev Leaf) as [t tC|] eqn:E; cost_simpl.
   all: assert (L4 : (Dm (4 * N) <= 3 * Nat.log2 N + 11)%nat) by (
          unfold Dm; pose proof (Nat.log2_le_mono (S (4 * N)) (N * 2 ^ 3) ltac:(simpl; lia));
          rewrite Nat.log2_mul_pow2 in H by lia; lia).
@@ -1788,22 +1895,19 @@ Proof.
 Qed.
 
 Theorem intersecting_rectangles_time : exists c1 c2 : nat,
-  forall (lefts bottoms rights tops : list Z)
-  (lefts_arr bottoms_arr rights_arr tops_arr : array
-  sint),
-  valid_input lefts bottoms rights tops ->
-  repr lefts_arr lefts -> repr bottoms_arr bottoms ->
-  repr rights_arr rights -> repr tops_arr tops ->
-  (cost4 intersecting_rectangles_cost lefts_arr bottoms_arr rights_arr tops_arr <= c1 * ((size lefts_arr + 1) * (Nat.log2 (size lefts_arr) + 1)) + c2)%nat.
+  forall (rectangles : list (rectangle Z)) (rects : array (rectangle sint)),
+    valid_input rectangles -> repr rects rectangles ->
+    intersecting_rectangles_time_spec c1 c2 (size rects) (cost1 intersecting_rectangles_cost rects).
 Proof.
-  exists (60 * 1000)%nat, 100%nat.
-  intros lefts bottoms rights tops x1 y1 x2 y2 V R1 R2 R3 R4.
-  assert (Hn : (1 <= φ (PArray.length x1) <= 100000)%Z).
-  { rewrite (repr_length x1 lefts R1). pose proof (vi_n _ _ _ _ V) as Hv. unfold len in Hv. lia. }
-  assert (Es : size x1 = Z.to_nat (φ (PArray.length x1))) by reflexivity.
-  rewrite Es. rhs. unfold cost4, intersecting_rectangles_cost. cost_simpl.
-  pose proof (impl_time x1 (witness x1) y1 (witness y1) x2 (witness x2) y2 (witness y2) Hn) as H.
-  repeat (match goal with |- context [@cost ?T ?m] => change (@cost T m) with 0%nat end).
-  repeat (match type of H with context [@cost ?T ?m] => change (@cost T m) with 0%nat in H end).
-  cost_align H. subst RR. set (N := to_nat (length x1)) in *. set (l := Nat.log2 N) in *. clearbody N l. nia.
+  exists (60 * 1000)%nat, 100%nat. intros rectangles rects V R.
+  assert (Hn : (1 <= φ (PArray.length rects) <= 100000)%Z).
+  { pose proof (vi_n _ V) as H.
+    unfold len in H. rewrite (repr_length rects rectangles R), <- nat_N_Z.
+    destruct H as [L U]. split.
+    - exact (proj1 (N2Z.inj_le _ _) L).
+    - exact (proj1 (N2Z.inj_le _ _) U). }
+  pose proof (impl_time rects (witness rects) Hn) as H.
+  unfold intersecting_rectangles_time_spec, cost1, intersecting_rectangles_cost.
+  change (Z.to_nat (φ (PArray.length rects))) with (size rects) in H.
+  rewrite Nat.mul_comm with (n := (60 * 1000)%nat). exact H.
 Qed.

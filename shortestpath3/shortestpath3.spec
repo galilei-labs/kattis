@@ -43,25 +43,19 @@ Impossible
 (** ** [@hide] Environment *)
 
 (* @function        shortestpath3
-   @signature       uint -> uint -> array uint -> array uint -> array sint ->
-                    array uint -> array (answer sint)
-   @math_signature  N -> N -> list N -> list N -> list Z -> list N ->
-                    list (answer Z)
-   @summary         [shortestpath3 node_count source edge_sources edge_targets
-                    edge_weights queries] takes one test case: a directed
-                    graph on nodes 0..node_count-1 whose j-th edge goes from
-                    edge_sources_j to edge_targets_j with weight
-                    edge_weights_j, a start node source and the query nodes
-                    queries.  Answer i is Impossible when no path leads from
-                    source to queries_i, MinusInfinity when there are
-                    arbitrarily short paths from source to it, and Dist
-                    distance when distance is the minimum distance from
-                    source to it.
-                    It runs in at most c1 * ((n + 1) * (m + 1) + q) + c2
-                    steps of the cost model on a valid input, n the number
-                    of nodes, m of edges and q of queries (Bellman-Ford,
+   @signature       uint -> uint -> array (uint * uint * sint) -> array uint -> array (answer sint)
+   @math_signature  N -> N -> list (N * N * Z) -> list N -> list (answer Z)
+   @summary         [shortestpath3 node_count source edges queries] takes a directed
+                    graph with zero-based vertices and [(source, destination, weight)]
+                    edge records. Each query gives a target vertex. The answer
+                    describes walks from [source] to that target: [Impossible]
+                    if there is no such walk, [MinusInfinity] if their costs are
+                    unbounded below, or [Dist distance] for their minimum cost.
+                    It runs in at most $c_1 ((n + 1) (m + 1) + q) + c_2$
+                    steps of the cost model on a valid input, $n$ the number
+                    of nodes, $m$ of edges and $q$ of queries (Bellman-Ford,
                     then one breadth-first search, then the queries), for
-                    two constants c1, c2.
+                    two constants $c_1,c_2$.
 *)
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
 From StdGalilei Require Import repr.
@@ -88,19 +82,18 @@ Arguments MinusInfinity {D}.
 Instance repr_answer A M `{Repr A M} : Repr (answer A)
   (answer M) :=
   fun machine math => match machine, math with
-             | Dist distance, Dist distance' => repr
-            distance distance'
-             | Impossible, Impossible => True
-             | MinusInfinity, MinusInfinity => True
-             | _, _ => False
-             end.
+  | Dist distance, Dist distance' => repr distance distance'
+  | Impossible, Impossible => True
+  | MinusInfinity, MinusInfinity => True
+  | _, _ => False
+  end.
 
 (** [@hide] The cost translation of [answer], for the bound below. *)
 Elpi complexity answer.
 
-(* Math side. The edge list is three parallel lists, one
-   per column of the input lines "u v w". *)
-
+(** A directed edge [(source, destination, weight)] whose weight may be
+    negative. *)
+Definition edge := (N * N * Z)%type.
 (** The number of elements of [l]. *)
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
@@ -110,77 +103,35 @@ Definition get {A} (l : list A) (fallback : A) (j : N) : A
   :=
   nth (N.to_nat j) l fallback.
 
-(** [walk edge_sources edge_targets edge_weights source target cost] means that
-    a directed walk from [source] to [target] has total weight [cost], using the
-    graph given by the parallel edge lists. Vertices and edges may repeat; an
-    empty walk has weight zero. *)
-Inductive walk (edge_sources edge_targets : list N)
-  (edge_weights : list Z)
-    : N -> N -> Z -> Prop :=
-| walk_nil : forall node,
-    walk edge_sources edge_targets edge_weights node node 0
-| walk_cons : forall j target cost,
-    (j < len edge_sources)%N ->
-    walk edge_sources edge_targets edge_weights
-      (get edge_targets 0%N j)
-      target cost ->
-    walk edge_sources edge_targets edge_weights
-      (get edge_sources 0%N j)
-      target (get edge_weights 0 j + cost).
+(** Walks can repeat vertices and edges; an empty walk has weight zero. *)
+Inductive walk (edges : list edge) : N -> N -> Z -> Prop :=
+| walk_nil : forall node, walk edges node node 0
+| walk_cons : forall u v target weight cost,
+    In (u, v, weight) edges -> walk edges v target cost ->
+    walk edges u target (weight + cost).
 
-(** Some walk leads from [source] to [target]. *)
-Definition reachable edge_sources edge_targets edge_weights
-    (source target : N) : Prop :=
-  exists cost, walk edge_sources edge_targets edge_weights
-    source target cost.
+(** Some walk leads from [source] to [target], regardless of its cost. *)
+Definition reachable edges source target := exists cost, walk edges source target cost.
 
-(** For every integer bound, some walk from [source] to [target] has weight below
-    that bound. *)
-Definition arbitrarily_short edge_sources edge_targets
-  edge_weights
-    (source target : N) : Prop :=
-  forall bound : Z, exists cost,
-    walk edge_sources edge_targets edge_weights source
-      target cost /\
-    cost < bound.
+(** For every integer bound there is a walk from [source] to [target] with
+    cost strictly below it. This is the case reported as [MinusInfinity]. *)
+Definition arbitrarily_short edges source target :=
+  forall bound : Z, exists cost, walk edges source target cost /\ cost < bound.
 
-(** A walk from [source] to [target] attains [distance], and no such walk has
-    smaller weight. *)
-Definition min_distance edge_sources edge_targets
-  edge_weights
-    (source target : N) (distance : Z) : Prop :=
-  walk edge_sources edge_targets edge_weights source target
-    distance /\
-  forall cost, walk edge_sources edge_targets edge_weights
-    source target cost ->
-    distance <= cost.
+(** A walk from [source] to [target] attains [distance], and no such walk
+    has smaller cost. *)
+Definition min_distance edges source target distance :=
+  walk edges source target distance /\
+  forall cost, walk edges source target cost -> distance <= cost.
 
-(** [@inside shortestpath3_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (node_count source : N)
-  (edge_sources edge_targets : list N)
-    (edge_weights : list Z) (queries : list N) : Prop := {
-  (* 1 <= n <= 10^3 *)
+(** [@inside shortestpath3_correct] Bounds on vertices, edges, and queries. *)
+Record valid_input (node_count source : N) (edges : list edge) (queries : list N) : Prop := {
   vi_n : (1 <= node_count <= 1000)%N;
-  (* 0 <= m <= 5 * 10^3, m lines "u v w" *)
-  vi_m : (len edge_sources <= 5000)%N;
-  vi_vs : len edge_targets = len edge_sources;
-  vi_ws : len edge_weights = len edge_sources;
-  (* 1 <= q <= 100 *)
+  vi_m : (len edges <= 5000)%N;
   vi_q : (1 <= len queries <= 100)%N;
-  (* 0 <= s < n *)
   vi_s : (source < node_count)%N;
-  (* Nodes are numbered from 0 to n-1: the ends of every
-     edge ... *)
-  vi_us : Forall (fun node => (node < node_count)%N)
-    edge_sources;
-  vi_vs_range : Forall (fun node => (node < node_count)%N)
-    edge_targets;
-  (* ... and the node number given on each query line *)
-  vi_qs : Forall (fun target => (target < node_count)%N)
-    queries;
-  (* -2 * 10^3 <= w <= 2 * 10^3 *)
-  vi_w : Forall (fun weight => -2000 <= weight <= 2000)
-    edge_weights;
+  vi_edges : Forall (fun '(u, v, w) => (u < node_count /\ v < node_count)%N /\ -2000 <= w <= 2000) edges;
+  vi_qs : Forall (fun target => (target < node_count)%N) queries;
 }.
 
 (** ** Correctness *)
@@ -189,33 +140,27 @@ Record valid_input (node_count source : N)
     Each output entry gives the shortest distance to the queried vertex, or classifies
     it as unreachable or unbounded below. *)
 Definition shortestpath3_spec
-  (node_count source : N)
-  (edge_sources edge_targets : list N )
-  (edge_weights : list Z )
-  (queries : list N)
-  (output : list (answer Z))
-  : Prop :=
+  (node_count source : N) (edges : list edge) (queries : list N)
+  (output : list (answer Z)) : Prop :=
   len output = len queries /\
   forall i, (i < len queries)%N ->
     let target := get queries 0%N i in
     (get output Impossible i = Impossible <->
-       ~ reachable edge_sources edge_targets edge_weights
+       ~ reachable edges
          source target) /\
     (get output Impossible i = MinusInfinity <->
-       arbitrarily_short edge_sources edge_targets
-         edge_weights source
+       arbitrarily_short edges source
          target) /\
-    (forall distance, get output Impossible i = Dist
-      distance <->
-       min_distance edge_sources edge_targets edge_weights
+    (forall distance, get output Impossible i = Dist distance <->
+       min_distance edges
          source target
          distance).
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O((V+1)(E+1)+q)$ steps, where $V$ is the node count, $E$ the edge count, and $q$ the number of queries. *)
-Definition shortestpath3_time_spec (c1 c2 n_node_count n_edge_sources n_queries steps : nat) : Prop :=
-  (steps <= c1 * ((n_node_count + 1) * (n_edge_sources + 1) + n_queries) + c2)%nat.
+Definition shortestpath3_time_spec (c1 c2 n_node_count n_edges n_queries steps : nat) : Prop :=
+  (steps <= c1 * ((n_node_count + 1) * (n_edges + 1) + n_queries) + c2)%nat.
 
 (** ** Interface *)
 
@@ -223,24 +168,18 @@ Definition shortestpath3_time_spec (c1 c2 n_node_count n_edge_sources n_queries 
     distinguishing unreachable vertices and costs unbounded below by negative cycles.
     - Input [node_count]: Number of graph vertices.
     - Input [source]: Vertex from which distances are measured.
-    - Input [edge_sources]: Source vertex of each directed edge.
-    - Input [edge_targets]: Destination vertex of each directed edge.
-    - Input [edge_weights]: Signed weight of each corresponding edge.
+    - Input [edges]: Directed edges, each with source, destination, and signed weight.
     - Input [queries]: Vertices whose shortest distances are requested.
     - Output [output]: Each output entry gives the shortest distance to the queried vertex, or classifies it as unreachable or unbounded below. *)
 Program shortestpath3 :
-  uint -> uint -> array uint -> array uint -> array sint ->
-    array uint ->
-  array (answer sint).
+  uint -> uint -> array (uint * uint * sint) -> array uint -> array (answer sint).
 
 (** [@example shortestpath3]
     - Sample: 1
     - Case: 1
     - Input [node_count]: 5
     - Input [source]: 0
-    - Input [edge_sources]: [0; 1; 2; 0]
-    - Input [edge_targets]: [1; 2; 1; 3]
-    - Input [edge_weights]: [999; -2; 1; 2]%Z
+    - Input [edges]: [(0%N, 1%N, 999); (1%N, 2%N, -2); (2%N, 1%N, 1); (0%N, 3%N, 2)]%Z
     - Input [queries]: [1; 3; 4]
     - Output [output]: [MinusInfinity; Dist 2; Impossible]%Z
 *)
@@ -250,9 +189,7 @@ Program shortestpath3 :
     - Case: 2
     - Input [node_count]: 2
     - Input [source]: 0
-    - Input [edge_sources]: [0]
-    - Input [edge_targets]: [1]
-    - Input [edge_weights]: [-100]%Z
+    - Input [edges]: [(0%N, 1%N, -100)]%Z
     - Input [queries]: [1]
     - Output [output]: [Dist (-100)]%Z
 *)
@@ -264,30 +201,18 @@ Program shortestpath3 :
     the program returns a represented [output] satisfying
     [shortestpath3_spec]. *)
 Specification shortestpath3_correct :
-  forall (node_count source : N) (edge_sources edge_targets
-    : list N )
-         (edge_weights : list Z) (queries : list N)
+  forall (node_count source : N) (edges : list edge) (queries : list N)
          (node_count_int source_int : uint)
-         (edge_sources_arr edge_targets_arr : array uint)
-         (edge_weights_arr : array sint ) (queries_arr :
-           array uint ),
-  valid_input node_count source edge_sources edge_targets
-    edge_weights
-    queries ->
-  repr node_count_int node_count -> repr source_int source
-    ->
-  repr edge_sources_arr edge_sources -> repr
-    edge_targets_arr edge_targets ->
-  repr edge_weights_arr edge_weights -> repr queries_arr
-    queries ->
+         (edges_arr : array (uint * uint * sint)) (queries_arr : array uint),
+  valid_input node_count source edges queries ->
+  repr node_count_int node_count ->
+  repr source_int source ->
+  repr edges_arr edges ->
+  repr queries_arr queries ->
   exists output : list (answer Z),
-    repr (shortestpath3 node_count_int source_int
-      edge_sources_arr
-            edge_targets_arr edge_weights_arr queries_arr)
-            output /\
-    shortestpath3_spec node_count source edge_sources
-      edge_targets
-      edge_weights queries output.
+    repr (shortestpath3 node_count_int source_int edges_arr queries_arr)
+      output /\
+    shortestpath3_spec node_count source edges queries output.
 
 (** ** Complexity *)
 
@@ -295,26 +220,19 @@ Specification shortestpath3_correct :
     recomputes it and compares) ... *)
 Complexity shortestpath3_cost for shortestpath3.
 
-(** [@fold complexity bound] ... and runs in at most c1 * ((n + 1) * (m + 1) + q) + c2 steps of the cost model on a valid input, n the number of nodes, m of edges and q of queries (Bellman-Ford, then one breadth-first search, then the queries), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 ((n + 1) (m + 1) + q) + c_2$ steps of the cost model on a valid input, $n$ the number of nodes, $m$ of edges and $q$ of queries (Bellman-Ford, then one breadth-first search, then the queries), for two constants
     quantified before the inputs, on every valid input. [@requirement shortestpath3_time_spec] *)
 Specification shortestpath3_time : exists c1 c2 : nat,
-  forall (node_count source : N) (edge_sources edge_targets
-  : list N )
-  (edge_weights : list Z) (queries : list N)
-  (node_count_int source_int : uint)
-  (edge_sources_arr edge_targets_arr : array uint)
-  (edge_weights_arr : array sint ) (queries_arr :
-  array uint ),
-  valid_input node_count source edge_sources edge_targets
-  edge_weights
-  queries ->
-  repr node_count_int node_count -> repr source_int source
-  ->
-  repr edge_sources_arr edge_sources -> repr
-  edge_targets_arr edge_targets ->
-  repr edge_weights_arr edge_weights -> repr queries_arr
-  queries ->
-  shortestpath3_time_spec c1 c2 (size node_count_int) (size edge_sources_arr) (size queries_arr) (cost6 shortestpath3_cost node_count_int source_int edge_sources_arr edge_targets_arr edge_weights_arr queries_arr).
+  forall (node_count source : N) (edges : list edge) (queries : list N)
+         (node_count_int source_int : uint)
+         (edges_arr : array (uint * uint * sint)) (queries_arr : array uint),
+  valid_input node_count source edges queries ->
+  repr node_count_int node_count ->
+  repr source_int source ->
+  repr edges_arr edges ->
+  repr queries_arr queries ->
+  shortestpath3_time_spec c1 c2 (size node_count_int) (size edges_arr) (size queries_arr)
+    (cost4 shortestpath3_cost node_count_int source_int edges_arr queries_arr).
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

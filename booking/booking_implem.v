@@ -1158,32 +1158,34 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 (* cells k .. n-1 of the arrival-key and release-key arrays *)
-Fixpoint fill (xa xd : array (datetime uint)) (c n k : int) (A R : array int)
+Fixpoint fill (xa : array (datetime uint * datetime uint)) (c n k : int) (A R : array int)
     (H : Acc (Zwf 0) (gap n k)) {struct H} : array int * array int :=
   match bdec (k <? n) with
   | left Hk =>
-      let ma := mach_minutes xa.[k] in
-      let r := mach_minutes xd.[k] + c in
-      fill xa xd c n (k + 1) A.[k <- key_al ma r k] R.[k <- key_rh ma r k]
+      let booking := xa.[k] in
+      let ma := mach_minutes (fst booking) in
+      let r := mach_minutes (snd booking) + c in
+      fill xa c n (k + 1) A.[k <- key_al ma r k] R.[k <- key_rh ma r k]
         (Acc_inv H (dec_step n k Hk))
   | right _ => (A, R)
   end.
 
-Lemma fill_eq : forall xa xd c n k A R H,
-  fill xa xd c n k A R H =
+Lemma fill_eq : forall xa c n k A R H,
+  fill xa c n k A R H =
   match bdec (k <? n) with
   | left Hk =>
-      let ma := mach_minutes xa.[k] in
-      let r := mach_minutes xd.[k] + c in
-      fill xa xd c n (k + 1) A.[k <- key_al ma r k] R.[k <- key_rh ma r k]
+      let booking := xa.[k] in
+      let ma := mach_minutes (fst booking) in
+      let r := mach_minutes (snd booking) + c in
+      fill xa c n (k + 1) A.[k <- key_al ma r k] R.[k <- key_rh ma r k]
         (Acc_inv H (dec_step n k Hk))
   | right _ => (A, R)
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition min_rooms_impl (c : uint) (xa xd : array (datetime uint)) : uint :=
+Definition min_rooms_impl (c : uint) (xa : array (datetime uint * datetime uint)) : uint :=
   let n := PArray.length xa in
-  let (A, R) := fill xa xd c n 0 (PArray.make n 0) (PArray.make n 0)
+  let (A, R) := fill xa c n 0 (PArray.make n 0) (PArray.make n 0)
                      (Zwf_well_founded 0 (gap n 0)) in
   let A' := sort_all A in
   let R' := sort_all R in
@@ -1193,20 +1195,20 @@ Definition min_rooms_impl (c : uint) (xa xd : array (datetime uint)) : uint :=
 (* Proof of the program                                                *)
 (* ------------------------------------------------------------------ *)
 
-Lemma fill_spec : forall (xa xd : array (datetime uint)) (c n : int) (fa fr : nat -> Z),
+Lemma fill_spec : forall (xa : array (datetime uint * datetime uint)) (c n : int) (fa fr : nat -> Z),
   (forall k, ((φ k) < (φ n))%Z ->
-     (φ (key_al (mach_minutes xa.[k]) (mach_minutes xd.[k] + c) k)) = fa (Z.to_nat (φ k)) /\
-     (φ (key_rh (mach_minutes xa.[k]) (mach_minutes xd.[k] + c) k)) = fr (Z.to_nat (φ k))) ->
+     (φ (key_al (mach_minutes (fst xa.[k])) (mach_minutes (snd xa.[k]) + c) k)) = fa (Z.to_nat (φ k)) /\
+     (φ (key_rh (mach_minutes (fst xa.[k])) (mach_minutes (snd xa.[k]) + c) k)) = fr (Z.to_nat (φ k))) ->
   forall (z : Z) (k : int) (A R : array int) (H : Acc (Zwf 0) (gap n k)) A' R',
   gap n k = z -> ((φ k) <= (φ n))%Z -> PArray.length A = n -> PArray.length R = n ->
   (forall k', ((φ k') < (φ k))%Z ->
      (φ (A.[k'])) = fa (Z.to_nat (φ k')) /\ (φ (R.[k'])) = fr (Z.to_nat (φ k'))) ->
-  fill xa xd c n k A R H = (A', R') ->
+  fill xa c n k A R H = (A', R') ->
   PArray.length A' = n /\ PArray.length R' = n /\
   (forall k', ((φ k') < (φ n))%Z ->
      (φ (A'.[k'])) = fa (Z.to_nat (φ k')) /\ (φ (R'.[k'])) = fr (Z.to_nat (φ k'))).
 Proof.
-  intros xa xd c n fa fr Hcell z.
+  intros xa c n fa fr Hcell z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros k A R H A' R' Hz Hk LA LR Hinv Hrun.
   rewrite fill_eq in Hrun.
@@ -1313,20 +1315,21 @@ Qed.
 Definition d0 : datetime N :=
   {| year := 0%N; month := 0%N; day := 0%N; hour := 0%N; minute := 0%N |}.
 
-Lemma repr_cell : forall (xa : array (datetime uint)) (arr : list (datetime N)),
-  repr xa arr -> forall k : int, ((φ k) < Z.of_nat (List.length arr))%Z ->
-  repr (xa.[k]) (nth (Z.to_nat (φ k)) arr d0).
+Lemma booking_field (xa : array (datetime uint * datetime uint))
+    (rows : list (datetime N * datetime N))
+    (f : datetime uint * datetime uint -> datetime uint)
+    (g : datetime N * datetime N -> datetime N) :
+  repr xa rows -> (forall p r, repr p r -> repr (f p) (g r)) ->
+  forall k : int, (φ k < Z.of_nat (List.length (map g rows)))%Z ->
+  repr (f xa.[k]) (nth (Z.to_nat (φ k)) (map g rows) d0).
 Proof.
-  intros xa arr [Hl Hc] k Hk.
+  intros [_ H] F k K. rewrite length_map in K.
   pose proof (to_Z_bounded k).
-  destruct (Hc (Z.to_nat (φ k)) ltac:(lia)) as [m [Hm Hr]].
-  rewrite (nth_error_nth _ _ _ Hm).
-  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr. exact Hr.
+  destruct (H (Z.to_nat (φ k)) ltac:(lia)) as (m & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  pose proof (eq_trans (nth_error_map g _ rows) (f_equal (option_map g) E)) as G.
+  rewrite (nth_error_nth _ _ d0 G). exact (F _ _ R).
 Qed.
-
-Lemma repr_len : forall (xa : array (datetime uint)) (arr : list (datetime N)),
-  repr xa arr -> (φ (PArray.length xa)) = Z.of_nat (List.length arr).
-Proof. intros xa arr [Hl _]. symmetry. exact Hl. Qed.
 
 Lemma Forall2_nth_P : forall {A B} (P : A -> B -> Prop) l1 l2 d1 d2,
   Forall2 P l1 l2 -> forall i, (i < List.length l1)%nat -> P (nth i l1 d1) (nth i l2 d2).
@@ -1337,17 +1340,23 @@ Proof.
 Qed.
 
 Lemma min_rooms_impl_correct :
-  forall (c : N) (arr dep : list (datetime N)) (x : uint) (xa xd : array (datetime uint)),
-  valid_input c arr dep -> repr x c -> repr xa arr -> repr xd dep ->
-  exists k : N, repr (min_rooms_impl x xa xd) k /\ min_rooms_spec c arr dep k.
+  forall (c : N) (rows : list (datetime N * datetime N)) (x : uint)
+         (xa : array (datetime uint * datetime uint)),
+  valid_input c rows -> repr x c -> repr xa rows ->
+  exists k : N, repr (min_rooms_impl x xa) k /\ min_rooms_spec c rows k.
 Proof.
-  intros c arr dep x xa xd Hv Hx Ha Hd.
-  destruct Hv as [Vb Vlen Vc Varr Vdep Vord].
-  unfold len in Vb, Vlen.
+  intros c rows x xa Hv Hx Hr. unfold min_rooms_spec.
+  set (arr := map fst rows) in *. set (dep := map snd rows) in *.
+  pose proof (booking_field xa rows fst fst Hr (fun _ _ H => proj1 H)) as Ha.
+  pose proof (booking_field xa rows snd snd Hr (fun _ _ H => proj2 H)) as Hd.
+  fold arr in Ha. fold dep in Hd.
+  assert (LXa : φ (PArray.length xa) = Z.of_nat (List.length arr))
+    by (unfold arr; rewrite length_map; symmetry; exact (proj1 Hr)).
+  destruct Hv as [Vb Vc Vbooking].
+  unfold len in Vb.
   set (nn := List.length arr) in *.
-  assert (Hdl : List.length dep = nn) by lia.
-  pose proof (repr_len xa arr Ha) as LXa. pose proof (repr_len xd dep Hd) as LXd.
-  fold nn in LXa. rewrite Hdl in LXd.
+  assert (Lrows : nn = List.length rows) by (unfold nn, arr; apply length_map).
+  assert (Hdl : List.length dep = nn) by (unfold dep; now rewrite length_map, Lrows).
   unfold repr, repr_uint in Hx.
   assert (Xc : (φ x) = Z.of_N c) by (pose proof (to_Z_bounded x); lia).
   (* the math side of booking i *)
@@ -1355,11 +1364,17 @@ Proof.
   set (rmin := fun i : nat => (zmin (nth i dep d0) + Z.of_N c)%Z).
   set (al := fun i : nat => zal (amin i) (rmin i) (Z.of_nat i)).
   set (rh := fun i : nat => zrh (amin i) (rmin i) (Z.of_nat i)).
+  assert (Hbooking : forall i, (i < nn)%nat ->
+    valid_datetime (nth i arr d0) /\ valid_datetime (nth i dep d0) /\
+    (minutes (nth i arr d0) <= minutes (nth i dep d0))%N).
+  { intros i Hi. rewrite Forall_forall in Vbooking.
+    rewrite Lrows in Hi.
+    specialize (Vbooking _ (nth_In rows (d0, d0) Hi)).
+    unfold arr, dep. rewrite (map_nth fst rows (d0, d0)), (map_nth snd rows (d0, d0)).
+    destruct (nth i rows (d0, d0)). exact Vbooking. }
   assert (Hval : forall i, (i < nn)%nat ->
-            valid_datetime (nth i arr d0) /\ valid_datetime (nth i dep d0)).
-  { intros i Hi. rewrite Forall_forall in Varr, Vdep. split.
-    - apply Varr. apply nth_In. exact Hi.
-    - apply Vdep. apply nth_In. lia. }
+    valid_datetime (nth i arr d0) /\ valid_datetime (nth i dep d0)).
+  { intros i Hi. destruct (Hbooking i Hi) as (A & D & _). auto. }
   assert (Hmin : forall i, (i < nn)%nat ->
             amin i = Z.of_N (minutes (nth i arr d0)) /\
             rmin i = Z.of_N (minutes (nth i dep d0) + c) /\
@@ -1367,7 +1382,7 @@ Proof.
   { intros i Hi. destruct (Hval i Hi) as [V1 V2].
     pose proof (minutes_closed _ V1). pose proof (minutes_closed _ V2).
     pose proof (zmin_range _ V1). pose proof (zmin_range _ V2).
-    pose proof (Forall2_nth_P _ _ _ d0 d0 Vord i Hi) as Hord. simpl in Hord.
+    destruct (Hbooking i Hi) as (_ & _ & Hord).
     unfold amin, rmin. lia. }
   assert (Hne : forall j, In j (seq 0 nn) -> (al j < rh j)%Z).
   { intros j Hj. apply in_seq in Hj. destruct (Hmin j ltac:(lia)) as [_ [_ B]].
@@ -1380,27 +1395,27 @@ Proof.
   unfold min_rooms_impl.
   set (n := PArray.length xa) in *.
   assert (Hcell : forall k, ((φ k) < (φ n))%Z ->
-     (φ (key_al (mach_minutes xa.[k]) (mach_minutes xd.[k] + x) k)) = al (Z.to_nat (φ k)) /\
-     (φ (key_rh (mach_minutes xa.[k]) (mach_minutes xd.[k] + x) k)) = rh (Z.to_nat (φ k))).
+     (φ (key_al (mach_minutes (fst xa.[k])) (mach_minutes (snd xa.[k]) + x) k)) = al (Z.to_nat (φ k)) /\
+     (φ (key_rh (mach_minutes (fst xa.[k])) (mach_minutes (snd xa.[k]) + x) k)) = rh (Z.to_nat (φ k))).
   { intros k Hk. pose proof (to_Z_bounded k) as Bk.
     set (kk := Z.to_nat (φ k)).
     destruct (Hmin kk ltac:(unfold kk; lia)) as [_ [_ B]].
     destruct (Hval kk ltac:(unfold kk; lia)) as [V1 V2].
-    assert (M1 : (φ (mach_minutes xa.[k])) = amin kk)
-      by (apply mach_minutes_ok; [apply (repr_cell xa arr Ha); fold nn; lia | exact V1]).
-    assert (M2 : (φ (mach_minutes xd.[k] + x)) = rmin kk).
-    { pose proof (mach_minutes_ok (xd.[k]) (nth kk dep d0)
-                    ltac:(apply (repr_cell xd dep Hd); rewrite Hdl; lia) V2) as M2.
+    assert (M1 : (φ (mach_minutes (fst xa.[k]))) = amin kk)
+      by (apply mach_minutes_ok; [apply Ha; fold nn; lia | exact V1]).
+    assert (M2 : (φ (mach_minutes (snd xa.[k]) + x)) = rmin kk).
+    { pose proof (mach_minutes_ok (snd xa.[k]) (nth kk dep d0)
+                    ltac:(apply Hd; rewrite Hdl; lia) V2) as M2.
       rewrite add_small; [|rewrite wB_val; fold kk in M2; unfold rmin in B; lia].
       rewrite M2, Xc. reflexivity. }
     assert (Kk : (φ k) = Z.of_nat kk) by (unfold kk; lia).
     rewrite key_al_ok, key_rh_ok by lia. rewrite M1, M2, Kk. split; reflexivity. }
-  destruct (fill xa xd x n 0 (PArray.make n 0) (PArray.make n 0)
+  destruct (fill xa x n 0 (PArray.make n 0) (PArray.make n 0)
               (Zwf_well_founded 0 (gap n 0))) as [A R] eqn:EF.
   assert (Lmk : PArray.length (PArray.make n 0) = n).
   { rewrite alength_make. replace (n <=? PArray.max_length) with true; [reflexivity|].
     symmetry. apply leb_spec. rewrite max_length_val. lia. }
-  destruct (fill_spec xa xd x n al rh Hcell _ 0 _ _ _ A R eq_refl
+  destruct (fill_spec xa x n al rh Hcell _ 0 _ _ _ A R eq_refl
               ltac:(change (φ 0) with 0%Z; lia) Lmk Lmk
               ltac:(intros k' Hk'; change (φ 0) with 0%Z in Hk'; pose proof (to_Z_bounded k'); lia)
               EF) as [LA [LR CA]].
@@ -1433,22 +1448,21 @@ Proof.
     exists (of_Z (Z.of_nat k)).
     rewrite phi_of_nat by (rewrite wB_val; lia). split; [lia | exact Ek]. }
   (* compatibility is disjointness of the key intervals *)
-  assert (Hcf : forall i j a1 d1 a2 d2,
-     nth_error arr i = Some a1 -> nth_error dep i = Some d1 ->
-     nth_error arr j = Some a2 -> nth_error dep j = Some d2 -> i <> j ->
-     (compatible c a1 d1 a2 d2 <-> ~ conflict al rh i j)).
-  { intros i j a1 d1 a2 d2 E1 E2 E3 E4 Hij.
-    assert (Hi : (i < nn)%nat) by (apply nth_error_Some; congruence).
-    assert (Hj : (j < nn)%nat) by (apply nth_error_Some; congruence).
-    rewrite (nth_error_nth' arr d0 Hi) in E1. injection E1 as <-.
-    assert (Hi' : (i < List.length dep)%nat) by lia.
-    assert (Hj' : (j < List.length dep)%nat) by lia.
-    rewrite (nth_error_nth' dep d0 Hi') in E2. injection E2 as <-.
-    rewrite (nth_error_nth' arr d0 Hj) in E3. injection E3 as <-.
-    rewrite (nth_error_nth' dep d0 Hj') in E4. injection E4 as <-.
+  assert (Hcf : forall i j b1 b2,
+     nth_error rows i = Some b1 -> nth_error rows j = Some b2 -> i <> j ->
+     (compatible c b1 b2 <-> ~ conflict al rh i j)).
+  { intros i j [a1 d1] [a2 d2] E1 E2 Hij.
+    assert (Hi : (i < nn)%nat) by (rewrite Lrows; apply nth_error_Some; congruence).
+    assert (Hj : (j < nn)%nat) by (rewrite Lrows; apply nth_error_Some; congruence).
+    assert (Fields : forall k a d, nth_error rows k = Some (a,d) -> nth k arr d0 = a /\ nth k dep d0 = d).
+    { intros k a d E. unfold arr, dep.
+      rewrite (map_nth fst rows (d0, d0)), (map_nth snd rows (d0, d0)).
+      rewrite (nth_error_nth _ _ (d0,d0) E). auto. }
+    destruct (Fields _ _ _ E1) as [Fa1 Fd1]. destruct (Fields _ _ _ E2) as [Fa2 Fd2].
     destruct (Hmin i Hi) as [Ai [Ri Bi]]. destruct (Hmin j Hj) as [Aj [Rj Bj]].
     pose proof (key_conflict (amin i) (rmin i) (amin j) (rmin j) (Z.of_nat i) (Z.of_nat j)
                   ltac:(lia) ltac:(lia) ltac:(lia) ltac:(lia) ltac:(lia)) as Kc.
+    rewrite Fa1 in Ai. rewrite Fd1 in Ri. rewrite Fa2 in Aj. rewrite Fd2 in Rj.
     unfold conflict, compatible. fold (al i) (rh i) (al j) (rh j) in Kc.
     unfold al, rh in Kc |- *. rewrite Kc.
     split.
@@ -1465,10 +1479,10 @@ Proof.
       pose proof (Hmax p Hp). rewrite (Hsv p Hp), Ep in H. lia. }
     exists room. split.
     + intros i Hi. apply Hr1. apply in_seq. fold nn. lia.
-    + intros i j a1 d1 a2 d2 E1 E2 E3 E4 Hij Heq.
-      apply (Hcf i j a1 d1 a2 d2 E1 E2 E3 E4 Hij).
-      assert (Hi : (i < nn)%nat) by (apply nth_error_Some; congruence).
-      assert (Hj : (j < nn)%nat) by (apply nth_error_Some; congruence).
+    + intros i j b1 b2 E1 E2 Hij Heq.
+      apply (Hcf i j b1 b2 E1 E2 Hij).
+      assert (Hi : (i < nn)%nat) by (rewrite Lrows; apply nth_error_Some; congruence).
+      assert (Hj : (j < nn)%nat) by (rewrite Lrows; apply nth_error_Some; congruence).
       apply Hr2; [apply in_seq; lia | apply in_seq; lia | exact Hij | exact Heq].
   - (* no fewer: the arrivals active at one key pairwise conflict *)
     intros k' [room [Hr1 Hr2]].
@@ -1479,7 +1493,7 @@ Proof.
     { apply Hl.
       - intros i Hi. apply in_seq in Hi. apply Hr1. fold nn. lia.
       - intros i j Hi Hj Hij Heq. apply in_seq in Hi, Hj.
-        apply (Hcf i j (nth i arr d0) (nth i dep d0) (nth j arr d0) (nth j dep d0));
+        apply (Hcf i j (nth i rows (d0,d0)) (nth j rows (d0,d0)));
           [apply nth_error_nth'; lia .. | exact Hij |].
         apply (Hr2 i j); [apply nth_error_nth'; lia .. | exact Hij | exact Heq]. }
     lia.
@@ -1489,12 +1503,7 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition min_rooms : uint -> array (datetime uint) -> array (datetime uint) -> uint :=
+Definition min_rooms : uint -> array (datetime uint * datetime uint) -> uint :=
   min_rooms_impl.
 
-Definition min_rooms_correct :
-  forall (c : N) (arr dep : list (datetime N))
-         (x : uint) (xa xd : array (datetime uint)),
-  valid_input c arr dep -> repr x c -> repr xa arr -> repr xd dep ->
-  exists k : N, repr (min_rooms x xa xd) k /\ min_rooms_spec c arr dep k
-  := min_rooms_impl_correct.
+Definition min_rooms_correct := min_rooms_impl_correct.

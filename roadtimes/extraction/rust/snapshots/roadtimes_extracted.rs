@@ -67,6 +67,20 @@ pub enum sumbool {
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
+pub struct observation<A: 'static> {
+  pub observation_source: A,
+  pub observation_destination: A,
+  pub observed_minutes: A,
+}
+
+impl<A: Clone + 'static> Clone for observation<A> {
+  fn clone(&self) -> Self {
+    match self {
+      observation { observation_source: __field0, observation_destination: __field1, observed_minutes: __field2 } => observation { observation_source: Clone::clone(__field0), observation_destination: Clone::clone(__field1), observed_minutes: Clone::clone(__field2) },
+    }
+  }
+}
+
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::PositiveTag>; };
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::NaturalTag>; };
@@ -76,6 +90,10 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::IntegerT
 pub type sint = Int63;
 
 pub type uint = Int63;
+
+pub type obs_array = Array<observation<Int63>>;
+
+pub type query_array = Array<(Int63, Int63)>;
 
 pub type SState = ((Array<Rc<Q>>, Array<Rc<Q>>), Array<Int63>);
 
@@ -513,6 +531,38 @@ pub fn bound_rows(E: Int63, w: Int63, N: Int63, W: Array<Int63>, P: Array<Int63>
   forl::<Array<Rc<Q>>>(tmp, E, callback, T)
 }
 
+// Rocq: Roadtimes.spec.Prelude.observation_source
+pub fn observation_source<A: Clone + 'static>(o: observation<A>) -> A {
+  let o_observation_source_clone = Clone::clone(&o.observation_source);
+  std::mem::drop(o);
+  o_observation_source_clone
+}
+
+// Rocq: Roadtimes.roadtimes_implem.os
+// Variant: uncurried
+pub fn os(a_1: Array<observation<Int63>>, i: Int63) -> Int63 {
+  let a_ref = &a_1;
+  let tmp = a_ref.get_cloned(i);
+  std::mem::drop(a_1);
+  observation_source::<Int63>(tmp)
+}
+
+// Rocq: Roadtimes.spec.Prelude.observation_destination
+pub fn observation_destination<A: Clone + 'static>(o: observation<A>) -> A {
+  let o_observation_destination_clone = Clone::clone(&o.observation_destination);
+  std::mem::drop(o);
+  o_observation_destination_clone
+}
+
+// Rocq: Roadtimes.roadtimes_implem.od
+// Variant: uncurried
+pub fn od(a_1: Array<observation<Int63>>, i: Int63) -> Int63 {
+  let a_ref = &a_1;
+  let tmp = a_ref.get_cloned(i);
+  std::mem::drop(a_1);
+  observation_destination::<Int63>(tmp)
+}
+
 // Rocq: Roadtimes.roadtimes_implem.walk
 // Variant: uncurried
 pub fn walk_1(n: Int63, d: Int63, E: Int63, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, cur: Int63, cnt: Array<Int63>) -> Array<Int63> {
@@ -571,61 +621,75 @@ pub fn route_cnt(n: Int63, E: Int63, D: &Array<Int63>, X: &Array<Int63>, I: &Arr
   walk_1(n_1, d_1, E_1, Clone::clone(D), Clone::clone(X), Clone::clone(I), s_1, tmp)
 }
 
+// Rocq: Roadtimes.spec.Prelude.observed_minutes
+pub fn observed_minutes<A: Clone + 'static>(o: observation<A>) -> A {
+  let o_observed_minutes_clone = Clone::clone(&o.observed_minutes);
+  std::mem::drop(o);
+  o_observed_minutes_clone
+}
+
+// Rocq: Roadtimes.roadtimes_implem.ot
+// Variant: uncurried
+pub fn ot(a_1: Array<observation<Int63>>, i: Int63) -> Int63 {
+  let a_ref = &a_1;
+  let tmp = a_ref.get_cloned(i);
+  std::mem::drop(a_1);
+  observed_minutes::<Int63>(tmp)
+}
+
 // Rocq: Roadtimes.roadtimes_implem.deliv_row
 // Variant: uncurried
-pub fn deliv_row(n: Int63, E: Int63, w: Int63, N: Int63, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, rs: Array<Int63>, rd: Array<Int63>, rt: Array<Int63>, k: Int63, T: Array<Rc<Q>>) -> Array<Rc<Q>> {
-  let s = rs.get_cloned(k);
-  std::mem::drop(rs);
-  let d = rd.get_cloned(k);
-  std::mem::drop(rd);
+pub fn deliv_row(n: Int63, E: Int63, w: Int63, N: Int63, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, xo: Array<observation<Int63>>, k: Int63, T: Array<Rc<Q>>) -> Array<Rc<Q>> {
+  let xo_clone = Clone::clone(&xo);
+  let s = os(xo_clone, k);
+  let xo_clone_1 = Clone::clone(&xo);
+  let d = od(xo_clone_1, k);
   let D_clone = Clone::clone(&D);
   let cnt = route_cnt_owned(n, E, D_clone, X, I, s, d);
-  let tmp = rt.get_cloned(k);
-  std::mem::drop(rt);
-  let tmp_1 = zofi(tmp);
-  let tmp_2 = D.get_cloned(s * n + d);
+  let tmp = zofi(ot(xo, k));
+  let tmp_1 = D.get_cloned(s * n + d);
   std::mem::drop(D);
-  let tmp_3 = zofi(tmp_2);
-  let b_1 = b::sub(tmp_1, tmp_3);
+  let tmp_2 = zofi(tmp_1);
+  let b_1 = b::sub(tmp, tmp_2);
   let i = E + k;
-  let tmp_4 = int63!(0);
+  let tmp_3 = int63!(0);
   let b_clone = Rc::clone(&b_1);
   let callback: Rc<dyn Fn(Int63, Array<Rc<Q>>) -> Array<Rc<Q>>> = Rc::new({
-    let __anf_capture_90 = i;
-    let __anf_capture_92 = w;
+    let __anf_capture_96 = i;
+    let __anf_capture_98 = w;
     move |e: Int63, T: Array<Rc<Q>>| -> Array<Rc<Q>> {
-      let i = &__anf_capture_90;
-      let w = &__anf_capture_92;
+      let i = &__anf_capture_96;
+      let w = &__anf_capture_98;
       let b_1 = &b_clone;
       let cnt = &cnt;
-      let tmp_5 = Clone::clone(i) * Clone::clone(w) + e;
-      let tmp_6 = b::zero();
+      let tmp_4 = Clone::clone(i) * Clone::clone(w) + e;
+      let tmp_5 = b::zero();
       let b_clone_1 = Rc::clone(b_1);
-      let tmp_7 = if b::lt(b_clone_1, tmp_6) {
-        let tmp_8 = cnt.get_cloned(e);
-        let tmp_9 = zofi(tmp_8);
-        b::neg(tmp_9)
+      let tmp_6 = if b::lt(b_clone_1, tmp_5) {
+        let tmp_7 = cnt.get_cloned(e);
+        let tmp_8 = zofi(tmp_7);
+        b::neg(tmp_8)
       } else {
-        let tmp_10 = cnt.get_cloned(e);
-        zofi(tmp_10)
+        let tmp_9 = cnt.get_cloned(e);
+        zofi(tmp_9)
       };
-      T.set(tmp_5, inject_Z(tmp_7))
+      T.set(tmp_4, inject_Z(tmp_6))
     }
   });
-  let T_1 = forl::<Array<Rc<Q>>>(tmp_4, E, callback, T);
-  let tmp_11 = i * w + (E + E + k);
-  let tmp_12 = b::one();
-  let tmp_13 = b::identity(tmp_12);
-  let tmp_14 = b::one();
-  let T_2 = T_1.set(tmp_11, Rc::new(Q { Qnum: tmp_13, Qden: tmp_14 }));
-  let tmp_15 = i * w + N;
-  let tmp_16 = b::abs(b_1);
-  T_2.set(tmp_15, inject_Z(tmp_16))
+  let T_1 = forl::<Array<Rc<Q>>>(tmp_3, E, callback, T);
+  let tmp_10 = i * w + (E + E + k);
+  let tmp_11 = b::one();
+  let tmp_12 = b::identity(tmp_11);
+  let tmp_13 = b::one();
+  let T_2 = T_1.set(tmp_10, Rc::new(Q { Qnum: tmp_12, Qden: tmp_13 }));
+  let tmp_14 = i * w + N;
+  let tmp_15 = b::abs(b_1);
+  T_2.set(tmp_14, inject_Z(tmp_15))
 }
 
 // Rocq: Roadtimes.roadtimes_implem.build_T
 // Variant: uncurried
-pub fn build_T(n: Int63, E: Int63, R: Int63, W: Array<Int63>, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, P: Array<Int63>, rs: Array<Int63>, rd: Array<Int63>, rt: Array<Int63>) -> Array<Rc<Q>> {
+pub fn build_T(n: Int63, E: Int63, R: Int63, W: Array<Int63>, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, P: Array<Int63>, xo: Array<observation<Int63>>) -> Array<Rc<Q>> {
   let m = E + R;
   let w = E + m + int63!(1);
   let N = E + m;
@@ -635,21 +699,19 @@ pub fn build_T(n: Int63, E: Int63, R: Int63, W: Array<Int63>, D: Array<Int63>, X
   let T = bound_rows(E, w, N, W, P, Array::<Rc<Q>>::make(tmp, Rc::new(Q { Qnum: tmp_1, Qden: tmp_2 })));
   let tmp_3 = int63!(0);
   let callback: Rc<dyn Fn(Int63, Array<Rc<Q>>) -> Array<Rc<Q>>> = Rc::new({
-    let __anf_capture_97 = E;
-    let __anf_capture_99 = w;
-    let __anf_capture_101 = N;
+    let __anf_capture_91 = E;
+    let __anf_capture_93 = w;
+    let __anf_capture_95 = N;
     move |k: Int63, T: Array<Rc<Q>>| -> Array<Rc<Q>> {
       let n_clone = Clone::clone(&n);
-      let tmp_4 = Clone::clone(&__anf_capture_97);
-      let tmp_5 = Clone::clone(&__anf_capture_99);
-      let tmp_6 = Clone::clone(&__anf_capture_101);
+      let tmp_4 = Clone::clone(&__anf_capture_91);
+      let tmp_5 = Clone::clone(&__anf_capture_93);
+      let tmp_6 = Clone::clone(&__anf_capture_95);
       let D_clone = Clone::clone(&D);
       let X_clone = Clone::clone(&X);
       let I_clone = Clone::clone(&I);
-      let rs_clone = Clone::clone(&rs);
-      let rd_clone = Clone::clone(&rd);
-      let rt_clone = Clone::clone(&rt);
-      deliv_row(n_clone, tmp_4, tmp_5, tmp_6, D_clone, X_clone, I_clone, rs_clone, rd_clone, rt_clone, k, T)
+      let xo_clone = Clone::clone(&xo);
+      deliv_row(n_clone, tmp_4, tmp_5, tmp_6, D_clone, X_clone, I_clone, xo_clone, k, T)
     }
   });
   forl::<Array<Rc<Q>>>(tmp_3, R, callback, T)
@@ -1364,7 +1426,7 @@ pub fn q2f(q: Rc<Q>) -> f64 {
   let tmp_40 = Qden(q);
   let tmp_41 = b::identity(tmp_40);
   let mz = b::div(tmp_39, tmp_41);
-  rocq_float64::div(rocq_float64::of_uint63(iofz(mz)), rocq_float64::of_uint63(__rocq_global_2268))
+  rocq_float64::div(rocq_float64::of_uint63(iofz(mz)), rocq_float64::of_uint63(__rocq_global_2304))
 }
 
 // Rocq: Roadtimes.roadtimes_implem.dq
@@ -1486,16 +1548,23 @@ pub fn qans(n: Int63, E: Int63, RR: Int63, D: &Array<Int63>, X: &Array<Int63>, I
   (q2f(Qplus(tmp, vq(n_1, E_1, RR_1, tmp_1, tmp_2, tmp_3, tmp_4, st1_clone, al, s_1, d_1, false))), q2f(Qminus(dq(n_1, D, s_1, d_1), vq(n_1, E_1, RR_1, D, X, I, T0, st1_1, al, s_1, d_1, true))))
 }
 
-// Rocq: Roadtimes.roadtimes_implem.aget
+// Rocq: Roadtimes.roadtimes_implem.qs_at
 // Variant: borrowed, uncurried
-pub fn aget(t: &Array<Int63>, i: Int63) -> Int63 {
+pub fn qs_at(a_1: &Array<(Int63, Int63)>, i: Int63) -> Int63 {
   let i_1 = i;
-  t.get_cloned(i_1)
+  fst::<Int63, Int63>(a_1.get_cloned(i_1))
+}
+
+// Rocq: Roadtimes.roadtimes_implem.qd_at
+// Variant: borrowed, uncurried
+pub fn qd_at(a_1: &Array<(Int63, Int63)>, i: Int63) -> Int63 {
+  let i_1 = i;
+  snd::<Int63, Int63>(a_1.get_cloned(i_1))
 }
 
 // Rocq: Roadtimes.roadtimes_implem.answers
 // Variant: uncurried
-pub fn answers(n: Int63, E: Int63, RR: Int63, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, T0: Array<Rc<Q>>, xqs: Array<Int63>, xqd: Array<Int63>) -> Array<(f64, f64)> {
+pub fn answers(n: Int63, E: Int63, RR: Int63, D: Array<Int63>, X: Array<Int63>, I: Array<Int63>, T0: Array<Rc<Q>>, xq: Array<(Int63, Int63)>) -> Array<(f64, f64)> {
   let tmp = E + RR;
   let tmp_1 = E + E;
   let T0_clone = Clone::clone(&T0);
@@ -1506,39 +1575,38 @@ pub fn answers(n: Int63, E: Int63, RR: Int63, D: Array<Int63>, X: Array<Int63>, 
   let tmp_4 = E + RR;
   let al = al2(tmp_2, tmp_3, E + tmp_4);
   let tmp_5 = int63!(0);
-  let tmp_6 = xqs.length();
-  let xqs_clone = Clone::clone(&xqs);
+  let tmp_6 = xq.length();
+  let xq_clone = Clone::clone(&xq);
   let callback: Rc<dyn Fn(Int63, Array<(f64, f64)>) -> Array<(f64, f64)>> = Rc::new({
-    let __anf_capture_98 = E;
-    let __anf_capture_100 = RR;
-    let __anf_capture_108 = T0;
-    let __anf_capture_110 = st1;
+    let __anf_capture_93 = E;
+    let __anf_capture_95 = RR;
+    let __anf_capture_103 = T0;
+    let __anf_capture_105 = st1;
     move |j: Int63, out: Array<(f64, f64)>| -> Array<(f64, f64)> {
-      let xqs = &xqs_clone;
-      let xqd = &xqd;
+      let xq = &xq_clone;
       let n = &n;
-      let E = &__anf_capture_98;
-      let RR = &__anf_capture_100;
+      let E = &__anf_capture_93;
+      let RR = &__anf_capture_95;
       let D = &D;
       let X = &X;
       let I = &I;
-      let T0 = &__anf_capture_108;
-      let st1 = &__anf_capture_110;
+      let T0 = &__anf_capture_103;
+      let st1 = &__anf_capture_105;
       let al = &al;
-      let tmp_7 = aget(xqs, j);
-      let tmp_8 = aget(xqd, j);
+      let tmp_7 = qs_at(xq, j);
+      let tmp_8 = qd_at(xq, j);
       let tmp_9 = qans(Clone::clone(n), Clone::clone(E), Clone::clone(RR), D, X, I, T0, Clone::clone(st1), al, tmp_7, tmp_8);
       out.set(j, tmp_9)
     }
   });
-  let tmp_10 = xqs.length();
-  std::mem::drop(xqs);
-  forl::<Array<(f64, f64)>>(tmp_5, tmp_6, callback, Array::<(f64, f64)>::make(tmp_10, (__rocq_global_2601, __rocq_global_2601)))
+  let tmp_10 = xq.length();
+  std::mem::drop(xq);
+  forl::<Array<(f64, f64)>>(tmp_5, tmp_6, callback, Array::<(f64, f64)>::make(tmp_10, (__rocq_global_2651, __rocq_global_2651)))
 }
 
 // Rocq: Roadtimes.roadtimes_implem.roadtimes_impl
 // Variant: uncurried
-pub fn roadtimes_impl(xdist: Array<Array<Int63>>, xrs: Array<Int63>, xrd: Array<Int63>, xrt: Array<Int63>, xqs: Array<Int63>, xqd: Array<Int63>) -> Array<(f64, f64)> {
+pub fn roadtimes_impl(xdist: Array<Array<Int63>>, xo: Array<observation<Int63>>, xq: Array<(Int63, Int63)>) -> Array<(f64, f64)> {
   let n = xdist.length();
   let W = flatten(n, xdist);
   let W_clone = Clone::clone(&W);
@@ -1553,15 +1621,15 @@ pub fn roadtimes_impl(xdist: Array<Array<Int63>>, xrs: Array<Int63>, xrd: Array<
   let SR_clone_1 = Clone::clone(&SR);
   let P = snd::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Int63>(SR_clone_1));
   let E = snd::<(Array<Int63>, Array<Int63>), Int63>(SR);
-  let RR = xrs.length();
+  let RR = xo.length();
   let tmp = guard(E, RR);
   match bdec(tmp) {
     sumbool::left => {
       let D_clone = Clone::clone(&D);
       let X_clone = Clone::clone(&X);
       let I_clone = Clone::clone(&I);
-      let T0 = build_T(n, E, RR, W, D_clone, X_clone, I_clone, P, xrs, xrd, xrt);
-      answers(n, E, RR, D, X, I, T0, xqs, xqd)
+      let T0 = build_T(n, E, RR, W, D_clone, X_clone, I_clone, P, xo);
+      answers(n, E, RR, D, X, I, T0, xq)
     },
     sumbool::right => {
       std::mem::drop(P);
@@ -1569,16 +1637,13 @@ pub fn roadtimes_impl(xdist: Array<Array<Int63>>, xrs: Array<Int63>, xrd: Array<
       std::mem::drop(X);
       std::mem::drop(D);
       std::mem::drop(W);
-      std::mem::drop(xrs);
-      std::mem::drop(xrd);
-      std::mem::drop(xrt);
-      std::mem::drop(xqd);
-      let tmp_1 = xqs.length();
-      std::mem::drop(xqs);
-      Array::<(f64, f64)>::make(tmp_1, (__rocq_global_2601, __rocq_global_2601))
+      std::mem::drop(xo);
+      let tmp_1 = xq.length();
+      std::mem::drop(xq);
+      Array::<(f64, f64)>::make(tmp_1, (__rocq_global_2651, __rocq_global_2651))
     },
   }
 }
 const __rocq_global_461: Int63 = int63!(1073741824);
-const __rocq_global_2268: Int63 = int63!(68719476736);
-const __rocq_global_2601: f64 = f64::from_bits(0u64);
+const __rocq_global_2304: Int63 = int63!(68719476736);
+const __rocq_global_2651: f64 = f64::from_bits(0u64);

@@ -110,8 +110,10 @@ Elpi complexity msq.
 Arguments msq_cost : simpl never.
 
 (* -- the keys -- *)
-Definition key_step (x y : array int) (i : int) (A : array int) : array int :=
-  A.[i <- encode x.[i] y.[i]].
+Definition key_step (x : array (sint * sint)) (i : int) (A : array int) : array int :=
+  let p := x.[i] in A.[i <- encode (fst p) (snd p)].
+Elpi complexity fst.
+Elpi complexity snd.
 Elpi complexity key_step.
 Arguments key_step_cost : simpl never.
 
@@ -212,9 +214,9 @@ Definition calipers (L N : array int) (lL lN : int) : int :=
 Elpi complexity calipers.
 Arguments calipers_cost : simpl never.
 
-Definition diam2 (x y : array int) : int :=
+Definition diam2 (x : array (sint * sint)) : int :=
   let n := PArray.length x in
-  let A := loop n (fun _ _ => true) (key_step x y) 0 (PArray.make n 0) in
+  let A := loop n (fun _ _ => true) (key_step x) 0 (PArray.make n 0) in
   let A := msort A n in
   let '(Q, m) := loop n (fun _ _ => true) (dedup_step A) 1 (PArray.make n A.[0], 1) in
   if m <? 2 then 0
@@ -226,8 +228,8 @@ Definition diam2 (x y : array int) : int :=
 Elpi complexity diam2.
 Arguments diam2_cost : simpl never.
 
-Definition roberthood (x y : array sint) : float :=
-  PrimFloat.sqrt (PrimFloat.of_uint63 (diam2 x y)).
+Definition roberthood (x : array (sint * sint)) : float :=
+  PrimFloat.sqrt (PrimFloat.of_uint63 (diam2 x)).
 Elpi complexity roberthood.
 Arguments roberthood_cost : simpl never.
 
@@ -1758,10 +1760,11 @@ Lemma sqd_sym : forall a b, sqd a b = sqd b a.
 Proof. intros. unfold sqd. ring. Qed.
 
 Section Main.
-Variables (xs ys : list Z) (x y : array sint).
-Hypothesis Hv : valid_input xs ys.
-Hypothesis Hx : repr x xs.
-Hypothesis Hy : repr y ys.
+Variables (points : list (Z * Z)) (x : array (sint * sint)).
+Hypothesis Hv : valid_input points.
+Hypothesis Hx : repr x points.
+Local Notation xs := (map fst points).
+Local Notation ys := (map snd points).
 
 Let n := PArray.length x.
 Let NN := to_Z n.
@@ -1771,20 +1774,31 @@ Definition Y (a : Z) : Z := nth (Z.to_nat a) ys 0.
 Definition KEY (a : Z) : Z := EK (X a) (Y a).
 
 Lemma len_x : Z.of_nat (List.length xs) = NN.
-Proof. exact (proj1 Hx). Qed.
+Proof. rewrite length_map. exact (proj1 Hx). Qed.
 
 Lemma len_y : Z.of_nat (List.length ys) = NN.
-Proof. rewrite <- len_x. pose proof (vi_ys _ _ Hv) as E. unfold len in E. lia. Qed.
+Proof. rewrite length_map. exact (proj1 Hx). Qed.
 
 Lemma NN_bounds : 2 <= NN <= 100000.
-Proof. rewrite <- len_x. pose proof (vi_n _ _ Hv) as E. unfold len in E. lia. Qed.
-
-Lemma repr_get : forall (l : list Z) (t : array sint) (i : int), repr t l ->
-  to_Z i < Z.of_nat (List.length l) -> sv t.[i] = nth (Z.to_nat (to_Z i)) l 0.
 Proof.
-  intros l t i [_ H] Hi. destruct (H (Z.to_nat (to_Z i)) ltac:(lia)) as (m & E & R).
-  rewrite (nth_error_nth _ _ _ E). rewrite Z2Nat.id in R by (pose proof (to_Z_bounded i); lia).
-  rewrite of_to_Z in R. exact R.
+  pose proof (proj1 Hx) as L.
+  change (Z.of_nat (List.length points) = NN) in L.
+  pose proof (vi_n _ Hv) as E. unfold len in E. lia.
+Qed.
+
+Lemma repr_get : forall i, to_Z i < NN ->
+  sv (fst x.[i]) = X (to_Z i) /\ sv (snd x.[i]) = Y (to_Z i).
+Proof.
+  intros i Hi. pose proof (proj1 Hx) as L.
+  change (Z.of_nat (List.length points) = NN) in L.
+  pose proof (to_Z_bounded i).
+  destruct (proj2 Hx (Z.to_nat (to_Z i)) ltac:(lia)) as [p [E R]].
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  unfold X, Y. split.
+  - pose proof (nth_error_map fst (Z.to_nat (to_Z i)) points) as M.
+    rewrite E in M. rewrite (nth_error_nth _ _ _ M). exact (proj1 R).
+  - pose proof (nth_error_map snd (Z.to_nat (to_Z i)) points) as M.
+    rewrite E in M. rewrite (nth_error_nth _ _ _ M). exact (proj2 R).
 Qed.
 
 Lemma bound_nth : forall (l : list Z) (a : Z), Forall (fun c => Z.abs c <= 1000) l ->
@@ -1792,10 +1806,22 @@ Lemma bound_nth : forall (l : list Z) (a : Z), Forall (fun c => Z.abs c <= 1000)
 Proof. intros l a H Ha. rewrite Forall_forall in H. apply H, nth_In. lia. Qed.
 
 Lemma X_bound : forall a, 0 <= a < NN -> -1000 <= X a <= 1000.
-Proof. intros a Ha. pose proof (bound_nth xs a (vi_x _ _ Hv) ltac:(rewrite len_x; lia)). unfold X. lia. Qed.
+Proof.
+  intros a Ha.
+  assert (F : Forall (fun c => Z.abs c <= 1000) xs).
+  { rewrite Forall_map. eapply Forall_impl; [|exact (vi_coordinates _ Hv)].
+    intros p Hp. exact (proj1 Hp). }
+  pose proof (bound_nth xs a F ltac:(rewrite len_x; lia)). unfold X. lia.
+Qed.
 
 Lemma Y_bound : forall a, 0 <= a < NN -> -1000 <= Y a <= 1000.
-Proof. intros a Ha. pose proof (bound_nth ys a (vi_y _ _ Hv) ltac:(rewrite len_y; lia)). unfold Y. lia. Qed.
+Proof.
+  intros a Ha.
+  assert (F : Forall (fun c => Z.abs c <= 1000) ys).
+  { rewrite Forall_map. eapply Forall_impl; [|exact (vi_coordinates _ Hv)].
+    intros p Hp. exact (proj2 Hp). }
+  pose proof (bound_nth ys a F ltac:(rewrite len_y; lia)). unfold Y. lia.
+Qed.
 
 Lemma KEY_VK : forall a, 0 <= a < NN -> VK (KEY a).
 Proof. intros a Ha. exists (X a), (Y a). split; [apply X_bound; exact Ha |]. split; [apply Y_bound; exact Ha | reflexivity]. Qed.
@@ -1808,7 +1834,7 @@ Proof.
   unfold sqd, KEY. rewrite !PX_EK, !PY_EK by lia. reflexivity.
 Qed.
 
-Definition A0 : array int := loop n (fun _ _ => true) (key_step x y) 0%uint63 (PArray.make n 0%uint63).
+Definition A0 : array int := loop n (fun _ _ => true) (key_step x) 0%uint63 (PArray.make n 0%uint63).
 
 Lemma A0_spec : PArray.length A0 = n /\ forall a, 0 <= a < NN -> ag A0 a = KEY a.
 Proof.
@@ -1822,11 +1848,10 @@ Proof.
     intros a Ha'. rewrite Ei in Ha'.
     rewrite ag_set by (rewrite ?HA; fold NN; rewrite ?wB_val; lia).
     destruct (Z.eqb_spec a (to_Z i)) as [-> | Na]; [| apply Ha; lia].
-    assert (EX : sv x.[i] = X (to_Z i)) by (apply repr_get; [exact Hx | rewrite len_x; lia]).
-    assert (EY : sv y.[i] = Y (to_Z i)) by (apply repr_get; [exact Hy | rewrite len_y; lia]).
+    destruct (repr_get i ltac:(lia)) as [EX EY].
     pose proof (X_bound (to_Z i) ltac:(lia)). pose proof (Y_bound (to_Z i) ltac:(lia)).
-    assert (B1 : Z.abs (sv x.[i]) <= 1000) by (rewrite EX; apply (proj2 (Z.abs_le _ _)); lia).
-    assert (B2 : Z.abs (sv y.[i]) <= 1000) by (rewrite EY; apply (proj2 (Z.abs_le _ _)); lia).
+    assert (B1 : Z.abs (sv (fst x.[i])) <= 1000) by (rewrite EX; apply (proj2 (Z.abs_le _ _)); lia).
+    assert (B2 : Z.abs (sv (snd x.[i])) <= 1000) by (rewrite EY; apply (proj2 (Z.abs_le _ _)); lia).
     etransitivity; [exact (phi_encode _ _ B1 B2) |]. rewrite EX, EY. reflexivity.
 Qed.
 
@@ -1845,19 +1870,19 @@ Qed.
 
 
 Lemma diam2_main :
-  (exists a b, 0 <= a < NN /\ 0 <= b < NN /\ to_Z (diam2 x y) = sqd (KEY a) (KEY b)) /\
-  (forall a b, 0 <= a < NN -> 0 <= b < NN -> sqd (KEY a) (KEY b) <= to_Z (diam2 x y)).
+  (exists a b, 0 <= a < NN /\ 0 <= b < NN /\ to_Z (diam2 x) = sqd (KEY a) (KEY b)) /\
+  (forall a b, 0 <= a < NN -> 0 <= b < NN -> sqd (KEY a) (KEY b) <= to_Z (diam2 x)).
 Proof.
   pose proof NN_bounds as NB.
   destruct A1_spec as (L1 & S1 & M1 & M2).
   unfold diam2. cbv zeta.
-  change (loop (PArray.length x) (fun _ _ => true) (key_step x y) 0%uint63
+  change (loop (PArray.length x) (fun _ _ => true) (key_step x) 0%uint63
             (PArray.make (PArray.length x) 0%uint63)) with A0.
   change (msort A0 (PArray.length x)) with A1.
-  assert (EN : to_Z (@PArray.length int x) = NN) by reflexivity.
-  pose proof (dedup_spec A1 (@PArray.length int x) L1 ltac:(rewrite EN; lia) S1) as DS.
-  destruct (loop (@PArray.length int x) (fun _ _ => true) (dedup_step A1) 1
-              (PArray.make (@PArray.length int x) A1.[0], 1%uint63)) as [Q m].
+  assert (EN : to_Z (PArray.length x) = NN) by reflexivity.
+  pose proof (dedup_spec A1 (PArray.length x) L1 ltac:(rewrite EN; lia) S1) as DS.
+  destruct (loop (PArray.length x) (fun _ _ => true) (dedup_step A1) 1
+              (PArray.make (PArray.length x) A1.[0], 1%uint63)) as [Q m].
   destruct DS as (HQl & Hm & Hinc & D1 & D2). rewrite EN in Hm, D1, D2.
   assert (QK : forall z, 0 <= z < to_Z m -> exists a, 0 <= a < NN /\ ag Q z = KEY a).
   { intros z Hz. destruct (D1 z Hz) as (s & Hs & E). destruct (M1 s Hs) as (a & Ha & E').
@@ -1967,33 +1992,34 @@ Proof. intros. lia. Qed.
 Lemma sq_le_sqrt : forall a b, a <= b -> (R_sqrt.sqrt (IZR a) <= R_sqrt.sqrt (IZR b))%R.
 Proof. intros a b H. apply R_sqrt.sqrt_le_1_alt, IZR_le, H. Qed.
 
-Lemma roberthood_correct_main : forall (xs ys : list Z) (x y : array sint),
-  valid_input xs ys -> repr x xs -> repr y ys ->
-  exists r : R, repr (roberthood x y) r /\ roberthood_spec xs ys r.
+Lemma roberthood_correct_main : forall (points : list (Z * Z)) (x : array (sint * sint)),
+  valid_input points -> repr x points ->
+  exists r : R, repr (roberthood x) r /\ roberthood_spec points r.
 Proof.
-  intros xs ys x y Hv Hx Hy.
-  pose proof (NN_bounds xs ys x Hv Hx) as NB.
-  destruct (diam2_main xs ys x y Hv Hx Hy) as [(a & b & Ha & Hb & E) Hall].
+  intros points x Hv Hx.
+  pose proof (NN_bounds points x Hv Hx) as NB.
+  destruct (diam2_main points x Hv Hx) as [(a & b & Ha & Hb & E) Hall].
   set (NN := to_Z (PArray.length x)) in *.
-  set (Dz := to_Z (diam2 x y)) in *.
-  assert (Bd : forall a b, 0 <= a < NN -> 0 <= b < NN -> 0 <= sqd (KEY xs ys a) (KEY xs ys b) <= 8000000).
-  { intros a' b' Ha' Hb'. rewrite (KEY_sqd xs ys x Hv Hx) by assumption.
-    pose proof (X_bound xs ys x Hv Hx a' Ha'). pose proof (X_bound xs ys x Hv Hx b' Hb').
-    pose proof (Y_bound xs ys x Hv Hx a' Ha'). pose proof (Y_bound xs ys x Hv Hx b' Hb').
+  set (Dz := to_Z (diam2 x)) in *.
+  assert (Bd : forall a b, 0 <= a < NN -> 0 <= b < NN -> 0 <= sqd (KEY points a) (KEY points b) <= 8000000).
+  { intros a' b' Ha' Hb'. rewrite (KEY_sqd points x Hv Hx) by assumption.
+    pose proof (X_bound points x Hv Hx a' Ha'). pose proof (X_bound points x Hv Hx b' Hb').
+    pose proof (Y_bound points x Hv Hx a' Ha'). pose proof (Y_bound points x Hv Hx b' Hb').
     assert (B : forall u, -2000 <= u <= 2000 -> 0 <= u * u <= 4000000) by (intros; nia).
-    pose proof (B (X xs a' - X xs b') ltac:(lia)). pose proof (B (Y ys a' - Y ys b') ltac:(lia)). lia. }
+    pose proof (B (X points a' - X points b') ltac:(lia)). pose proof (B (Y points a' - Y points b') ltac:(lia)). lia. }
   pose proof (Bd a b Ha Hb) as BD. rewrite <- E in BD.
-  assert (Rd : repr (of_uint63 (diam2 x y)) (IZR Dz))
+  assert (Rd : repr (of_uint63 (diam2 x)) (IZR Dz))
     by (apply repr_of_uint63_exact; unfold Dz; lia).
   pose proof (repr_sqrt _ _ Rd ltac:(apply IZR_le; lia)) as Rs.
   exists (rnd (R_sqrt.sqrt (IZR Dz))). split; [exact Rs |].
   exists (R_sqrt.sqrt (IZR Dz)). split.
   - (* the longest distance *)
     assert (Dist : forall i j : N, (Z.of_N i < NN)%Z -> (Z.of_N j < NN)%Z ->
-              Prelude.dist xs ys i j = R_sqrt.sqrt (IZR (sqd (KEY xs ys (Z.of_N i)) (KEY xs ys (Z.of_N j))))).
-    { intros i j Hi Hj. rewrite (KEY_sqd xs ys x Hv Hx) by lia. unfold Prelude.dist, get_list_Z, X, Y.
-      rewrite !Z_N_nat'. reflexivity. }
-    pose proof (len_x xs x Hx) as LX. fold NN in LX.
+              Prelude.dist points i j = R_sqrt.sqrt (IZR (sqd (KEY points (Z.of_N i)) (KEY points (Z.of_N j))))).
+    { intros i j Hi Hj. rewrite (KEY_sqd points x Hv Hx) by lia. unfold Prelude.dist, X, Y.
+      rewrite !Z_N_nat'.
+      rewrite !(map_nth fst points (0, 0)), !(map_nth snd points (0, 0)). reflexivity. }
+    pose proof (len_x points x Hx) as LX. rewrite length_map in LX. fold NN in LX.
     split.
     + destruct (Z.eq_dec a b) as [Eab | Nab].
       * exists 0%N, 1%N. split; [unfold arrow_pair, len; split; [lia | split; [lia | discriminate]] |].
@@ -2023,9 +2049,9 @@ Proof.
 Qed.
 
 Lemma roberthood_correct :
-  forall (xs ys : list Z) (x y : array sint),
-    valid_input xs ys -> repr x xs -> repr y ys ->
-    exists r : R, repr (roberthood x y) r /\ roberthood_spec xs ys r.
+  forall (points : list (Z * Z)) (x : array (sint * sint)),
+    valid_input points -> repr x points ->
+    exists r : R, repr (roberthood x) r /\ roberthood_spec points r.
 Proof. exact roberthood_correct_main. Qed.
 
 (* ================================================================== *)
@@ -2306,11 +2332,13 @@ Proof.
   specialize (Hmr Hn ltac:(lia) HA). lia.
 Qed.
 
-Lemma key_step_time x xC y yC i iC A AC :
-  (cost (extract (extract (key_step_cost stepsCM x xC) y yC) i iC) +
-   cost (extract (extract (extract (key_step_cost stepsCM x xC) y yC) i iC) A AC) <= 60)%nat.
+Lemma key_step_time x xC i iC A AC :
+  (cost (extract (key_step_cost stepsCM x xC) i iC) +
+   cost (extract (extract (key_step_cost stepsCM x xC) i iC) A AC) <= 60)%nat.
 Proof.
-  unfold key_step_cost, encode_cost. cost_simpl. const_costs. lia.
+  unfold key_step_cost, encode_cost, fst_cost, snd_cost. cost_simpl.
+  generalize (array_elems xC i). generalize x.[i].
+  intros p w. destruct w. cost_simpl. const_costs. lia.
 Qed.
 
 Lemma neg_step_time Q QC m mC i iC B BC :
@@ -2460,18 +2488,18 @@ Proof.
   unfold dedup_step. destruct (A.[j] =? Q.[m - 1]); cbn [snd]; lia.
 Qed.
 
-Lemma diam2_time x xC y yC : (1 <= φ (PArray.length x) <= 100000)%Z ->
-  (cost (diam2_cost stepsCM x xC) + cost (extract (diam2_cost stepsCM x xC) y yC)
+Lemma diam2_time x xC : (1 <= φ (PArray.length x) <= 100000)%Z ->
+  (cost (diam2_cost stepsCM x xC)
     <= (Nat.log2 (Z.to_nat (φ (PArray.length x))) + 1) * (Z.to_nat (φ (PArray.length x)) * 600 + 200)
        + Z.to_nat (φ (PArray.length x)) * 3000 + 3000)%nat.
 Proof.
   intros Hn. remember (Z.to_nat (φ (PArray.length x))) as NN eqn:EN.
   remember ((Nat.log2 NN + 1) * (NN * 600 + 200) + NN * 3000 + 3000)%nat as RHS eqn:ER.
   unfold diam2_cost. cost_simpl. zero_layers.
-  gen_loop_f (key_step x y) (fun (_ : int) (_ : array int) => True) (fun _ : array int => 0%nat) 60%nat.
+  gen_loop_f (key_step x) (fun (_ : int) (_ : array int) => True) (fun _ : array int => 0%nat) 60%nat.
   { reflexivity. }
   { intros; reflexivity. }
-  { intros j jC t tC _ _. split; [exact I|]. pose proof (key_step_time x xC y yC j jC t tC) as HK. cost_align HK. lia. }
+  { intros j jC t tC _ _. split; [exact I|]. pose proof (key_step_time x xC j jC t tC) as HK. cost_align HK. lia. }
   { exact I. }
   gen_msort. const_costs.
   gen_loop_f dedup_step (fun (_ : int) (_ : array int * int) => True) (fun _ : array int * int => 0%nat) 60%nat.
@@ -2481,7 +2509,7 @@ Proof.
     match goal with |- context [dedup_step_cost stepsCM ?A ?AC] => pose proof (dedup_step_time A AC j jC t tC) as HK end.
     cost_align HK. lia. }
   { exact I. }
-  set (A1 := msort (loop (length x) (fun (_ : int) (_ : array int) => true) (key_step x y) 0 (make (length x) 0%uint63)) (length x)) in *.
+  set (A1 := msort (loop (length x) (fun (_ : int) (_ : array int) => true) (key_step x) 0 (make (length x) 0%uint63)) (length x)) in *.
   pose proof (dedup_res A1 (length x) (make (length x) A1.[0]) ltac:(lia)) as HD.
   cost_destruct_witness (loop (length x) (fun _ _ => true) (dedup_step A1) 1 (make (length x) A1.[0], 1%uint63)) as [Q QC m mC] eqn:ED.
   cost_simpl.
@@ -2537,19 +2565,17 @@ Qed.
 
 
 Theorem roberthood_time : exists c1 c2 : nat,
-  forall (abscissas ordinates : list Z)
-  (abscissas_arr ordinates_arr : array sint),
-  valid_input abscissas ordinates ->
-  repr abscissas_arr abscissas -> repr ordinates_arr
-  ordinates ->
-  (cost2 roberthood_cost abscissas_arr ordinates_arr <= c1 * ((size abscissas_arr + 1) * (Nat.log2 (size abscissas_arr) + 1)) + c2)%nat.
+  forall (points : list (Z * Z)) (points_arr : array (sint * sint)),
+  valid_input points -> repr points_arr points ->
+  roberthood_time_spec c1 c2 (size points_arr) (cost1 roberthood_cost points_arr).
 Proof.
-  exists 3600%nat, 4000%nat. intros xs ys x y Hv Hx Hy.
-  pose proof (NN_bounds xs ys x Hv Hx) as HB.
+  exists 3600%nat, 4000%nat. intros points x Hv Hx.
+  pose proof (NN_bounds points x Hv Hx) as HB.
+  unfold roberthood_time_spec.
   remember (3600 * ((size x + 1) * (Nat.log2 (size x) + 1)) + 4000)%nat as RHS eqn:ER.
-  unfold cost2. rewrite call_cost2_eq. unfold roberthood_cost. cost_simpl. zero_layers.
-  match goal with |- context [extract (diam2_cost stepsCM x ?wx) y ?wy] =>
-  pose proof (diam2_time x wx y wy
+  unfold cost1, roberthood_cost. cost_simpl. zero_layers.
+  match goal with |- context [diam2_cost stepsCM x ?wx] =>
+  pose proof (diam2_time x wx
     (conj (Z.le_trans 1%Z 2%Z _ ltac:(lia) (proj1 HB)) (proj2 HB))) as HD end. cost_align HD.
   match type of HD with context [Nat.log2 ?a] => assert (ES : a = size x) by reflexivity; rewrite ES in HD end.
   subst RHS.

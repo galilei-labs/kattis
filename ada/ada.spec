@@ -72,8 +72,7 @@ Fixpoint poly_eval (coefficients : list R)
 (** The polynomial [coefficients], evaluated at [start] and successive inputs
     separated by [spacing], produces [values] in order. *)
 Definition produces (coefficients : list R)
-  (start spacing : R)
-    (values : list Z) : Prop :=
+  (start spacing : R) (values : list Z) : Prop :=
   forall j : nat, (j < List.length values)%nat ->
     poly_eval coefficients
       (start + INR j * spacing)%R = IZR (nth j values 0).
@@ -81,8 +80,7 @@ Definition produces (coefficients : list R)
 (** Some polynomial of degree at most [degree] produces [values] at the regularly
     spaced inputs beginning at [start]. *)
 Definition fits_degree (start spacing : R)
-  (values : list Z) (degree : N)
-    : Prop :=
+  (values : list Z) (degree : N) : Prop :=
   exists coefficients : list R,
     len coefficients = (degree + 1)%N /\
     produces coefficients start spacing values.
@@ -90,11 +88,9 @@ Definition fits_degree (start spacing : R)
 (** [degree] is the least degree of any polynomial fitting the observations at the
     given spacing. *)
 Definition minimal_degree (start spacing : R)
-  (values : list Z) (degree : N)
-    : Prop :=
+  (values : list Z) (degree : N) : Prop :=
   fits_degree start spacing values degree /\
-  forall degree', fits_degree start spacing values degree'
-    ->
+  forall degree', fits_degree start spacing values degree' ->
     (degree <= degree')%N.
 
 (** [@inside ada_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
@@ -154,9 +150,9 @@ Program ada : array sint -> uint * sint.
 (** [@requirement ada_spec] [@fold full correctness
     statement] On valid represented inputs, the program
     returns a represented output satisfying [ada_spec]. *)
-Specification ada_correct : forall (values : list Z)
-  (values_arr : array sint),
-  valid_input values -> repr values_arr values ->
+Specification ada_correct : forall (values : list Z) (values_arr : array sint),
+  valid_input values ->
+  repr values_arr values ->
   exists output : N * Z, repr (ada values_arr) output
     /\ ada_spec values output.
 
@@ -169,9 +165,9 @@ Complexity ada_cost for ada.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1)^2 + c2 steps of the cost model on a valid input, n the number of values (the finite-difference table), for two constants
     quantified before the inputs, on every valid input. [@requirement ada_time_spec] *)
 Specification ada_time : exists c1 c2 : nat,
-  forall (values : list Z)
-  (values_arr : array sint),
-  valid_input values -> repr values_arr values ->
+  forall (values : list Z) (values_arr : array sint),
+  valid_input values ->
+  repr values_arr values ->
   ada_time_spec c1 c2 (size values_arr) (cost1 ada_cost values_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

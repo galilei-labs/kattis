@@ -62,8 +62,7 @@ Definition count_lt (pivot : N) (values : list N) : nat :=
 Fixpoint inv_list (values : list N) : nat :=
   match values with
   | [] => 0%nat
-  | first :: rest => (count_lt first rest + inv_list rest)
-    %nat
+  | first :: rest => (count_lt first rest + inv_list rest) %nat
   end.
 
 (** [@inside inversions_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
@@ -71,8 +70,7 @@ Record valid_input (sequence : list N) : Prop := {
   (* 1 <= n <= 5 * 10^5 *)
   vi_length : 1 <= len sequence <= 5 * 10 ^ 5;
   (* 0 <= a[i] <= 10^9 - 1 *)
-  vi_values : Forall (fun element => element <= 10 ^ 9 - 1)
-    sequence;
+  vi_values : Forall (fun element => element <= 10 ^ 9 - 1) sequence;
   (* the integers are distinct *)
   vi_distinct : NoDup sequence;
 }.
@@ -83,9 +81,7 @@ Record valid_input (sequence : list N) : Prop := {
     The output counts index pairs for which the earlier value is strictly greater than
     the later value. *)
 Definition inversions_spec
-  (sequence : list N)
-  (output : N)
-  : Prop :=
+  (sequence : list N) (output : N) : Prop :=
   output = N.of_nat (inv_list sequence).
 
 (** ** Complexity *)
@@ -116,7 +112,8 @@ Program inversions : array uint -> uint.
     [inversions_spec]. *)
 Specification inversions_correct :
   forall (sequence : list N) (sequence_arr : array uint),
-  valid_input sequence -> repr sequence_arr sequence ->
+  valid_input sequence ->
+  repr sequence_arr sequence ->
   exists output : N,
     repr (inversions sequence_arr) output /\
     inversions_spec sequence output.

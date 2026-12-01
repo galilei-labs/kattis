@@ -68,8 +68,7 @@ Definition get (permutation : list N) (i : N) : N :=
 (** [first], [second], and [third] have equal successive differences, computed as
     integers. *)
 Definition progression (first second third : N) : Prop :=
-  (Z.of_N first - Z.of_N second = Z.of_N second - Z.of_N
-    third)%Z.
+  (Z.of_N first - Z.of_N second = Z.of_N second - Z.of_N third)%Z.
 
 (** Three entries at strictly increasing indices form an arithmetic progression. *)
 Definition has_progression (permutation : list N) : Prop :=
@@ -101,8 +100,7 @@ Record valid_input (permutation : list N) : Prop := {
     The output is true exactly when no three entries in increasing index order form an
     arithmetic progression. *)
 Definition antiarithmetic_spec (permutation : list N)
-  (output : bool)
-    : Prop :=
+  (output : bool) : Prop :=
   output = true <-> is_antiarithmetic permutation.
 
 (** ** Complexity *)
@@ -147,10 +145,9 @@ Program antiarithmetic : array uint -> bool.
     the program returns a represented output satisfying
     [antiarithmetic_spec]. *)
 Specification antiarithmetic_correct :
-  forall (permutation : list N)
-    (permutation_arr : array uint),
-  valid_input permutation
-    -> repr permutation_arr permutation ->
+  forall (permutation : list N) (permutation_arr : array uint),
+  valid_input permutation ->
+  repr permutation_arr permutation ->
   exists output : bool,
     repr (antiarithmetic permutation_arr) output /\
     antiarithmetic_spec permutation output.
@@ -164,10 +161,9 @@ Complexity antiarithmetic_cost for antiarithmetic.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (n / 63 + 1) + c2 steps of the cost model on a valid input, n the length of the permutation (the bitset scan, one word of 63 steps at a time), for two constants
     quantified before the inputs, on every valid input. [@requirement antiarithmetic_time_spec] *)
 Specification antiarithmetic_time : exists c1 c2 : nat,
-  forall (permutation : list N)
-  (permutation_arr : array uint),
-  valid_input permutation
-  -> repr permutation_arr permutation ->
+  forall (permutation : list N) (permutation_arr : array uint),
+  valid_input permutation ->
+  repr permutation_arr permutation ->
   antiarithmetic_time_spec c1 c2 (size permutation_arr) (cost1 antiarithmetic_cost permutation_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

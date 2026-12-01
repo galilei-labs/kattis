@@ -69,14 +69,12 @@ Fixpoint sum (l : list N) : N :=
   end.
 
 (** The weights of the people that [assignment] places on the first team. *)
-Definition team (weights : list N) (assignment : list bool)
-  : list N :=
+Definition team (weights : list N) (assignment : list bool) : list N :=
   map fst (filter snd (combine weights assignment)).
 
 (** The [weights] of the people on the other [team]. *)
 Definition other_team (weights : list N)
-  (assignment : list bool)
-  : list N :=
+  (assignment : list bool) : list N :=
   team weights (map negb assignment).
 
 (** [assignment] assigns each person to one of two teams whose sizes differ by at
@@ -84,16 +82,15 @@ Definition other_team (weights : list N)
 Definition division (weights : list N)
   (assignment : list bool) : Prop :=
   len assignment = len weights /\
-  (Z.abs (Z.of_N (len (team weights assignment)) -
-          Z.of_N (len (other_team weights assignment)) ) <=
-            1)%Z.
+  (Z.abs (Z.of_N (len (team weights assignment)) - Z.of_N (len (other_team
+    weights assignment)) ) <= 1)%Z.
 
 (** The difference between the total [weights] of the two
     teams. *)
 Definition gap (weights : list N) (assignment : list bool) :
   Z :=
-  Z.abs (Z.of_N (sum (team weights assignment)) -
-         Z.of_N (sum (other_team weights assignment))).
+  Z.abs (Z.of_N (sum (team weights assignment)) - Z.of_N (sum (other_team
+    weights assignment))).
 
 (** [@inside tugofwar_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (weights : list N) : Prop := {
@@ -111,9 +108,7 @@ Record valid_input (weights : list N) : Prop := {
     person to one team, with team sizes differing by at most one and the
     difference between total weights as small as possible. *)
 Definition tugofwar_spec
-  (weights : list N)
-  (output : N * N)
-  : Prop :=
+  (weights : list N) (output : N * N) : Prop :=
   match output with
   | (lighter_total, heavier_total) =>
       lighter_total <= heavier_total /\
@@ -124,8 +119,7 @@ Definition tugofwar_spec
           /\
         forall assignment', division weights assignment' ->
           (gap weights assignment <= gap weights
-        assignment')
-            %Z
+        assignment') %Z
   end.
 
 (** ** Complexity *)
@@ -156,7 +150,8 @@ Program tugofwar : array uint -> uint * uint.
     [tugofwar_spec]. *)
 Specification tugofwar_correct :
   forall (weights : list N) (weights_arr : array uint),
-  valid_input weights -> repr weights_arr weights ->
+  valid_input weights ->
+  repr weights_arr weights ->
   exists output : N * N,
     repr (tugofwar weights_arr) output /\
     tugofwar_spec weights output.
@@ -171,7 +166,8 @@ Complexity tugofwar_cost for tugofwar.
     quantified before the inputs, on every valid input. [@requirement tugofwar_time_spec] *)
 Specification tugofwar_time : exists c1 c2 : nat,
   forall (weights : list N) (weights_arr : array uint),
-  valid_input weights -> repr weights_arr weights ->
+  valid_input weights ->
+  repr weights_arr weights ->
   tugofwar_time_spec c1 c2 (size weights_arr) (sizes weights_arr) (cost1 tugofwar_cost weights_arr).
 
 (** [@hide] The permitted kernel primitives and their

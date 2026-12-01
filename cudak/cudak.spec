@@ -67,8 +67,7 @@ Inductive digit_sum : N -> N -> Prop :=
 (** [candidate] lies in the inclusive interval from [lower_bound] to [upper_bound]
     and has decimal digit sum [target_sum]. *)
 Definition qualifies
-  (lower_bound upper_bound target_sum candidate : N)
-    : Prop :=
+  (lower_bound upper_bound target_sum candidate : N) : Prop :=
   lower_bound <= candidate <= upper_bound
     /\ digit_sum candidate target_sum.
 
@@ -100,17 +99,14 @@ Record valid_input
     The output gives the number of integers in the inclusive interval with the required
     digit sum and the smallest such integer. *)
 Definition cudak_spec
-  (lower_bound upper_bound target_sum : N)
-    (output : N * N) : Prop :=
+  (lower_bound upper_bound target_sum : N) (output : N * N) : Prop :=
   match output with
   | (match_count, smallest) =>
-      count_is (qualifies lower_bound upper_bound
-        target_sum) match_count /\
+      count_is (qualifies lower_bound upper_bound target_sum) match_count /\
       qualifies lower_bound upper_bound target_sum smallest
         /\
       (forall candidate,
-         qualifies lower_bound upper_bound target_sum
-           candidate ->
+         qualifies lower_bound upper_bound target_sum candidate ->
          smallest <= candidate)
   end.
 
@@ -146,16 +142,13 @@ Program cudak : uint -> uint -> uint -> uint * uint.
     [cudak_spec]. *)
 Specification cudak_correct :
   forall (lower_bound upper_bound target_sum : N)
-         (lower_bound_int upper_bound_int target_sum_int :
-           uint),
+         (lower_bound_int upper_bound_int target_sum_int : uint),
   valid_input lower_bound upper_bound target_sum ->
-  repr lower_bound_int lower_bound
-    -> repr upper_bound_int upper_bound ->
+  repr lower_bound_int lower_bound ->
+  repr upper_bound_int upper_bound ->
   repr target_sum_int target_sum ->
   exists output : N * N,
-    repr (cudak lower_bound_int upper_bound_int
-      target_sum_int)
-      output /\
+    repr (cudak lower_bound_int upper_bound_int target_sum_int) output /\
     cudak_spec lower_bound upper_bound target_sum output.
 
 (** ** Complexity *)
@@ -168,11 +161,10 @@ Complexity cudak_cost for cudak.
     quantified before the inputs, on every valid input. [@requirement cudak_time_spec] *)
 Specification cudak_time : exists c1 c2 : nat,
   forall (lower_bound upper_bound target_sum : N)
-  (lower_bound_int upper_bound_int target_sum_int :
-  uint),
+         (lower_bound_int upper_bound_int target_sum_int : uint),
   valid_input lower_bound upper_bound target_sum ->
-  repr lower_bound_int lower_bound
-  -> repr upper_bound_int upper_bound ->
+  repr lower_bound_int lower_bound ->
+  repr upper_bound_int upper_bound ->
   repr target_sum_int target_sum ->
   cudak_time_spec c1 c2 (size upper_bound_int) (size target_sum_int) (cost3 cudak_cost lower_bound_int upper_bound_int target_sum_int).
 

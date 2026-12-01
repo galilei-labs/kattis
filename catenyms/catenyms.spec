@@ -78,8 +78,7 @@ Definition slen (word : string) : N :=
 
 (** Every character of [word] is a lowercase English letter. *)
 Definition lowercase (word : string) : Prop :=
-  forall position character, String.get position word = Some
-    character ->
+  forall position character, String.get position word = Some character ->
     97 <= Ascii.N_of_ascii character <= 122.
 
 (** The last letter of [left] equals the first letter of [right]. *)
@@ -124,8 +123,7 @@ Record valid_input (words : list string) : Prop := {
     The output is the lexicographically smallest period-separated chain using every word
     once with matching endpoint letters, or None if no chain exists. *)
 Definition catenyms_spec (words : list string)
-  (output : option (list string))
-  : Prop :=
+  (output : option (list string)) : Prop :=
   match output with
   | None => ~ exists chain, is_answer words chain
   | Some chain =>
@@ -171,12 +169,12 @@ Program catenyms : array PrimString.string -> option
     returns a represented output satisfying
     [catenyms_spec]. *)
 Specification catenyms_correct :
-  forall (words : list string)
-    (words_arr : array PrimString.string),
-  valid_input words -> repr words_arr words ->
+  forall (words : list string) (words_arr : array PrimString.string),
+  valid_input words ->
+  repr words_arr words ->
   exists output : option (list string),
-    repr (catenyms words_arr) output
-      /\ catenyms_spec words output.
+    repr (catenyms words_arr) output /\
+    catenyms_spec words output.
 
 (** ** Complexity *)
 
@@ -187,9 +185,9 @@ Complexity catenyms_cost for catenyms.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + 1) + c2 steps of the cost model on a valid input, n the number of words (the sort, each comparison a primitive; the Euler path is linear), for two constants
     quantified before the inputs, on every valid input. [@requirement catenyms_time_spec] *)
 Specification catenyms_time : exists c1 c2 : nat,
-  forall (words : list string)
-  (words_arr : array PrimString.string),
-  valid_input words -> repr words_arr words ->
+  forall (words : list string) (words_arr : array PrimString.string),
+  valid_input words ->
+  repr words_arr words ->
   catenyms_time_spec c1 c2 (size words_arr) (cost1 catenyms_cost words_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

@@ -17,6 +17,8 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<std::cmp::O
 
 pub type uint = Int63;
 
+pub type conflict_array = Array<(rocq_string::RocqString, rocq_string::RocqString)>;
+
 // Rocq: Committeeassignment.committeeassignment_implem.bdec
 pub fn bdec(b_1: bool) -> sumbool {
   if b_1 {
@@ -153,32 +155,47 @@ pub fn insert(K: Array<rocq_string::RocqString>, p: Int63, s: rocq_string::RocqS
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Committeeassignment.committeeassignment_implem.build
 // Variant: uncurried
-pub fn build_1(y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString>, m: Int63, i: Int63, K: Array<rocq_string::RocqString>, p: Int63) -> (Array<rocq_string::RocqString>, Int63) {
-  build(y, z, m, i, K, p, ())
+pub fn build_1(y: Array<(rocq_string::RocqString, rocq_string::RocqString)>, m: Int63, i: Int63, K: Array<rocq_string::RocqString>, p: Int63) -> (Array<rocq_string::RocqString>, Int63) {
+  build(y, m, i, K, p, ())
 }
 
 // Rocq: Committeeassignment.committeeassignment_implem.build (local: build)
 // Variant: uncurried, lifted
-pub fn build(y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString>, m: Int63, i: Int63, K: Array<rocq_string::RocqString>, p: Int63, _H: ()) -> (Array<rocq_string::RocqString>, Int63) {
+pub fn build(y: Array<(rocq_string::RocqString, rocq_string::RocqString)>, m: Int63, i: Int63, K: Array<rocq_string::RocqString>, p: Int63, _H: ()) -> (Array<rocq_string::RocqString>, Int63) {
   let tmp = i < m;
   match bdec(tmp) {
     sumbool::left => {
       let y_ref = &y;
       let tmp_1 = y_ref.get_cloned(i);
-      let tmp_2 = insert(K, p, tmp_1);
+      let tmp_2 = insert(K, p, fst::<rocq_string::RocqString, rocq_string::RocqString>(tmp_1));
       match &tmp_2 {
         (p1, K1) => {
-          let z_ref = &z;
-          let tmp_3 = z_ref.get_cloned(i);
+          let y_ref_1 = &y;
+          let tmp_3 = y_ref_1.get_cloned(i);
+          let tmp_4 = snd::<rocq_string::RocqString, rocq_string::RocqString>(tmp_3);
           let p1_clone = Clone::clone(p1);
           let K1_clone = Clone::clone(K1);
           std::mem::drop(tmp_2);
-          let tmp_4 = insert(p1_clone, K1_clone, tmp_3);
-          match tmp_4 {
-            (v49, v51) => {
-              build(y, z, m, i + int63!(1), v49, v51, ())
+          let tmp_5 = insert(p1_clone, K1_clone, tmp_4);
+          match tmp_5 {
+            (v56, v58) => {
+              build(y, m, i + int63!(1), v56, v58, ())
             },
           }
         },
@@ -186,7 +203,6 @@ pub fn build(y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString
     },
     sumbool::right => {
       std::mem::drop(y);
-      std::mem::drop(z);
       (K, p)
     },
   }
@@ -194,32 +210,33 @@ pub fn build(y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString
 
 // Rocq: Committeeassignment.committeeassignment_implem.fill
 // Variant: uncurried
-pub fn fill_1(y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString>, K: Array<rocq_string::RocqString>, p: Int63, m: Int63, i: Int63, tbl: Array<bool>) -> Array<bool> {
-  fill(y, z, K, p, m, i, tbl, ())
+pub fn fill_1(y: Array<(rocq_string::RocqString, rocq_string::RocqString)>, K: Array<rocq_string::RocqString>, p: Int63, m: Int63, i: Int63, tbl: Array<bool>) -> Array<bool> {
+  fill(y, K, p, m, i, tbl, ())
 }
 
 // Rocq: Committeeassignment.committeeassignment_implem.fill (local: fill)
 // Variant: uncurried, lifted
-pub fn fill(y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString>, K: Array<rocq_string::RocqString>, p: Int63, m: Int63, i: Int63, tbl: Array<bool>, _H: ()) -> Array<bool> {
+pub fn fill(y: Array<(rocq_string::RocqString, rocq_string::RocqString)>, K: Array<rocq_string::RocqString>, p: Int63, m: Int63, i: Int63, tbl: Array<bool>, _H: ()) -> Array<bool> {
   let tmp = i < m;
   match bdec(tmp) {
     sumbool::left => {
       let y_ref = &y;
       let tmp_1 = y_ref.get_cloned(i);
+      let tmp_2 = fst::<rocq_string::RocqString, rocq_string::RocqString>(tmp_1);
       let K_clone = Clone::clone(&K);
-      let u = look(K_clone, p, tmp_1);
-      let z_ref = &z;
-      let tmp_2 = z_ref.get_cloned(i);
+      let u = look(K_clone, p, tmp_2);
+      let y_ref_1 = &y;
+      let tmp_3 = y_ref_1.get_cloned(i);
+      let tmp_4 = snd::<rocq_string::RocqString, rocq_string::RocqString>(tmp_3);
       let K_clone_1 = Clone::clone(&K);
-      let v = look(K_clone_1, p, tmp_2);
-      let tmp_3 = i + int63!(1);
-      let tmp_4 = tbl.set(u * p + v, true);
-      let tmp_5 = v * p;
-      fill(y, z, K, p, m, tmp_3, tmp_4.set(tmp_5 + u, true), ())
+      let v = look(K_clone_1, p, tmp_4);
+      let tmp_5 = i + int63!(1);
+      let tmp_6 = tbl.set(u * p + v, true);
+      let tmp_7 = v * p;
+      fill(y, K, p, m, tmp_5, tmp_6.set(tmp_7 + u, true), ())
     },
     sumbool::right => {
       std::mem::drop(y);
-      std::mem::drop(z);
       std::mem::drop(K);
       tbl
     },
@@ -364,24 +381,23 @@ pub fn deepen(tbl: Array<bool>, p: Int63, P: Int63, k: Int63, col: Array<Int63>,
 
 // Rocq: Committeeassignment.committeeassignment_implem.committees_impl
 // Variant: uncurried
-pub fn committees_impl(_n: Int63, y: Array<rocq_string::RocqString>, z: Array<rocq_string::RocqString>) -> Int63 {
+pub fn committees_impl(_n: Int63, y: Array<(rocq_string::RocqString, rocq_string::RocqString)>) -> Int63 {
   let m = y.length();
   let tmp = m + m;
   let tmp_1 = rocq_string::StringPayload::from_static(b"");
   let tmp_2 = Array::<rocq_string::RocqString>::make(tmp, rocq_string::RocqString::from_payload(tmp_1));
   let y_clone = Clone::clone(&y);
-  let z_clone = Clone::clone(&z);
-  let tmp_3 = build_1(y_clone, z_clone, m, int63!(0), tmp_2, int63!(0));
+  let tmp_3 = build_1(y_clone, m, int63!(0), tmp_2, int63!(0));
   match tmp_3 {
-    (v39, v41) => {
-      let K = &v41;
-      let tmp_4 = v41 * v41;
-      let tbl = fill_1(y, z, v39, v41, m, int63!(0), Array::<bool>::make(tmp_4, false));
+    (v35, v37) => {
+      let K = &v37;
+      let tmp_4 = v37 * v37;
+      let tbl = fill_1(y, v35, v37, m, int63!(0), Array::<bool>::make(tmp_4, false));
       let tmp_5 = int63!(1);
-      let P = if v41 < tmp_5 {
+      let P = if v37 < tmp_5 {
         int63!(1)
       } else {
-        v41
+        v37
       };
       let tmp_6 = Array::<Int63>::make(P, int63!(0));
       let K_clone = Clone::clone(K);

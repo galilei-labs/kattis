@@ -44,34 +44,6 @@ pub fn init_loop(n: Int63, k: Int63, tl: Array<Int63>, _H: ()) -> Array<Int63> {
   }
 }
 
-// Rocq: Joinstrings.joinstrings_implem.ops_loop
-// Variant: uncurried
-pub fn ops_loop_1(xa: Array<Int63>, xb: Array<Int63>, m: Int63, k: Int63, nx: Array<Int63>, tl: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
-  ops_loop(xa, xb, m, k, nx, tl, ())
-}
-
-// Rocq: Joinstrings.joinstrings_implem.ops_loop (local: ops_loop)
-// Variant: uncurried, lifted
-pub fn ops_loop(xa: Array<Int63>, xb: Array<Int63>, m: Int63, k: Int63, nx: Array<Int63>, tl: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
-  let tmp = k < m;
-  match bdec(tmp) {
-    sumbool::left => {
-      let tmp_1 = xa.get_cloned(k);
-      let x = tmp_1 - int63!(1);
-      let tmp_2 = xb.get_cloned(k);
-      let y = tmp_2 - int63!(1);
-      let ty = tl.get_cloned(y);
-      let tx = tl.get_cloned(x);
-      ops_loop(xa, xb, m, k + int63!(1), nx.set(tx, y), tl.set(x, ty), ())
-    },
-    sumbool::right => {
-      std::mem::drop(xa);
-      std::mem::drop(xb);
-      (nx, tl)
-    },
-  }
-}
-
 // Rocq: Corelib.Init.Datatypes.fst
 pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
   let p_0_clone = Clone::clone(&p.0);
@@ -86,16 +58,46 @@ pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
   p_1_clone
 }
 
+// Rocq: Joinstrings.joinstrings_implem.ops_loop
+// Variant: uncurried
+pub fn ops_loop_1(xa: Array<(Int63, Int63)>, m: Int63, k: Int63, nx: Array<Int63>, tl: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+  ops_loop(xa, m, k, nx, tl, ())
+}
+
+// Rocq: Joinstrings.joinstrings_implem.ops_loop (local: ops_loop)
+// Variant: uncurried, lifted
+pub fn ops_loop(xa: Array<(Int63, Int63)>, m: Int63, k: Int63, nx: Array<Int63>, tl: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+  let tmp = k < m;
+  match bdec(tmp) {
+    sumbool::left => {
+      let xa_ref = &xa;
+      let op = xa_ref.get_cloned(k);
+      let op_clone = Clone::clone(&op);
+      let x = fst::<Int63, Int63>(op_clone) - int63!(1);
+      let y = snd::<Int63, Int63>(op) - int63!(1);
+      let ty = tl.get_cloned(y);
+      let tx = tl.get_cloned(x);
+      ops_loop(xa, m, k + int63!(1), nx.set(tx, y), tl.set(x, ty), ())
+    },
+    sumbool::right => {
+      std::mem::drop(xa);
+      (nx, tl)
+    },
+  }
+}
+
 // Rocq: Joinstrings.joinstrings_implem.root_of
 // Variant: uncurried
-pub fn root_of(xa: Array<Int63>, m: Int63) -> Int63 {
+pub fn root_of(xa: Array<(Int63, Int63)>, m: Int63) -> Int63 {
   if m == int63!(0) {
     std::mem::drop(xa);
     int63!(0)
   } else {
-    let tmp = xa.get_cloned(m - int63!(1));
+    let tmp = m - int63!(1);
+    let xa_ref = &xa;
+    let tmp_1 = xa_ref.get_cloned(tmp);
     std::mem::drop(xa);
-    tmp - int63!(1)
+    fst::<Int63, Int63>(tmp_1) - int63!(1)
   }
 }
 
@@ -190,14 +192,14 @@ pub fn build(xs: Array<rocq_string::RocqString>, ord: Array<Int63>, lo: Int63, h
 
 // Rocq: Joinstrings.joinstrings_implem.joinstrings_impl
 // Variant: uncurried
-pub fn joinstrings_impl(xs: Array<rocq_string::RocqString>, xa: Array<Int63>, xb: Array<Int63>) -> rocq_string::RocqString {
+pub fn joinstrings_impl(xs: Array<rocq_string::RocqString>, xa: Array<(Int63, Int63)>) -> rocq_string::RocqString {
   let n = xs.length();
   let m = xa.length();
   let tmp = Array::<Int63>::make(n, int63!(0));
   let tl0 = init_loop_1(n, int63!(0), tmp);
   let tmp_1 = Array::<Int63>::make(n, int63!(0));
   let xa_clone = Clone::clone(&xa);
-  let nt = ops_loop_1(xa_clone, xb, m, int63!(0), tmp_1, tl0);
+  let nt = ops_loop_1(xa_clone, m, int63!(0), tmp_1, tl0);
   let nt_clone = Clone::clone(&nt);
   let nx = fst::<Array<Int63>, Array<Int63>>(nt_clone);
   let tl = snd::<Array<Int63>, Array<Int63>>(nt);

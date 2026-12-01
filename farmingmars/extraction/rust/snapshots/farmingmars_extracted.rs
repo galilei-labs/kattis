@@ -15,6 +15,8 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
 pub type uint = Int63;
 
+pub type query_array = Array<(Int63, Int63)>;
+
 // Rocq: Corelib.Init.Datatypes.snd
 pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
   let p_1_clone = Clone::clone(&p.1);
@@ -307,19 +309,27 @@ pub fn mk_ids(p: Array<f64>, P: Array<Int63>, n: Int63) -> Array<Int63> {
 
 // Rocq: Farmingmars.farmingmars_implem.mo_le
 // Variant: borrowed, uncurried
-pub fn mo_le(ls: &Array<Int63>, rs: &Array<Int63>, B: Int63, a_1: Int63, b_1: Int63) -> bool {
+pub fn mo_le(qs: &Array<(Int63, Int63)>, B: Int63, a_1: Int63, b_1: Int63) -> bool {
   let B_1 = B;
   let a_2 = a_1;
   let b_2 = b_1;
-  let ba = (ls.get_cloned(a_2) - int63!(1)) / B_1;
-  let bb = (ls.get_cloned(b_2) - int63!(1)) / B_1;
+  let qa = qs.get_cloned(a_2);
+  let qb = qs.get_cloned(b_2);
+  let qa_clone = Clone::clone(&qa);
+  let ba = (fst::<Int63, Int63>(qa_clone) - int63!(1)) / B_1;
+  let qb_clone = Clone::clone(&qb);
+  let bb = (fst::<Int63, Int63>(qb_clone) - int63!(1)) / B_1;
   if ba < bb {
+    std::mem::drop(qb);
+    std::mem::drop(qa);
     true
   } else {
     if bb < ba {
+      std::mem::drop(qb);
+      std::mem::drop(qa);
       false
     } else {
-      rs.get_cloned(a_2) <= rs.get_cloned(b_2)
+      snd::<Int63, Int63>(qa) <= snd::<Int63, Int63>(qb)
     }
   }
 }
@@ -437,39 +447,41 @@ pub fn move_(ids: Array<Int63>, tl: Int63, tr: Int63, L: Int63, R: Int63, cnt: A
 
 // Rocq: Farmingmars.farmingmars_implem.mo_step
 // Variant: borrowed, uncurried
-pub fn mo_step(ids: &Array<Int63>, ls: &Array<Int63>, rs: &Array<Int63>, Q: &Array<Int63>, k: Int63, st: ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)) -> ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>) {
+pub fn mo_step(ids: &Array<Int63>, qs: &Array<(Int63, Int63)>, Q: &Array<Int63>, k: Int63, st: ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)) -> ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>) {
   let k_1 = k;
   let st_1 = st;
   match st_1 {
-    (v9, v11) => {
-      match v9 {
-        (v14, v16) => {
-          let ge = &v14;
+    (v8, v10) => {
+      match v8 {
+        (v13, v15) => {
+          let ge = &v13;
           match ge {
             (cnt, p1) => {
               match cnt {
                 (R, L) => {
                   let q = Q.get_cloned(k_1);
-                  let tl = ls.get_cloned(q) - int63!(1);
-                  let tr = rs.get_cloned(q);
+                  let query = qs.get_cloned(q);
+                  let query_clone = Clone::clone(&query);
+                  let tl = fst::<Int63, Int63>(query_clone) - int63!(1);
+                  let tr = snd::<Int63, Int63>(query);
                   let ids_clone = Clone::clone(ids);
                   let R_clone = Clone::clone(R);
                   let L_clone = Clone::clone(L);
                   let p1_clone = Clone::clone(p1);
-                  std::mem::drop(v14);
-                  let tmp = move__1(ids_clone, tl, tr, R_clone, L_clone, p1_clone, v16);
+                  std::mem::drop(v13);
+                  let tmp = move__1(ids_clone, tl, tr, R_clone, L_clone, p1_clone, v15);
                   match tmp {
-                    (v67, v69) => {
-                      let p = &v69;
-                      match v67 {
-                        (v73, v75) => {
-                          match v73 {
-                            (v78, v80) => {
-                              let tmp_1 = (((v78, v80), v75), Clone::clone(p));
+                    (v71, v73) => {
+                      let p = &v73;
+                      match v71 {
+                        (v77, v79) => {
+                          match v77 {
+                            (v82, v84) => {
+                              let tmp_1 = (((v82, v84), v79), Clone::clone(p));
                               let tmp_2 = int63!(0);
                               let tmp_3 = p.get_cloned((tr - tl) / int63!(2) + int63!(1));
-                              std::mem::drop(v69);
-                              (tmp_1, v11.set(q, tmp_2 < tmp_3))
+                              std::mem::drop(v73);
+                              (tmp_1, v10.set(q, tmp_2 < tmp_3))
                             },
                           }
                         },
@@ -488,9 +500,9 @@ pub fn mo_step(ids: &Array<Int63>, ls: &Array<Int63>, rs: &Array<Int63>, Q: &Arr
 
 // Rocq: Farmingmars.farmingmars_implem.farm
 // Variant: uncurried
-pub fn farm(p: Array<f64>, ls: Array<Int63>, rs: Array<Int63>) -> Array<bool> {
+pub fn farm(p: Array<f64>, qs: Array<(Int63, Int63)>) -> Array<bool> {
   let n = p.length();
-  let m = ls.length();
+  let m = qs.length();
   let p_clone = Clone::clone(&p);
   let callback: Rc<dyn Fn(Int63, Int63) -> bool> = Rc::new({
     move |a_1: Int63, b_1: Int63| -> bool {
@@ -502,30 +514,26 @@ pub fn farm(p: Array<f64>, ls: Array<Int63>, rs: Array<Int63>) -> Array<bool> {
   let P = msort(callback, n);
   let ids = mk_ids(p, P, n);
   let tmp_2 = blk(n);
-  let ls_clone = Clone::clone(&ls);
-  let rs_clone = Clone::clone(&rs);
+  let qs_clone = Clone::clone(&qs);
   let callback_1: Rc<dyn Fn(Int63, Int63) -> bool> = Rc::new({
-    move |v65: Int63, v66: Int63| -> bool {
-      let ls = &ls_clone;
-      let rs = &rs_clone;
+    move |v59: Int63, v60: Int63| -> bool {
+      let qs = &qs_clone;
       let tmp_3 = Clone::clone(&tmp_2);
-      mo_le(ls, rs, tmp_3, v65, v66)
+      mo_le(qs, tmp_3, v59, v60)
     }
   });
   let Q = msort(callback_1, m);
-  let callback_2: Rc<dyn Fn(Int63, ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)) -> bool> = Rc::new(move |_v89: Int63, v90: ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)| -> bool {
-    std::mem::drop(v90);
+  let callback_2: Rc<dyn Fn(Int63, ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)) -> bool> = Rc::new(move |_v82: Int63, v83: ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)| -> bool {
+    std::mem::drop(v83);
     true
   });
   let callback_3: Rc<dyn Fn(Int63, ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)) -> ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)> = Rc::new({
-    let __anf_capture_108 = ls;
-    let __anf_capture_110 = rs;
-    move |v114: Int63, v115: ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)| -> ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>) {
+    let __anf_capture_99 = qs;
+    move |v103: Int63, v104: ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>)| -> ((((Int63, Int63), Array<Int63>), Array<Int63>), Array<bool>) {
       let ids = &ids;
-      let ls = &__anf_capture_108;
-      let rs = &__anf_capture_110;
+      let qs = &__anf_capture_99;
       let Q = &Q;
-      let tmp_4 = mo_step(ids, ls, rs, Q, v114, v115);
+      let tmp_4 = mo_step(ids, qs, Q, v103, v104);
       tmp_4
     }
   });

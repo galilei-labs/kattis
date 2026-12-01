@@ -72,8 +72,7 @@ Instance repr_token A M `{Repr A M} : Repr (token A)
   fun machine_symbol symbol =>
     match machine_symbol, symbol with
     | Open, Open | Close, Close => True
-    | Num machine_number, Num number => repr machine_number
-      number
+    | Num machine_number, Num number => repr machine_number number
     | _, _ => False
     end.
 
@@ -83,16 +82,16 @@ Elpi complexity token.
 Instance witness_token A AC `{Witness A AC} :
   Witness (token A) (fun CM t => token_cost CM A (AC CM) t) :=
   fun t => match t with
-           | Open => Open_cost stepsCM A (AC stepsCM)
-           | Close => Close_cost stepsCM A (AC stepsCM)
-           | Num a => Num_cost stepsCM A (AC stepsCM) a (witness a)
-           end.
+  | Open => Open_cost stepsCM A (AC stepsCM)
+  | Close => Close_cost stepsCM A (AC stepsCM)
+  | Num a => Num_cost stepsCM A (AC stepsCM) a (witness a)
+  end.
 (** [@hide] The array of tokens, stated in the eta-expanded shape the
     translation gives the argument's family (instance search does not match
     the generic [witness_array] there, as [Cost] notes for arrays of words). *)
 Instance witness_array_token :
-  Witness (array (token uint))
-    (fun CM t => array_cost CM (token uint) (token_cost CM uint (int_cost CM)) t) :=
+  Witness (array (token uint)) (fun CM t =>
+      array_cost CM (token uint) (token_cost CM uint (int_cost CM)) t) :=
   @witness_array (token uint) (fun CM => token_cost CM uint (int_cost CM))
     (@witness_token uint int_cost _).
 
@@ -113,8 +112,7 @@ Inductive item : Type :=
 Fixpoint item_tokens (element : item) : list (token N) :=
   match element with
   | Leaf number => [Num number]
-  | Group items => Open :: flat_map item_tokens items ++
-    [Close]
+  | Group items => Open :: flat_map item_tokens items ++ [Close]
   end.
 
 (** The tokens representing [items] in sequence order. *)
@@ -143,8 +141,7 @@ Definition seq_ok (items : list item) : Prop :=
   all item_ok items.
 
 (** The tokens form a bracket sequence. *)
-Definition is_bracket_sequence (tokens : list
-  (token N)) : Prop :=
+Definition is_bracket_sequence (tokens : list (token N)) : Prop :=
   exists items, seq_ok items /\ seq_tokens items = tokens.
 
 (** The sum of the values when [add] is true, their
@@ -162,8 +159,7 @@ Fixpoint combine (add : bool) (values : list N) : N :=
 Fixpoint item_value (add : bool) (element : item) : N :=
   match element with
   | Leaf number => number
-  | Group items => combine (negb add) (map (item_value
-    (negb add)) items)
+  | Group items => combine (negb add) (map (item_value (negb add)) items)
   end.
 
 (** The value of the whole sequence, using addition at the outermost level and
@@ -177,10 +173,9 @@ Record valid_input (tokens : list (token N)) : Prop := {
   vi_n : 1 <= len tokens <= 3 * 10 ^ 5;
   (* each integer token x satisfies 0 <= x < 10^9+7 *)
   vi_x : Forall (fun symbol => match symbol with
-                               | Num number => number < 10 ^
-                                 9 + 7
-                               | _ => True
-                               end) tokens;
+    | Num number => number < 10 ^ 9 + 7
+    | _ => True
+    end) tokens;
   (* it is guaranteed that the tokens form a bracket
     sequence *)
   vi_bracket : is_bracket_sequence tokens;
@@ -224,9 +219,9 @@ Program bracketsequence : array (token uint) -> uint.
     the program returns a represented output satisfying
     [bracketsequence_spec]. *)
 Specification bracketsequence_correct :
-  forall (tokens : list (token N)) (tokens_arr : array
-    (token uint)),
-  valid_input tokens -> repr tokens_arr tokens ->
+  forall (tokens : list (token N)) (tokens_arr : array (token uint)),
+  valid_input tokens ->
+  repr tokens_arr tokens ->
   exists output : N,
     repr (bracketsequence tokens_arr) output /\
     bracketsequence_spec tokens output.
@@ -240,9 +235,9 @@ Complexity bracketsequence_cost for bracketsequence.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) + c2 steps of the cost model on a valid input, n the number of tokens (one pass with a stack), for two constants
     quantified before the inputs, on every valid input. [@requirement bracketsequence_time_spec] *)
 Specification bracketsequence_time : exists c1 c2 : nat,
-  forall (tokens : list (token N)) (tokens_arr : array
-  (token uint)),
-  valid_input tokens -> repr tokens_arr tokens ->
+  forall (tokens : list (token N)) (tokens_arr : array (token uint)),
+  valid_input tokens ->
+  repr tokens_arr tokens ->
   bracketsequence_time_spec c1 c2 (size tokens_arr) (cost1 bracketsequence_cost tokens_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

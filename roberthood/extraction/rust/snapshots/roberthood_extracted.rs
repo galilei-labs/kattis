@@ -75,14 +75,28 @@ pub fn encode(x: Int63, y: Int63) -> Int63 {
   (x + int63!(1000)) * int63!(2048) + (y + int63!(1000))
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Roberthood.roberthood_implem.key_step
 // Variant: uncurried
-pub fn key_step(x: Array<Int63>, y: Array<Int63>, i: Int63, A: Array<Int63>) -> Array<Int63> {
-  let tmp = x.get_cloned(i);
+pub fn key_step(x: Array<(Int63, Int63)>, i: Int63, A: Array<Int63>) -> Array<Int63> {
+  let x_ref = &x;
+  let p = x_ref.get_cloned(i);
   std::mem::drop(x);
-  let tmp_1 = y.get_cloned(i);
-  std::mem::drop(y);
-  A.set(i, encode(tmp, tmp_1))
+  let p_clone = Clone::clone(&p);
+  A.set(i, encode(fst::<Int63, Int63>(p_clone), snd::<Int63, Int63>(p)))
 }
 
 // Rocq: Corelib.Init.Datatypes.andb
@@ -253,7 +267,7 @@ pub fn dedup_step(A: &Array<Int63>, i: Int63, st: (Array<Int63>, Int63)) -> (Arr
 // Rocq: Roberthood.roberthood_implem.neg_step
 // Variant: uncurried
 pub fn neg_step(Q: Array<Int63>, m: Int63, i: Int63, B: Array<Int63>) -> Array<Int63> {
-  let tmp = __rocq_global_654;
+  let tmp = __rocq_global_660;
   let tmp_1 = Q.get_cloned(m - int63!(1) - i);
   std::mem::drop(Q);
   B.set(i, tmp - tmp_1)
@@ -442,75 +456,70 @@ pub fn calipers(L: Array<Int63>, N: Array<Int63>, lL: Int63, lN: Int63) -> Int63
 }
 
 // Rocq: Roberthood.roberthood_implem.diam2
-// Variant: uncurried
-pub fn diam2(x: Array<Int63>, y: Array<Int63>) -> Int63 {
+pub fn diam2(x: Array<(Int63, Int63)>) -> Int63 {
   let n = x.length();
-  let callback: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v6: Int63, v7: Array<Int63>| -> bool {
-    std::mem::drop(v7);
+  let callback: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v5: Int63, v6: Array<Int63>| -> bool {
+    std::mem::drop(v6);
     true
   });
   let x_clone = Clone::clone(&x);
-  let y_clone = Clone::clone(&y);
   let callback_1: Rc<dyn Fn(Int63, Array<Int63>) -> Array<Int63>> = Rc::new({
-    move |v25: Int63, v26: Array<Int63>| -> Array<Int63> {
+    move |v19: Int63, v20: Array<Int63>| -> Array<Int63> {
       let tmp = Clone::clone(&x_clone);
-      let tmp_1 = Clone::clone(&y_clone);
-      key_step(tmp, tmp_1, v25, v26)
+      key_step(tmp, v19, v20)
     }
   });
-  let tmp_2 = Array::<Int63>::make(n, int63!(0));
-  let A = loop_::<Array<Int63>>(n, callback, callback_1, int63!(0), tmp_2);
+  let tmp_1 = Array::<Int63>::make(n, int63!(0));
+  let A = loop_::<Array<Int63>>(n, callback, callback_1, int63!(0), tmp_1);
   let A_1 = msort(A, n);
-  let callback_2: Rc<dyn Fn(Int63, (Array<Int63>, Int63)) -> bool> = Rc::new(move |_v69: Int63, v70: (Array<Int63>, Int63)| -> bool {
-    std::mem::drop(v70);
+  let callback_2: Rc<dyn Fn(Int63, (Array<Int63>, Int63)) -> bool> = Rc::new(move |_v61: Int63, v62: (Array<Int63>, Int63)| -> bool {
+    std::mem::drop(v62);
     true
   });
   let A_clone = Clone::clone(&A_1);
   let callback_3: Rc<dyn Fn(Int63, (Array<Int63>, Int63)) -> (Array<Int63>, Int63)> = Rc::new({
-    move |v83: Int63, v84: (Array<Int63>, Int63)| -> (Array<Int63>, Int63) {
+    move |v75: Int63, v76: (Array<Int63>, Int63)| -> (Array<Int63>, Int63) {
       let A = &A_clone;
-      let tmp_3 = dedup_step(A, v83, v84);
-      tmp_3
+      let tmp_2 = dedup_step(A, v75, v76);
+      tmp_2
     }
   });
-  let tmp_4 = A_1.get_cloned(int63!(0));
-  let tmp_5 = Array::<Int63>::make(n, tmp_4);
-  let tmp_6 = loop_::<(Array<Int63>, Int63)>(n, callback_2, callback_3, int63!(1), (tmp_5, int63!(1)));
-  match tmp_6 {
-    (v129, v131) => {
-      let m = &v129;
-      if v131 < int63!(2) {
+  let tmp_3 = A_1.get_cloned(int63!(0));
+  let tmp_4 = Array::<Int63>::make(n, tmp_3);
+  let tmp_5 = loop_::<(Array<Int63>, Int63)>(n, callback_2, callback_3, int63!(1), (tmp_4, int63!(1)));
+  match tmp_5 {
+    (v121, v123) => {
+      let m = &v121;
+      if v123 < int63!(2) {
         std::mem::drop(x);
-        std::mem::drop(y);
         std::mem::drop(A_1);
-        std::mem::drop(v129);
+        std::mem::drop(v121);
         int63!(0)
       } else {
-        let callback_4: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v149: Int63, v150: Array<Int63>| -> bool {
-          std::mem::drop(v150);
+        let callback_4: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v141: Int63, v142: Array<Int63>| -> bool {
+          std::mem::drop(v142);
           true
         });
         let m_clone = Clone::clone(m);
         let callback_5: Rc<dyn Fn(Int63, Array<Int63>) -> Array<Int63>> = Rc::new({
-          let __anf_capture_164 = v131;
-          move |v166: Int63, v167: Array<Int63>| -> Array<Int63> {
-            let tmp_7 = Clone::clone(&m_clone);
-            let tmp_8 = Clone::clone(&__anf_capture_164);
-            neg_step(tmp_7, tmp_8, v166, v167)
+          let __anf_capture_156 = v123;
+          move |v158: Int63, v159: Array<Int63>| -> Array<Int63> {
+            let tmp_6 = Clone::clone(&m_clone);
+            let tmp_7 = Clone::clone(&__anf_capture_156);
+            neg_step(tmp_6, tmp_7, v158, v159)
           }
         });
-        let tmp_9 = Array::<Int63>::make(v131, int63!(0));
-        let Q2 = loop_::<Array<Int63>>(v131, callback_4, callback_5, int63!(0), tmp_9);
-        let tmp_10 = chain(v129, v131);
-        match tmp_10 {
-          (v209, v211) => {
+        let tmp_8 = Array::<Int63>::make(v123, int63!(0));
+        let Q2 = loop_::<Array<Int63>>(v123, callback_4, callback_5, int63!(0), tmp_8);
+        let tmp_9 = chain(v121, v123);
+        match tmp_9 {
+          (v201, v203) => {
             std::mem::drop(x);
-            std::mem::drop(y);
             std::mem::drop(A_1);
-            let tmp_11 = chain(Q2, v131);
-            match tmp_11 {
-              (v220, v222) => {
-                calipers(v209, v220, v211 - int63!(1), v222 - int63!(1))
+            let tmp_10 = chain(Q2, v123);
+            match tmp_10 {
+              (v212, v214) => {
+                calipers(v201, v212, v203 - int63!(1), v214 - int63!(1))
               },
             }
           },
@@ -521,8 +530,7 @@ pub fn diam2(x: Array<Int63>, y: Array<Int63>) -> Int63 {
 }
 
 // Rocq: Roberthood.roberthood_implem.roberthood
-// Variant: uncurried
-pub fn roberthood(x: Array<Int63>, y: Array<Int63>) -> f64 {
-  rocq_float64::sqrt(rocq_float64::of_uint63(diam2(x, y)))
+pub fn roberthood(x: Array<(Int63, Int63)>) -> f64 {
+  rocq_float64::sqrt(rocq_float64::of_uint63(diam2(x)))
 }
-const __rocq_global_654: Int63 = int63!(4098000);
+const __rocq_global_660: Int63 = int63!(4098000);

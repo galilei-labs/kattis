@@ -172,6 +172,34 @@ pub fn tab(n: Int63, f: Rc<dyn Fn(Int63) -> Int63>) -> Array<Int63> {
   tab_loop_1(f, n, int63!(0), tmp)
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
+// Rocq: Palindromes.palindromes_implem.query_right
+// Variant: borrowed, uncurried
+pub fn query_right(qs: &Array<(Int63, Int63)>, k: Int63) -> Int63 {
+  let k_1 = k;
+  snd::<Int63, Int63>(qs.get_cloned(k_1))
+}
+
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Palindromes.palindromes_implem.query_left
+// Variant: borrowed, uncurried
+pub fn query_left(qs: &Array<(Int63, Int63)>, k: Int63) -> Int63 {
+  let k_1 = k;
+  fst::<Int63, Int63>(qs.get_cloned(k_1))
+}
+
 // Rocq: Palindromes.palindromes_implem.build
 // Variant: uncurried
 pub fn build_1(ts: Array<Int63>, m: Int63, k: Int63, head: Array<Int63>, next: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
@@ -223,20 +251,6 @@ pub fn fen_sum(t: Array<Int63>, j: Int63, acc: Int63, _H: ()) -> Int63 {
 // Variant: uncurried
 pub fn fsum(t: Array<Int63>, j: Int63) -> Int63 {
   fen_sum_1(t, j, int63!(0))
-}
-
-// Rocq: Corelib.Init.Datatypes.fst
-pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
-  let p_0_clone = Clone::clone(&p.0);
-  std::mem::drop(p);
-  p_0_clone
-}
-
-// Rocq: Corelib.Init.Datatypes.snd
-pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
-  let p_1_clone = Clone::clone(&p.1);
-  std::mem::drop(p);
-  p_1_clone
 }
 
 // Rocq: Palindromes.palindromes_implem.fval
@@ -401,15 +415,15 @@ pub fn lsum_all(n: Int63, m: Int63, d: Array<Int63>, as_: Array<Int63>, ts: Arra
 
 // Rocq: Palindromes.palindromes_implem.fam
 // Variant: uncurried
-pub fn fam(n: Int63, m: Int63, cnt: Array<Int63>, xl: Array<Int63>, xr: Array<Int63>, par: Int63, rev: bool) -> Array<Int63> {
+pub fn fam(n: Int63, m: Int63, cnt: Array<Int63>, qs: Array<(Int63, Int63)>, par: Int63, rev: bool) -> Array<Int63> {
   let callback: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
-    let __anf_capture_17 = rev;
-    let __anf_capture_19 = n;
-    let __anf_capture_21 = par;
+    let __anf_capture_16 = rev;
+    let __anf_capture_18 = n;
+    let __anf_capture_20 = par;
     move |i: Int63| -> Int63 {
-      let rev = &__anf_capture_17;
-      let n = &__anf_capture_19;
-      let par = &__anf_capture_21;
+      let rev = &__anf_capture_16;
+      let n = &__anf_capture_18;
+      let par = &__anf_capture_20;
       let cnt = &cnt;
       let tmp = int63!(2);
       let tmp_1 = if *rev {
@@ -423,42 +437,38 @@ pub fn fam(n: Int63, m: Int63, cnt: Array<Int63>, xl: Array<Int63>, xr: Array<In
     }
   });
   let d = tab(n, callback);
-  let xr_clone = Clone::clone(&xr);
-  let xl_clone = Clone::clone(&xl);
+  let qs_clone = Clone::clone(&qs);
   let callback_1: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
-    let __anf_capture_86 = rev;
-    let __anf_capture_90 = par;
-    let __anf_capture_92 = n;
+    let __anf_capture_82 = rev;
+    let __anf_capture_84 = par;
+    let __anf_capture_86 = n;
     move |k: Int63| -> Int63 {
-      let rev = &__anf_capture_86;
-      let xr = &xr_clone;
-      let par = &__anf_capture_90;
-      let n = &__anf_capture_92;
-      let xl = &xl_clone;
+      let rev = &__anf_capture_82;
+      let par = &__anf_capture_84;
+      let n = &__anf_capture_86;
+      let qs = &qs_clone;
       if *rev {
-        let tmp_4 = xr.get_cloned(k) - Clone::clone(par);
+        let tmp_4 = query_right(qs, k) - Clone::clone(par);
         let n_clone = Clone::clone(n);
         n_clone - tmp_4
       } else {
-        let tmp_5 = xl.get_cloned(k);
+        let tmp_5 = query_left(qs, k);
         tmp_5 - int63!(1)
       }
     }
   });
   let as_ = tab(m, callback_1);
   let callback_2: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
-    let __anf_capture_150 = xl;
-    let __anf_capture_152 = xr;
-    let __anf_capture_154 = par;
-    let __anf_capture_156 = rev;
-    let __anf_capture_158 = n;
+    let __anf_capture_146 = qs;
+    let __anf_capture_148 = par;
+    let __anf_capture_150 = rev;
+    let __anf_capture_152 = n;
     move |k: Int63| -> Int63 {
-      let xl = &__anf_capture_150;
-      let xr = &__anf_capture_152;
-      let par = &__anf_capture_154;
-      let rev = &__anf_capture_156;
-      let n = &__anf_capture_158;
-      let h = xl.get_cloned(k) + xr.get_cloned(k) - Clone::clone(par) >> int63!(1);
+      let qs = &__anf_capture_146;
+      let par = &__anf_capture_148;
+      let rev = &__anf_capture_150;
+      let n = &__anf_capture_152;
+      let h = query_left(qs, k) + query_right(qs, k) - Clone::clone(par) >> int63!(1);
       if *rev {
         let n_clone_1 = Clone::clone(n);
         n_clone_1 - h
@@ -473,29 +483,26 @@ pub fn fam(n: Int63, m: Int63, cnt: Array<Int63>, xl: Array<Int63>, xr: Array<In
 
 // Rocq: Palindromes.palindromes_implem.palindromes_impl
 // Variant: uncurried
-pub fn palindromes_impl(x: rocq_string::RocqString, xl: Array<Int63>, xr: Array<Int63>) -> Array<Int63> {
+pub fn palindromes_impl(x: rocq_string::RocqString, qs: Array<(Int63, Int63)>) -> Array<Int63> {
   let x_clone = Clone::clone(&x);
   let n = length(x_clone);
-  let m = xl.length();
+  let m = qs.length();
   let cnt = manacher(x);
   let cnt_clone = Clone::clone(&cnt);
-  let xl_clone = Clone::clone(&xl);
-  let xr_clone = Clone::clone(&xr);
-  let v0 = fam(n, m, cnt_clone, xl_clone, xr_clone, int63!(0), false);
+  let qs_clone = Clone::clone(&qs);
+  let v0 = fam(n, m, cnt_clone, qs_clone, int63!(0), false);
   let cnt_clone_1 = Clone::clone(&cnt);
-  let xl_clone_1 = Clone::clone(&xl);
-  let xr_clone_1 = Clone::clone(&xr);
-  let v1 = fam(n, m, cnt_clone_1, xl_clone_1, xr_clone_1, int63!(0), true);
+  let qs_clone_1 = Clone::clone(&qs);
+  let v1 = fam(n, m, cnt_clone_1, qs_clone_1, int63!(0), true);
   let cnt_clone_2 = Clone::clone(&cnt);
-  let xl_clone_2 = Clone::clone(&xl);
-  let xr_clone_2 = Clone::clone(&xr);
-  let v2 = fam(n, m, cnt_clone_2, xl_clone_2, xr_clone_2, int63!(1), false);
-  let v3_1 = fam(n, m, cnt, xl, xr, int63!(1), true);
+  let qs_clone_2 = Clone::clone(&qs);
+  let v2_1 = fam(n, m, cnt_clone_2, qs_clone_2, int63!(1), false);
+  let v3_1 = fam(n, m, cnt, qs, int63!(1), true);
   let callback: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
     move |k: Int63| -> Int63 {
       let v0 = &v0;
       let v1 = &v1;
-      let v2 = &v2;
+      let v2 = &v2_1;
       let v3 = &v3_1;
       let tmp = v0.get_cloned(k) + v1.get_cloned(k) + v2.get_cloned(k);
       let tmp_1 = v3.get_cloned(k);

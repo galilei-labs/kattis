@@ -47,8 +47,8 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        multimatch
-   @signature       array PrimString.string -> PrimString.string
-                    -> array (array uint)
+   @signature       array PrimString.string -> PrimString.string ->
+                    array (array uint)
    @math_signature  list string -> string -> list (list N)
    @summary         [multimatch patterns text] returns, for every pattern
                     patterns[i] and in ascending order, every position of
@@ -93,11 +93,9 @@ Definition get_pattern (patterns : list string ) (i : N) :
   nth (N.to_nat i) patterns ""%string.
 
 (** [pattern] occurs in [text] at zero-based index [position]. *)
-Definition occurs_at (pattern text : string) (position : N)
-  : Prop :=
+Definition occurs_at (pattern text : string) (position : N) : Prop :=
   exists before after,
-    text = (before ++ pattern ++ after)%string /\ slen
-      before = position.
+    text = (before ++ pattern ++ after)%string /\ slen before = position.
 
 (** The entries of [positions] are strictly increasing. *)
 Definition ascending (positions : list N) : Prop :=
@@ -109,11 +107,9 @@ Definition total_length (patterns : list string) : N :=
   N.of_nat (list_sum (map String.length patterns)).
 
 (** [@inside multimatch_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (patterns : list string) (text : string)
-  : Prop := {
+Record valid_input (patterns : list string) (text : string) : Prop := {
   (* every pattern is non-empty *)
-  vi_patterns : Forall (fun pattern => 1 <= slen pattern)
-    patterns;
+  vi_patterns : Forall (fun pattern => 1 <= slen pattern) patterns;
   (* the total length of all patterns is no more than
      10^5 *)
   vi_total : total_length patterns <= 10 ^ 5;
@@ -127,10 +123,7 @@ Record valid_input (patterns : list string) (text : string)
     For each pattern, the output lists every occurrence position, including overlaps,
     exactly once in ascending order. *)
 Definition multimatch_spec
-  (patterns : list string)
-  (text : string)
-  (output : list (list N))
-  : Prop :=
+  (patterns : list string) (text : string) (output : list (list N)) : Prop :=
   len output = len patterns /\
   forall i, i < len patterns ->
     ascending (get_row output i) /\
@@ -151,8 +144,7 @@ Definition multimatch_time_spec (c1 c2 total_patterns n_text total_output steps 
     - Input [text]: Text searched for every pattern.
     - Output [output]: For each pattern, the output lists every occurrence position, including overlaps, exactly once in ascending order. *)
 Program multimatch : array PrimString.string ->
-  PrimString.string ->
-                       array (array uint).
+  PrimString.string -> array (array uint).
 
 (** [@example multimatch]
     - Sample: 1
@@ -186,9 +178,9 @@ Program multimatch : array PrimString.string ->
     [multimatch_spec]. *)
 Specification multimatch_correct :
   forall (patterns : list string) (text : string)
-         (patterns_arr : array PrimString.string)
-         (text_str : PrimString.string),
-  valid_input patterns text -> repr patterns_arr patterns ->
+         (patterns_arr : array PrimString.string) (text_str : PrimString.string),
+  valid_input patterns text ->
+  repr patterns_arr patterns ->
   repr text_str text ->
   exists output : list (list N),
     repr (multimatch patterns_arr text_str) output /\
@@ -204,9 +196,9 @@ Complexity multimatch_cost for multimatch.
     quantified before the inputs, on every valid input. [@requirement multimatch_time_spec] *)
 Specification multimatch_time : exists c1 c2 : nat,
   forall (patterns : list string) (text : string)
-  (patterns_arr : array PrimString.string)
-  (text_str : PrimString.string),
-  valid_input patterns text -> repr patterns_arr patterns ->
+         (patterns_arr : array PrimString.string) (text_str : PrimString.string),
+  valid_input patterns text ->
+  repr patterns_arr patterns ->
   repr text_str text ->
   multimatch_time_spec c1 c2 (sizes patterns_arr) (size text_str) (sizes (multimatch patterns_arr text_str)) (cost2 multimatch_cost patterns_arr text_str).
 

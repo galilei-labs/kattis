@@ -6,12 +6,12 @@
      k*n + i holding max rs[i .. i + 2^k) (row 0 copied from rs, row k
      built from row k-1, [build]);
    - for each query (Y, X): i, j = the first indices with ys >= Y, X
-     (signed binary searches, [lower_bound]); Y is known iff ys[i] = Y,
-     X iff ys[j] = X; the known years strictly between are the indices
+     (signed binary searches, [lower_bound]); Y is column_known iff ys[i] = Y,
+     X iff ys[j] = X; the column_known years strictly between are the indices
      [lo, j) with lo = i+1 or i; their maximum rain is one O(1) lookup in
      T ([rmq], k = floor(log2 (j - lo)) by a halving loop); then
-       both known:  rx <= ry and max < rx  ->  true if j - i = X - Y
-                    (every year in between known) else maybe; else false
+       both column_known:  rx <= ry and max < rx  ->  true if j - i = X - Y
+                    (every year in between column_known) else maybe; else false
        Y only:      max < ry -> maybe, else false
        X only:      max < rx -> maybe, else false
        neither:     maybe;
@@ -23,9 +23,9 @@
 
    Proof.  [tbl_ok] (each cell is the maximum of its range) is the table
    invariant; [lb_loop_spec] the binary-search invariant; the Math section
-   reduces [answers] to the four cases above ([ans_of_correct]), using the
-   assignment [ext g] (the known rain, g elsewhere) as the witness of
-   might_be_true, and [count_iff] (strictly increasing integers fill
+   reduces [column_answers] to the four cases above ([ans_of_correct]), using the
+   column_assignment [ext g] (the column_known rain, g elsewhere) as the witness of
+   column_might_be_true, and [count_iff] (strictly increasing integers fill
    [ys_i, ys_j] iff j - i = ys_j - ys_i) for the "true" case.
 
    Cost: [Elpi complexity] on sumbool, bdec and every function
@@ -45,6 +45,52 @@ Open Scope array_scope.
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
+
+Local Open Scope Z_scope.
+
+(** The input records rainfall for [year]. *)
+Definition column_known (years : list Z) (year : Z) : Prop :=
+  In year years.
+
+(** [rain_of] assigns nonnegative integer rainfall to every year and agrees with all
+    supplied records. *)
+Definition column_assignment (years : list Z) (rainfalls : list N)
+  (rain_of : Z -> N)
+    : Prop :=
+  forall i, (i < len years)%N -> rain_of (at_ years 0 i) =
+    at_ rainfalls 0%N i.
+
+(** The rainfall claim holds and every year in the inclusive interval has a recorded value. *)
+Definition column_is_true (years : list Z) (rainfalls : list N)
+    (since_year record_year : Z) : Prop :=
+  (forall year, since_year <= year <= record_year -> column_known
+    years year) /\
+  (forall rain_of, column_assignment years rainfalls rain_of ->
+     most_rain_since rain_of since_year record_year).
+
+(** At least one column_assignment of missing rainfall values satisfies the claim. *)
+Definition column_might_be_true (years : list Z)
+  (rainfalls : list N)
+    (since_year record_year : Z) : Prop :=
+  exists rain_of, column_assignment years rainfalls rain_of /\
+    most_rain_since rain_of since_year record_year.
+
+(** [verdict] classifies the rainfall claim for [since_year] and [record_year] as
+    confirmed, contradicted, or still possible. *)
+Definition column_answers (years : list Z) (rainfalls : list N)
+    (since_year record_year : Z) (verdict : answer) : Prop
+      :=
+  (verdict = Ans_true <-> column_is_true years rainfalls since_year
+    record_year) /\
+  (verdict = Ans_maybe <->
+     ~ column_is_true years rainfalls since_year record_year /\
+     column_might_be_true years rainfalls since_year record_year)
+       /\
+  (verdict = Ans_false <->
+     ~ column_might_be_true years rainfalls since_year
+       record_year).
+
+Local Close Scope Z_scope.
 
 (* ------------------------------------------------------------------ *)
 (* The termination device                                              *)
@@ -83,13 +129,19 @@ Proof. intros x H. rewrite ltb_spec in H. unfold Zwf. sia. Qed.
 (* The program                                                         *)
 (* ------------------------------------------------------------------ *)
 
-(* The first index p in [lo, hi) with key <= ys.[p] (signed), or hi. *)
-Fixpoint lb_loop (ys : array int) (key lo hi : int)
+Definition reading_array := array (sint * uint).
+Definition query_array := array (sint * sint).
+
+Elpi complexity fst.
+Elpi complexity snd.
+
+(* The first index p in [lo, hi) with key <= (fst ys.[p]) (signed), or hi. *)
+Fixpoint lb_loop (ys : reading_array) (key lo hi : int)
     (H : Acc (Zwf 0) (gap hi lo)) {struct H} : int :=
   match bdec (lo <? hi) with
   | left Hlt =>
       let mid := lo + (hi - lo) / 2 in
-      if Sint63.ltb ys.[mid] key
+      if Sint63.ltb (fst ys.[mid]) key
       then lb_loop ys key (mid + 1) hi (Acc_inv H (lb_dec_r lo hi Hlt))
       else lb_loop ys key lo mid (Acc_inv H (lb_dec_l lo hi Hlt))
   | right _ => lo
@@ -97,7 +149,7 @@ Fixpoint lb_loop (ys : array int) (key lo hi : int)
 Elpi complexity lb_loop.
 Arguments lb_loop_cost : simpl never.
 
-Definition lower_bound (ys : array int) (n key : int) : int :=
+Definition lower_bound (ys : reading_array) (n key : int) : int :=
   lb_loop ys key 0 n (Zwf_well_founded 0 (gap n 0)).
 Elpi complexity lower_bound.
 Arguments lower_bound_cost : simpl never.
@@ -120,10 +172,10 @@ Elpi complexity imax.
 Arguments imax_cost : simpl never.
 
 (* Row 0 of the sparse table: the rain itself. *)
-Fixpoint copy_loop (rs : array int) (n i : int) (T : array int)
+Fixpoint copy_loop (rs : reading_array) (n i : int) (T : array int)
     (H : Acc (Zwf 0) (gap n i)) {struct H} : array int :=
   match bdec (i <? n) with
-  | left Hi => copy_loop rs n (i + 1) T.[i <- rs.[i]] (Acc_inv H (dec_step n i Hi))
+  | left Hi => copy_loop rs n (i + 1) T.[i <- snd rs.[i]] (Acc_inv H (dec_step n i Hi))
   | right _ => T
   end.
 Elpi complexity copy_loop.
@@ -155,7 +207,7 @@ Fixpoint rows_loop (n L k : int) (T : array int)
 Elpi complexity rows_loop.
 Arguments rows_loop_cost : simpl never.
 
-Definition build (rs : array int) (n L : int) : array int :=
+Definition build (rs : reading_array) (n L : int) : array int :=
   rows_loop n L 1
     (copy_loop rs n 0 (PArray.make (L * n) 0) (Zwf_well_founded 0 (gap n 0)))
     (Zwf_well_founded 0 (gap L 1)).
@@ -169,50 +221,57 @@ Definition rmq (T : array int) (n l r : int) : int :=
 Elpi complexity rmq.
 Arguments rmq_cost : simpl never.
 
-(* every known year in [lo, j) had less rain than v *)
+(* every column_known year in [lo, j) had less rain than v *)
 Definition below (T : array int) (n lo j v : int) : bool :=
   if lo <? j then rmq T n lo j <? v else true.
 Elpi complexity below.
 Arguments below_cost : simpl never.
 
-Definition answer_query (ys rs T : array int) (n Y X : int) : answer :=
+Definition year_at (ys : reading_array) (i : int) : sint := fst ys.[i].
+Definition rain_at (ys : reading_array) (i : int) : uint := snd ys.[i].
+Elpi complexity year_at.
+Elpi complexity rain_at.
+Arguments year_at_cost : simpl never.
+Arguments rain_at_cost : simpl never.
+
+Definition answer_query (ys : reading_array) (T : array int) (n Y X : int) : answer :=
   let i := lower_bound ys n Y in
   let j := lower_bound ys n X in
-  let yk := if i <? n then ys.[i] =? Y else false in
-  let xk := if j <? n then ys.[j] =? X else false in
+  let yk := if i <? n then year_at ys i =? Y else false in
+  let xk := if j <? n then year_at ys j =? X else false in
   let lo := if yk then i + 1 else i in
   if yk then
     if xk then
-      if rs.[j] <=? rs.[i] then
-        if below T n lo j rs.[j] then
+      let rj := rain_at ys j in
+      if rj <=? rain_at ys i then
+        if below T n lo j rj then
           (if j - i =? X - Y then Ans_true else Ans_maybe)
         else Ans_false
       else Ans_false
-    else if below T n lo j rs.[i] then Ans_maybe else Ans_false
-  else if xk then (if below T n lo j rs.[j] then Ans_maybe else Ans_false)
+    else if below T n lo j (rain_at ys i) then Ans_maybe else Ans_false
+  else if xk then (if below T n lo j (rain_at ys j) then Ans_maybe else Ans_false)
   else Ans_maybe.
 Elpi complexity answer_query.
 Arguments answer_query_cost : simpl never.
 
-Fixpoint q_loop (ys rs T qy qx : array int) (n m k : int) (out : array answer)
+Fixpoint q_loop (ys : reading_array) (T : array int) (qs : query_array) (n m k : int) (out : array answer)
     (H : Acc (Zwf 0) (gap m k)) {struct H} : array answer :=
   match bdec (k <? m) with
   | left Hk =>
-      q_loop ys rs T qy qx n m (k + 1)
-        out.[k <- answer_query ys rs T n qy.[k] qx.[k]]
+      q_loop ys T qs n m (k + 1)
+        out.[k <- (let q := qs.[k] in answer_query ys T n (fst q) (snd q))]
         (Acc_inv H (dec_step m k Hk))
   | right _ => out
   end.
 Elpi complexity q_loop.
 Arguments q_loop_cost : simpl never.
 
-Definition worstweather_impl (ys : array int) (rs : array int)
-    (qy qx : array int) : array answer :=
+Definition worstweather_impl (ys : reading_array) (qs : query_array) : array answer :=
   let n := PArray.length ys in
-  let m := PArray.length qy in
+  let m := PArray.length qs in
   let L := lg n + 1 in
-  let T := build rs n L in
-  q_loop ys rs T qy qx n m 0 (PArray.make m Ans_false)
+  let T := build ys n L in
+  q_loop ys T qs n m 0 (PArray.make m Ans_false)
     (Zwf_well_founded 0 (gap m 0)).
 Elpi complexity worstweather_impl.
 Arguments worstweather_impl_cost : simpl never.
@@ -226,7 +285,7 @@ Lemma lb_loop_eq : forall ys key lo hi H,
   match bdec (lo <? hi) with
   | left Hlt =>
       let mid := lo + (hi - lo) / 2 in
-      if Sint63.ltb ys.[mid] key
+      if Sint63.ltb (fst ys.[mid]) key
       then lb_loop ys key (mid + 1) hi (Acc_inv H (lb_dec_r lo hi Hlt))
       else lb_loop ys key lo mid (Acc_inv H (lb_dec_l lo hi Hlt))
   | right _ => lo
@@ -244,7 +303,7 @@ Proof. intros. destruct H. reflexivity. Qed.
 Lemma copy_loop_eq : forall rs n i T H,
   copy_loop rs n i T H =
   match bdec (i <? n) with
-  | left Hi => copy_loop rs n (i + 1) T.[i <- rs.[i]] (Acc_inv H (dec_step n i Hi))
+  | left Hi => copy_loop rs n (i + 1) T.[i <- snd rs.[i]] (Acc_inv H (dec_step n i Hi))
   | right _ => T
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -272,12 +331,12 @@ Lemma rows_loop_eq : forall n L k T H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma q_loop_eq : forall ys rs T qy qx n m k out H,
-  q_loop ys rs T qy qx n m k out H =
+Lemma q_loop_eq : forall ys T qs n m k out H,
+  q_loop ys T qs n m k out H =
   match bdec (k <? m) with
   | left Hk =>
-      q_loop ys rs T qy qx n m (k + 1)
-        out.[k <- answer_query ys rs T n qy.[k] qx.[k]]
+      q_loop ys T qs n m (k + 1)
+        out.[k <- (let q := qs.[k] in answer_query ys T n (fst q) (snd q))]
         (Acc_inv H (dec_step m k Hk))
   | right _ => out
   end.
@@ -328,13 +387,19 @@ Lemma qlength_make : forall (n : int) (b : answer),
 Proof. intros n b. exact (length_make answer n b). Qed.
 
 Definition uget (a : array int) (p : Z) : Z := (φ (a.[of_Z p])).
-Definition sget (a : array int) (p : Z) : Z := Sint63.to_Z (a.[of_Z p]).
-
 Lemma uget_int : forall (T : array int) (x : int), (φ (T.[x])) = uget T (φ x).
 Proof. intros. unfold uget. rewrite of_to_Z. reflexivity. Qed.
 
-Lemma sget_int : forall (T : array int) (x : int), Sint63.to_Z (T.[x]) = sget T (φ x).
+Definition sget (a : reading_array) (p : Z) : Z := Sint63.to_Z (fst a.[of_Z p]).
+Definition rget (a : reading_array) (p : Z) : Z := φ (snd a.[of_Z p]).
+Definition qget (f : sint * sint -> sint) (a : query_array) (p : Z) : Z := Sint63.to_Z (f a.[of_Z p]).
+
+Lemma sget_int : forall (a : reading_array) (p : int), Sint63.to_Z (fst a.[p]) = sget a (φ p).
 Proof. intros. unfold sget. rewrite of_to_Z. reflexivity. Qed.
+Lemma rget_int : forall (a : reading_array) (p : int), φ (snd a.[p]) = rget a (φ p).
+Proof. intros. unfold rget. rewrite of_to_Z. reflexivity. Qed.
+Lemma qget_int : forall f (a : query_array) (p : int), Sint63.to_Z (f a.[p]) = qget f a (φ p).
+Proof. intros. unfold qget. rewrite of_to_Z. reflexivity. Qed.
 
 Lemma of_Z_phi : forall p, (0 <= p < wB)%Z -> (φ (of_Z p)) = p.
 Proof. intros p Hp. rewrite of_Z_spec. apply Z.mod_small. exact Hp. Qed.
@@ -380,7 +445,7 @@ Qed.
 (* Binary search                                                       *)
 (* ------------------------------------------------------------------ *)
 
-Lemma lb_loop_spec : forall (ys : array int) (N : Z) (key : int),
+Lemma lb_loop_spec : forall (ys : reading_array) (N : Z) (key : int),
   (forall p q, (0 <= p <= q)%Z -> (q < N)%Z -> (sget ys p <= sget ys q)%Z) ->
   forall z lo hi H, gap hi lo = z ->
   (0 <= (φ lo) <= (φ hi))%Z -> ((φ hi) <= N)%Z ->
@@ -399,7 +464,7 @@ Proof.
     assert (Hm : (φ (lo + (hi - lo) / 2)) = ((φ lo) + ((φ hi) - (φ lo)) / 2)%Z) by sia.
     assert (Hm1 : (φ (lo + (hi - lo) / 2 + 1)) = ((φ lo) + ((φ hi) - (φ lo)) / 2 + 1)%Z) by sia.
     assert (Hmr : ((φ lo) <= (φ lo) + ((φ hi) - (φ lo)) / 2 < (φ hi))%Z) by sia.
-    destruct (Sint63.ltb (ys.[lo + (hi - lo) / 2]) key) eqn:E.
+    destruct (Sint63.ltb ((fst ys.[lo + (hi - lo) / 2])) key) eqn:E.
     + rewrite Sint63.ltb_spec, Z.compare_lt_iff, sget_int, Hm in E.
       destruct (IH _ (ltac:(rewrite <- Hz; apply lb_dec_r; exact Hlt))
                   (lo + (hi - lo) / 2 + 1) hi
@@ -510,12 +575,12 @@ Definition tbl_ok (R : Z -> Z) (n K : Z) (T : array int) : Prop :=
   forall k i, (0 <= k < K)%Z -> (0 <= i)%Z -> (i + 2 ^ k <= n)%Z ->
     isMax R (uget T (k * n + i)) i (i + 2 ^ k).
 
-Lemma copy_loop_spec : forall (rs : array int) (n : int) (Ltot : int),
+Lemma copy_loop_spec : forall (rs : reading_array) (n : int) (Ltot : int),
   ((φ n) <= (φ Ltot))%Z ->
   forall z i T H, gap n i = z -> PArray.length T = Ltot -> (0 <= (φ i) <= (φ n))%Z ->
-  (forall p, (0 <= p < (φ i))%Z -> uget T p = uget rs p) ->
+  (forall p, (0 <= p < (φ i))%Z -> uget T p = rget rs p) ->
   PArray.length (copy_loop rs n i T H) = Ltot /\
-  forall p, (0 <= p < (φ n))%Z -> uget (copy_loop rs n i T H) p = uget rs p.
+  forall p, (0 <= p < (φ n))%Z -> uget (copy_loop rs n i T H) p = rget rs p.
 Proof.
   intros rs n Ltot HnL z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
@@ -533,7 +598,7 @@ Proof.
     + intros p Hp. rewrite Hi1 in Hp.
       rewrite uget_set; [ | lia | exact HiT].
       destruct (Z.eqb_spec p (φ i)) as [-> | Ne].
-      * apply uget_int.
+      * apply rget_int.
       * apply Hinv. lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hin.
     split; [exact Hlen|]. intros p Hp. apply Hinv. lia.
@@ -645,10 +710,10 @@ Proof.
     replace (φ L) with (φ k) by lia. exact Hok.
 Qed.
 
-Lemma build_spec : forall (rs : array int) (n L : int),
+Lemma build_spec : forall (rs : reading_array) (n L : int),
   (1 <= (φ n))%Z -> (1 <= (φ L) <= 62)%Z -> (2 ^ ((φ L) - 1) <= (φ n))%Z ->
   ((φ L) * (φ n) <= 4194303)%Z ->
-  tbl_ok (uget rs) (φ n) (φ L) (build rs n L).
+  tbl_ok (rget rs) (φ n) (φ L) (build rs n L).
 Proof.
   intros rs n L Hn HL HLn HLt.
   unfold build.
@@ -663,7 +728,7 @@ Proof.
               (Zwf_well_founded 0 (gap n 0)) eq_refl Hm
               ltac:(change (φ 0) with 0%Z; lia)
               ltac:(change (φ 0) with 0%Z; intros; lia)) as [A B].
-  apply (rows_loop_spec (uget rs) n L (L * n) Hn ltac:(lia) HLn ltac:(lia) ltac:(lia)
+  apply (rows_loop_spec (rget rs) n L (L * n) Hn ltac:(lia) HLn ltac:(lia) ltac:(lia)
            _ 1 _ _ eq_refl A ltac:(change (φ 1) with 1%Z; lia)).
   change (φ 1) with 1%Z.
   intros k i Hk Hi Hin. replace k with 0%Z in * by lia.
@@ -724,7 +789,7 @@ Proof.
 Qed.
 
 (* ------------------------------------------------------------------ *)
-(* Math side: the three answers, decided from two binary searches      *)
+(* Math side: the three column_answers, decided from two binary searches      *)
 (* ------------------------------------------------------------------ *)
 
 Definition nz {A} (l : list A) : Z := Z.of_nat (List.length l).
@@ -736,7 +801,7 @@ Definition atk (ys : list Z) (k K : Z) : Prop := (0 <= k < nz ys)%Z /\ yv ys k =
 Definition cv (rs : list N) (lo j : Z) (v : N) : Prop :=
   forall p, (lo <= p < j)%Z -> (rv rs p < v)%N.
 
-(* The rain of year z, if known (a Prop-side helper, never extracted). *)
+(* The rain of year z, if column_known (a Prop-side helper, never extracted). *)
 Fixpoint lookup (ys : list Z) (rs : list N) (z : Z) : option N :=
   match ys, rs with
   | y :: ys', r :: rs' => if Z.eqb y z then Some r else lookup ys' rs' z
@@ -765,27 +830,27 @@ Proof.
 Qed.
 
 Lemma ans_T : forall ys rs Y X,
-  is_true ys rs Y X -> might_be_true ys rs Y X -> answers ys rs Y X Ans_true.
+  column_is_true ys rs Y X -> column_might_be_true ys rs Y X -> column_answers ys rs Y X Ans_true.
 Proof.
-  intros ys rs Y X H1 H2. unfold answers.
+  intros ys rs Y X H1 H2. unfold column_answers.
   split; [split; [intros _; exact H1 | intros _; reflexivity]|].
   split; split; [discriminate | intros [A _]; contradiction
                 | discriminate | intros A; contradiction].
 Qed.
 
 Lemma ans_M : forall ys rs Y X,
-  ~ is_true ys rs Y X -> might_be_true ys rs Y X -> answers ys rs Y X Ans_maybe.
+  ~ column_is_true ys rs Y X -> column_might_be_true ys rs Y X -> column_answers ys rs Y X Ans_maybe.
 Proof.
-  intros ys rs Y X H1 H2. unfold answers.
+  intros ys rs Y X H1 H2. unfold column_answers.
   split; [split; [discriminate | intros A; contradiction]|].
   split; [split; [intros _; split; assumption | intros _; reflexivity]
          | split; [discriminate | intros A; contradiction]].
 Qed.
 
 Lemma ans_F : forall ys rs Y X,
-  ~ might_be_true ys rs Y X -> ~ is_true ys rs Y X -> answers ys rs Y X Ans_false.
+  ~ column_might_be_true ys rs Y X -> ~ column_is_true ys rs Y X -> column_answers ys rs Y X Ans_false.
 Proof.
-  intros ys rs Y X H2 H1. unfold answers.
+  intros ys rs Y X H2 H1. unfold column_answers.
   split; [split; [discriminate | intros A; contradiction]|].
   split; [split; [discriminate | intros [_ A]; contradiction]
          | split; [intros _; exact H2 | intros _; reflexivity]].
@@ -833,18 +898,18 @@ Proof.
 Qed.
 
 Lemma known_iff : forall z,
-  known ys z <-> exists p, (0 <= p < nz ys)%Z /\ yv ys p = z.
+  column_known ys z <-> exists p, (0 <= p < nz ys)%Z /\ yv ys p = z.
 Proof.
-  intros z. unfold known, yv, nz. split.
+  intros z. unfold column_known, yv, nz. split.
   - intros Hin. destruct (In_nth ys z 0%Z Hin) as (k & Hk & E).
     exists (Z.of_nat k). rewrite Nat2Z.id. split; [lia | exact E].
   - intros (p & Hp & E). rewrite <- E. apply nth_In. lia.
 Qed.
 
-Lemma assign_iff : forall f, assignment ys rs f <->
+Lemma assign_iff : forall f, column_assignment ys rs f <->
   forall p, (0 <= p < nz ys)%Z -> f (yv ys p) = rv rs p.
 Proof.
-  intros f. unfold assignment, at_, len, yv, rv, nz. split.
+  intros f. unfold column_assignment, at_, len, yv, rv, nz. split.
   - intros H p Hp. pose proof (H (Z.to_N p) ltac:(lia)) as E.
     replace (N.to_nat (Z.to_N p)) with (Z.to_nat p) in E by lia. exact E.
   - intros H i Hi. pose proof (H (Z.of_N i) ltac:(lia)) as E.
@@ -859,33 +924,33 @@ Proof.
   split; [lia|]. split; [exact E1 | symmetry; exact E2].
 Qed.
 
-Lemma lookup_none : forall z, ~ known ys z -> lookup ys rs z = None.
+Lemma lookup_none : forall z, ~ column_known ys z -> lookup ys rs z = None.
 Proof.
   intros z Hk. destruct (lookup ys rs z) eqn:E; [|reflexivity].
   exfalso. apply Hk. destruct (lookup_some_Z z n E) as (p & Hp & Ey & _).
   apply known_iff. eauto.
 Qed.
 
-(* an assignment: the known rain, g elsewhere *)
+(* an column_assignment: the column_known rain, g elsewhere *)
 Definition ext (g : Z -> N) (z : Z) : N :=
   match lookup ys rs z with Some v => v | None => g z end.
 
 Lemma ext_known : forall g p, (0 <= p < nz ys)%Z -> ext g (yv ys p) = rv rs p.
 Proof.
   intros g p Hp. unfold ext.
-  assert (Hin : known ys (yv ys p)) by (apply known_iff; eauto).
+  assert (Hin : column_known ys (yv ys p)) by (apply known_iff; eauto).
   destruct (lookup_in ys rs (yv ys p) Hrs Hin) as [v Ev]. rewrite Ev.
   destruct (lookup_some_Z _ _ Ev) as (q & Hq & Eq & ->).
   f_equal. apply yinj; assumption.
 Qed.
 
-Lemma ext_assign : forall g, assignment ys rs (ext g).
+Lemma ext_assign : forall g, column_assignment ys rs (ext g).
 Proof. intros g. apply assign_iff. intros p Hp. apply ext_known. exact Hp. Qed.
 
 Lemma lb_known : forall K k0, (0 <= k0 <= nz ys)%Z ->
   (forall p, (0 <= p < k0)%Z -> (yv ys p < K)%Z) ->
   (forall p, (k0 <= p < nz ys)%Z -> (K <= yv ys p)%Z) ->
-  (known ys K <-> atk ys k0 K).
+  (column_known ys K <-> atk ys k0 K).
 Proof.
   intros K k0 Hk Hb Ha. unfold atk. rewrite known_iff. split.
   - intros (p & Hp & E).
@@ -905,14 +970,14 @@ Proof.
   right. intros [A B]. contradiction.
 Qed.
 
-Lemma is_true_might : forall Y X, is_true ys rs Y X -> might_be_true ys rs Y X.
+Lemma is_true_might : forall Y X, column_is_true ys rs Y X -> column_might_be_true ys rs Y X.
 Proof.
   intros Y X [_ H]. exists (ext (fun _ => 0%N)).
   split; [apply ext_assign | apply H, ext_assign].
 Qed.
 
 Lemma count_iff : forall i j, (0 <= i <= j)%Z -> (j < nz ys)%Z ->
-  ((forall z, (yv ys i <= z <= yv ys j)%Z -> known ys z) <->
+  ((forall z, (yv ys i <= z <= yv ys j)%Z -> column_known ys z) <->
    (j - i = yv ys j - yv ys i)%Z).
 Proof.
   intros i j Hij Hj. split.
@@ -959,10 +1024,10 @@ Hypothesis Hja : forall p, (j <= p < nz ys)%Z -> (X <= yv ys p)%Z.
 Hypothesis Hlo1 : atk ys i Y -> lo = (i + 1)%Z.
 Hypothesis Hlo2 : ~ atk ys i Y -> lo = i.
 
-Lemma kY : known ys Y <-> atk ys i Y.
+Lemma kY : column_known ys Y <-> atk ys i Y.
 Proof. apply lb_known; assumption. Qed.
 
-Lemma kX : known ys X <-> atk ys j X.
+Lemma kX : column_known ys X <-> atk ys j X.
 Proof. apply lb_known; assumption. Qed.
 
 Lemma btw_fwd : forall p, (lo <= p < j)%Z ->
@@ -995,7 +1060,7 @@ Proof.
   - rewrite (Hlo2 K). lia.
 Qed.
 
-Lemma cv_of_mrs : forall f v, assignment ys rs f ->
+Lemma cv_of_mrs : forall f v, column_assignment ys rs f ->
   (forall z, (Y < z < X)%Z -> (f z < v)%N) -> cv rs lo j v.
 Proof.
   intros f v Ha H p Hp. destruct (btw_fwd p Hp) as [Hp1 Hp2].
@@ -1013,7 +1078,7 @@ Proof.
 Qed.
 
 Lemma might_A : atk ys i Y -> atk ys j X ->
-  (might_be_true ys rs Y X <->
+  (column_might_be_true ys rs Y X <->
    (rv rs j <= rv rs i)%N /\ cv rs lo j (rv rs j)).
 Proof.
   intros [Hi1 Ei] [Hj1 Ej]. split.
@@ -1030,7 +1095,7 @@ Proof.
 Qed.
 
 Lemma true_A : atk ys i Y -> atk ys j X ->
-  (is_true ys rs Y X <->
+  (column_is_true ys rs Y X <->
    (j - i = X - Y)%Z /\ (rv rs j <= rv rs i)%N /\ cv rs lo j (rv rs j)).
 Proof.
   intros KY KX. pose proof KY as [Hi1 Ei]. pose proof KX as [Hj1 Ej].
@@ -1052,14 +1117,14 @@ Proof.
     apply btw_bwd; [exact Hp | rewrite Ey; exact Hz].
 Qed.
 
-Lemma not_true_X : ~ atk ys j X -> ~ is_true ys rs Y X.
+Lemma not_true_X : ~ atk ys j X -> ~ column_is_true ys rs Y X.
 Proof. intros KX [Hall _]. apply KX. apply kX. apply Hall. lia. Qed.
 
-Lemma not_true_Y : ~ atk ys i Y -> ~ is_true ys rs Y X.
+Lemma not_true_Y : ~ atk ys i Y -> ~ column_is_true ys rs Y X.
 Proof. intros KY [Hall _]. apply KY. apply kY. apply Hall. lia. Qed.
 
 Lemma might_B : atk ys i Y -> ~ atk ys j X ->
-  (might_be_true ys rs Y X <-> cv rs lo j (rv rs i)).
+  (column_might_be_true ys rs Y X <-> cv rs lo j (rv rs i)).
 Proof.
   intros [Hi1 Ei] KX. split.
   - intros (f & Ha & H1 & H2). pose proof Ha as Ha'. rewrite assign_iff in Ha'.
@@ -1078,7 +1143,7 @@ Proof.
 Qed.
 
 Lemma might_C : ~ atk ys i Y -> atk ys j X ->
-  (might_be_true ys rs Y X <-> cv rs lo j (rv rs j)).
+  (column_might_be_true ys rs Y X <-> cv rs lo j (rv rs j)).
 Proof.
   intros KY [Hj1 Ej]. split.
   - intros (f & Ha & H1 & H2). pose proof Ha as Ha'. rewrite assign_iff in Ha'.
@@ -1096,7 +1161,7 @@ Proof.
     destruct (Z.eqb_spec z Y); [lia|]. pose proof (Hrain j ltac:(lia)). lia.
 Qed.
 
-Lemma might_D : ~ atk ys i Y -> ~ atk ys j X -> might_be_true ys rs Y X.
+Lemma might_D : ~ atk ys i Y -> ~ atk ys j X -> column_might_be_true ys rs Y X.
 Proof.
   intros KY KX.
   set (g := fun z => if Z.eqb z X then (10 ^ 9 + 1)%N
@@ -1122,7 +1187,7 @@ Lemma ans_of_correct : forall yk xk cmp cA eq cB : bool,
   (atk ys j X -> (cA = true <-> cv rs lo j (rv rs j))) ->
   (atk ys i Y -> (cB = true <-> cv rs lo j (rv rs i))) ->
   (atk ys i Y -> atk ys j X -> (eq = true <-> (j - i = X - Y)%Z)) ->
-  answers ys rs Y X (ans_of yk xk cmp cA eq cB).
+  column_answers ys rs Y X (ans_of yk xk cmp cA eq cB).
 Proof.
   intros yk xk cmp cA eq cB Hyk Hxk Hcmp HcA HcB Heq. unfold ans_of.
   destruct yk.
@@ -1134,7 +1199,7 @@ Proof.
       destruct cmp.
       * destruct cA.
         -- destruct eq.
-           ++ assert (Ht : is_true ys rs Y X).
+           ++ assert (Ht : column_is_true ys rs Y X).
               { apply TA. split; [apply Heq; reflexivity|].
                 split; [apply Hcmp | apply HcA]; reflexivity. }
               apply ans_T; [exact Ht | apply is_true_might; exact Ht].
@@ -1173,21 +1238,21 @@ End Math.
 (* One query, on the machine                                           *)
 (* ------------------------------------------------------------------ *)
 
-Lemma answer_query_spec : forall (ys : list Z) (rs : list N) (ys' rs' T : array int) (n L : int),
+Lemma answer_query_spec : forall (ys : list Z) (rs : list N) (ys' : reading_array) (T : array int) (n L : int),
   List.length rs = List.length ys ->
   (forall p, (0 <= p)%Z -> (p + 1 < nz ys)%Z -> (yv ys p < yv ys (p + 1))%Z) ->
   (forall p, (0 <= p < nz ys)%Z -> (1 <= rv rs p <= 10 ^ 9)%N) ->
   (φ n) = nz ys ->
   (forall p, (0 <= p < nz ys)%Z -> sget ys' p = yv ys p) ->
-  (forall p, (0 <= p < nz ys)%Z -> uget rs' p = Z.of_N (rv rs p)) ->
-  tbl_ok (uget rs') (φ n) (φ L) T -> ((φ n) < 2 ^ (φ L))%Z ->
+  (forall p, (0 <= p < nz ys)%Z -> rget ys' p = Z.of_N (rv rs p)) ->
+  tbl_ok (rget ys') (φ n) (φ L) T -> ((φ n) < 2 ^ (φ L))%Z ->
   ((φ L) * (φ n) <= 4194303)%Z -> (0 <= (φ L))%Z ->
   forall Yq Xq : int,
   (- 10 ^ 9 <= Sint63.to_Z Yq)%Z -> (Sint63.to_Z Yq < Sint63.to_Z Xq)%Z ->
   (Sint63.to_Z Xq <= 10 ^ 9)%Z ->
-  answers ys rs (Sint63.to_Z Yq) (Sint63.to_Z Xq) (answer_query ys' rs' T n Yq Xq).
+  column_answers ys rs (Sint63.to_Z Yq) (Sint63.to_Z Xq) (answer_query ys' T n Yq Xq).
 Proof.
-  intros ys rs ys' rs' T n L Hrs Hinc Hrain Hn Hys Hrs' Hok HnL HLt HL0 Yq Xq HY HYX HX.
+  intros ys rs ys' T n L Hrs Hinc Hrain Hn Hys Hrs' Hok HnL HLt HL0 Yq Xq HY HYX HX.
   assert (Hmono : forall p q, (0 <= p <= q)%Z -> (q < (φ n))%Z ->
                   (sget ys' p <= sget ys' q)%Z).
   { intros p q Hpq Hq. rewrite !Hys by lia.
@@ -1200,7 +1265,7 @@ Proof.
               ltac:(change (φ 0) with 0%Z; lia) ltac:(lia)
               ltac:(change (φ 0) with 0%Z; intros; lia) ltac:(intros; lia)) as (Aj & Bj & Cj).
   change (φ 0) with 0%Z in Ai, Aj.
-  unfold answer_query, lower_bound. cbv zeta.
+  unfold answer_query, lower_bound, year_at, rain_at. cbv zeta.
   set (i := lb_loop ys' Yq 0 n (Zwf_well_founded 0 (gap n 0))) in *.
   set (j := lb_loop ys' Xq 0 n (Zwf_well_founded 0 (gap n 0))) in *.
   assert (Hib : forall p, (0 <= p < (φ i))%Z -> (yv ys p < Sint63.to_Z Yq)%Z)
@@ -1214,7 +1279,7 @@ Proof.
   assert (Hij : ((φ i) <= (φ j))%Z).
   { destruct (Z.le_gt_cases (φ i) (φ j)) as [|G]; [assumption|].
     pose proof (Hib (φ j) ltac:(lia)). pose proof (Hja (φ j) ltac:(lia)). lia. }
-  assert (Hyk : (if i <? n then ys'.[i] =? Yq else false) = true
+  assert (Hyk : (if i <? n then (fst ys'.[i]) =? Yq else false) = true
                 <-> atk ys (φ i) (Sint63.to_Z Yq)).
   { unfold atk. destruct (i <? n) eqn:E.
     - rewrite ltb_spec in E. rewrite eqb_spec. split.
@@ -1223,7 +1288,7 @@ Proof.
       + intros [_ Ee]. apply Sint63.to_Z_inj. rewrite sget_int, Hys by lia. exact Ee.
     - rewrite <- Bool.not_true_iff_false, ltb_spec in E.
       split; [discriminate | intros [A _]; lia]. }
-  assert (Hxk : (if j <? n then ys'.[j] =? Xq else false) = true
+  assert (Hxk : (if j <? n then (fst ys'.[j]) =? Xq else false) = true
                 <-> atk ys (φ j) (Sint63.to_Z Xq)).
   { unfold atk. destruct (j <? n) eqn:E.
     - rewrite ltb_spec in E. rewrite eqb_spec. split.
@@ -1232,8 +1297,8 @@ Proof.
       + intros [_ Ee]. apply Sint63.to_Z_inj. rewrite sget_int, Hys by lia. exact Ee.
     - rewrite <- Bool.not_true_iff_false, ltb_spec in E.
       split; [discriminate | intros [A _]; lia]. }
-  set (yk := if i <? n then ys'.[i] =? Yq else false) in *.
-  set (xk := if j <? n then ys'.[j] =? Xq else false) in *.
+  set (yk := if i <? n then (fst ys'.[i]) =? Yq else false) in *.
+  set (xk := if j <? n then (fst ys'.[j]) =? Xq else false) in *.
   set (lo := if yk then i + 1 else i).
   assert (Hlo1 : atk ys (φ i) (Sint63.to_Z Yq) -> (φ lo) = ((φ i) + 1)%Z).
   { intros K. pose proof K as [K1 _]. apply Hyk in K. unfold lo. rewrite K.
@@ -1242,9 +1307,9 @@ Proof.
   { intros K. unfold lo. destruct yk; [exfalso; apply K, Hyk; reflexivity | reflexivity]. }
   assert (Hlo0 : (0 <= (φ lo))%Z) by (pose proof (to_Z_bounded lo); lia).
   assert (Hbelow : forall (k : int), (0 <= (φ k) < nz ys)%Z ->
-            below T n lo j rs'.[k] = true <-> cv rs (φ lo) (φ j) (rv rs (φ k))).
-  { intros k Hk. rewrite (below_spec (uget rs') T n L lo j _ Hok HnL HLt HL0 ltac:(lia)).
-    unfold cv. rewrite uget_int, (Hrs' (φ k) Hk). split.
+            below T n lo j (snd ys'.[k]) = true <-> cv rs (φ lo) (φ j) (rv rs (φ k))).
+  { intros k Hk. rewrite (below_spec (rget ys') T n L lo j _ Hok HnL HLt HL0 ltac:(lia)).
+    unfold cv. rewrite rget_int, (Hrs' (φ k) Hk). split.
     - intros H p Hp. specialize (H p Hp). rewrite Hrs' in H by lia. lia.
     - intros H p Hp. specialize (H p Hp). rewrite Hrs' by lia. lia. }
   assert (EXY : (φ (Xq - Yq)) = (Sint63.to_Z Xq - Sint63.to_Z Yq)%Z).
@@ -1253,13 +1318,13 @@ Proof.
     apply Z.mod_small. rewrite wB_val. lia. }
   assert (Eji : (φ (j - i)) = ((φ j) - (φ i))%Z)
     by (rewrite sub_spec; apply Z.mod_small; lia).
-  change (answers ys rs (Sint63.to_Z Yq) (Sint63.to_Z Xq)
-            (ans_of yk xk (rs'.[j] <=? rs'.[i]) (below T n lo j rs'.[j])
-               (j - i =? Xq - Yq) (below T n lo j rs'.[i]))).
+  change (column_answers ys rs (Sint63.to_Z Yq) (Sint63.to_Z Xq)
+            (ans_of yk xk ((snd ys'.[j]) <=? (snd ys'.[i])) (below T n lo j (snd ys'.[j]))
+               (j - i =? Xq - Yq) (below T n lo j (snd ys'.[i])))).
   apply (ans_of_correct ys rs Hrs Hinc Hrain (Sint63.to_Z Yq) (Sint63.to_Z Xq)
            (φ i) (φ j) (φ lo) HYX ltac:(lia) Hib Hia ltac:(lia) Hjb Hja Hlo1 Hlo2
            _ _ _ _ _ _ Hyk Hxk).
-  - intros [Ki _] [Kj _]. rewrite leb_spec, !uget_int, !Hrs' by lia. lia.
+  - intros [Ki _] [Kj _]. rewrite leb_spec, !rget_int, !Hrs' by lia. lia.
   - intros [Kj _]. apply Hbelow. lia.
   - intros [Ki _]. apply Hbelow. lia.
   - intros _ _. rewrite eqb_spec. split.
@@ -1271,24 +1336,24 @@ Qed.
 (* The query loop                                                      *)
 (* ------------------------------------------------------------------ *)
 
-Lemma q_loop_spec : forall (ys : list Z) (rs : list N) (ys' rs' T qy' qx' : array int)
+Lemma q_loop_spec : forall (ys : list Z) (rs : list N) (ys' : reading_array) (T : array int) (qs : query_array)
     (n : int) (qy qx : list Z) (m : int),
   (forall Yq Xq : int,
      (- 10 ^ 9 <= Sint63.to_Z Yq)%Z -> (Sint63.to_Z Yq < Sint63.to_Z Xq)%Z ->
      (Sint63.to_Z Xq <= 10 ^ 9)%Z ->
-     answers ys rs (Sint63.to_Z Yq) (Sint63.to_Z Xq) (answer_query ys' rs' T n Yq Xq)) ->
+     column_answers ys rs (Sint63.to_Z Yq) (Sint63.to_Z Xq) (answer_query ys' T n Yq Xq)) ->
   (φ m) = nz qy ->
-  (forall p, (0 <= p < nz qy)%Z -> sget qy' p = yv qy p) ->
-  (forall p, (0 <= p < nz qy)%Z -> sget qx' p = yv qx p) ->
+  (forall p, (0 <= p < nz qy)%Z -> qget fst qs p = yv qy p) ->
+  (forall p, (0 <= p < nz qy)%Z -> qget snd qs p = yv qx p) ->
   (forall p, (0 <= p < nz qy)%Z ->
      (- 10 ^ 9 <= yv qy p)%Z /\ (yv qy p < yv qx p)%Z /\ (yv qx p <= 10 ^ 9)%Z) ->
   forall z k out H, gap m k = z -> PArray.length out = m -> (0 <= (φ k) <= (φ m))%Z ->
-  (forall p, (0 <= p < (φ k))%Z -> answers ys rs (yv qy p) (yv qx p) out.[of_Z p]) ->
-  PArray.length (q_loop ys' rs' T qy' qx' n m k out H) = m /\
+  (forall p, (0 <= p < (φ k))%Z -> column_answers ys rs (yv qy p) (yv qx p) out.[of_Z p]) ->
+  PArray.length (q_loop ys' T qs n m k out H) = m /\
   forall p, (0 <= p < (φ m))%Z ->
-    answers ys rs (yv qy p) (yv qx p) (q_loop ys' rs' T qy' qx' n m k out H).[of_Z p].
+    column_answers ys rs (yv qy p) (yv qx p) (q_loop ys' T qs n m k out H).[of_Z p].
 Proof.
-  intros ys rs ys' rs' T qy' qx' n qy qx m HQ Hm Hqy Hqx Hb z.
+  intros ys rs ys' T qs n qy qx m HQ Hm Hqy Hqx Hb z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros k out H Hz Hlen Hk Hinv.
   rewrite q_loop_eq.
@@ -1306,12 +1371,12 @@ Proof.
       destruct (Z.eq_dec p (φ k)) as [-> | Ne].
       * rewrite of_to_Z, qget_set_same by exact HkT.
         rewrite <- (Hqy (φ k)) by lia. rewrite <- (Hqx (φ k)) by lia.
-        rewrite <- !sget_int.
+        rewrite <- !qget_int.
         destruct (Hb (φ k) ltac:(lia)) as (B1 & B2 & B3).
-        assert (Eq1 : Sint63.to_Z qy'.[k] = yv qy (φ k))
-          by (rewrite sget_int; apply Hqy; lia).
-        assert (Eq2 : Sint63.to_Z qx'.[k] = yv qx (φ k))
-          by (rewrite sget_int; apply Hqx; lia).
+        assert (Eq1 : Sint63.to_Z (fst qs.[k]) = yv qy (φ k))
+          by (rewrite qget_int; apply Hqy; lia).
+        assert (Eq2 : Sint63.to_Z (snd qs.[k]) = yv qx (φ k))
+          by (rewrite qget_int; apply Hqx; lia).
         apply HQ; [rewrite Eq1 | rewrite Eq1, Eq2 | rewrite Eq2]; assumption.
       * rewrite qget_set_other.
         -- apply Hinv. lia.
@@ -1325,53 +1390,100 @@ Qed.
 (* repr bridges                                                        *)
 (* ------------------------------------------------------------------ *)
 
-Lemma repr_sint_arr : forall (x : array sint) (l : list Z), repr x l ->
-  (φ (@PArray.length int x)) = nz l /\
-  forall p, (0 <= p < nz l)%Z -> sget x p = yv l p.
+Lemma represented_field {A B C D : Type} `{Repr C D}
+    `{Repr A B} (a : array A) (l : list B) (f : A -> C) (g : B -> D) (d : D) :
+  repr a l -> (forall x y, repr x y -> repr (f x) (g y)) ->
+  forall p, (0 <= p < nz (map g l))%Z ->
+  repr (f a.[of_Z p]) (nth (Z.to_nat p) (map g l) d).
 Proof.
-  intros x l [Hl Hc]. split; [symmetry; exact Hl|].
-  intros p Hp. unfold nz in Hp.
+  intros [_ Hc] F p Hp. unfold nz in Hp. rewrite length_map in Hp.
   destruct (Hc (Z.to_nat p) ltac:(lia)) as (v & Hv & Hr).
-  unfold repr, repr_sint in Hr.
-  unfold sget, yv. rewrite (nth_error_nth l (Z.to_nat p) 0%Z Hv).
-  rewrite <- Hr. f_equal. f_equal. unfold Uint63.of_nat.
-  rewrite Z2Nat.id by lia. reflexivity.
+  pose proof (eq_trans (nth_error_map g (Z.to_nat p) l) (f_equal (option_map g) Hv)) as E.
+  rewrite (nth_error_nth _ _ d E), <- (Z2Nat.id p) at 1 by lia.
+  exact (F _ _ Hr).
 Qed.
 
-Lemma repr_uint_arr : forall (x : array uint) (l : list N), repr x l ->
-  (φ (@PArray.length int x)) = nz l /\
-  forall p, (0 <= p < nz l)%Z -> uget x p = Z.of_N (rv l p).
+Lemma at_fst {A B : Type} (rows : list (A * B)) a b k :
+  at_ (map fst rows) a k = fst (at_ rows (a,b) k).
+Proof. exact (map_nth fst rows (a,b) (N.to_nat k)). Qed.
+
+Lemma at_snd {A B : Type} (rows : list (A * B)) a b k :
+  at_ (map snd rows) b k = snd (at_ rows (a,b) k).
+Proof. exact (map_nth snd rows (a,b) (N.to_nat k)). Qed.
+
+Lemma query_bounds queries :
+  Forall (fun '(since, record) => (-10^9 <= since /\ since < record /\ record <= 10^9)%Z) queries ->
+  forall k, (k < len (map fst queries))%N ->
+  (-10^9 <= at_ (map fst queries) 0 k /\ at_ (map fst queries) 0 k < at_ (map snd queries) 0 k /\ at_ (map snd queries) 0 k <= 10^9)%Z.
 Proof.
-  intros x l [Hl Hc]. split; [symmetry; exact Hl|].
-  intros p Hp. unfold nz in Hp.
-  destruct (Hc (Z.to_nat p) ltac:(lia)) as (v & Hv & Hr).
-  unfold repr, repr_uint in Hr.
-  unfold uget, rv. rewrite (nth_error_nth l (Z.to_nat p) 0%N Hv).
-  rewrite <- Hr. unfold Uint63.of_nat. rewrite Z2Nat.id by lia.
-  rewrite Z2N.id; [reflexivity|]. apply to_Z_bounded.
+  intro Q.
+  intros k K. unfold len in K. rewrite length_map in K.
+    rewrite (at_fst queries 0%Z 0%Z), (at_snd queries 0%Z 0%Z).
+    rewrite Forall_forall in Q. specialize (Q (at_ queries (0%Z,0%Z) k) ltac:(unfold at_; apply nth_In; lia)).
+    destruct (at_ queries (0%Z,0%Z) k). exact Q.
 Qed.
 
-(* ------------------------------------------------------------------ *)
-(* The contract                                                        *)
-(* ------------------------------------------------------------------ *)
+Lemma reading_assignment readings rain_of :
+  column_assignment (map fst readings) (map snd readings) rain_of <-> assignment readings rain_of.
+Proof.
+  unfold column_assignment, assignment, len. rewrite length_map. split.
+  - intros H y r R. apply (In_nth _ _ (0%Z,0%N)) in R as (k & K & E).
+    specialize (H (N.of_nat k) ltac:(lia)).
+    rewrite (at_fst readings 0%Z 0%N), (at_snd readings 0%Z 0%N) in H.
+    unfold at_ in H. rewrite Nat2N.id, E in H. exact H.
+  - intros H k K. rewrite (at_fst readings 0%Z 0%N), (at_snd readings 0%Z 0%N).
+    assert (R : In (at_ readings (0%Z,0%N) k) readings) by (unfold at_; apply nth_In; lia).
+    destruct (at_ readings (0%Z,0%N) k) as [y r]. exact (H y r R).
+Qed.
 
-Lemma worstweather_impl_correct : forall (ys : list Z) (rs : list N) (qy qx : list Z)
-    (ys' : array sint) (rs' : array uint) (qy' qx' : array sint),
-  valid_input ys rs qy qx ->
-  repr ys' ys -> repr rs' rs -> repr qy' qy -> repr qx' qx ->
+Lemma reading_answers readings y x v :
+  column_answers (map fst readings) (map snd readings) y x v <-> answers readings (y,x) v.
+Proof.
+  assert (K : forall z, column_known (map fst readings) z <-> exists r, In (z,r) readings).
+  { intro z. unfold column_known. rewrite in_map_iff. split.
+    - intros ([a b] & E & H). cbn in E. subst a. now exists b.
+    - intros (r & H). exists (z,r). auto. }
+  unfold column_answers, answers, is_true, column_is_true, might_be_true, column_might_be_true.
+  setoid_rewrite K. setoid_rewrite reading_assignment. reflexivity.
+Qed.
+
+Lemma worstweather_impl_correct : forall (readings : list (Z * N)) (queries : list (Z * Z))
+    (ys' : reading_array) (qs : query_array),
+  valid_input readings queries -> repr ys' readings -> repr qs queries ->
   exists o : list answer,
-    repr (worstweather_impl ys' rs' qy' qx') o /\ worstweather_spec ys rs qy qx o.
+    repr (worstweather_impl ys' qs) o /\ worstweather_spec readings queries o.
 Proof.
-  intros ys rs qy qx ys' rs' qy' qx' Hv Rys Rrs Rqy Rqx.
-  destruct Hv as [Vn Vrs Vy Vr Vinc Vm Vqx Vq].
+  intros readings queries ys' qs Hv Hr Hqrep.
+  destruct Hv as [Vn Readings Increasing Vm Queries].
+  pose proof (query_bounds queries Queries) as Vq.
+  set (ys := map fst readings) in *. set (rs := map snd readings) in *.
+  set (qy := map fst queries) in *. set (qx := map snd queries) in *.
+  assert (Vr : Forall (fun rain => (1 <= rain <= 10^9)%N) rs).
+  { unfold rs. rewrite Forall_map. eapply Forall_impl; [|exact Readings].
+    intros [year rain] H. exact (proj2 H). }
+  assert (Vinc : forall k, (k + 1 < len ys)%N -> (at_ ys 0%Z k < at_ ys 0%Z (k + 1)%N)%Z).
+  { intros k K. unfold ys, len in *. rewrite length_map in K.
+    rewrite !(at_fst readings 0%Z 0%N). exact (Increasing k K). }
+  unfold len in Vn. rewrite <- (length_map (@fst Z N) readings) in Vn. fold ys in Vn.
+  unfold len in Vm. rewrite <- (length_map (@fst Z Z) queries) in Vm. fold qy in Vm.
   unfold len in *.
-  destruct (repr_sint_arr ys' ys Rys) as [Lys Gys].
-  destruct (repr_uint_arr rs' rs Rrs) as [Lrs Grs].
-  destruct (repr_sint_arr qy' qy Rqy) as [Lqy Gqy].
-  destruct (repr_sint_arr qx' qx Rqx) as [Lqx Gqx].
-  assert (Hrs : List.length rs = List.length ys) by lia.
+  assert (Lys : φ (PArray.length ys') = nz ys) by
+    (unfold nz, ys; rewrite length_map; symmetry; exact (proj1 Hr)).
+  assert (Lqy : φ (PArray.length qs) = nz qy) by
+    (unfold nz, qy; rewrite length_map; symmetry; exact (proj1 Hqrep)).
+  assert (Gys : forall p, (0 <= p < nz ys)%Z -> sget ys' p = yv ys p).
+  { intros p H. exact (represented_field ys' readings (@fst sint uint) (@fst Z N) 0%Z Hr (fun _ _ R => proj1 R) p H). }
+  assert (Grs : forall p, (0 <= p < nz rs)%Z -> rget ys' p = Z.of_N (rv rs p)).
+  { intros p H. pose proof (represented_field ys' readings (@snd sint uint) (@snd Z N) 0%N Hr (fun _ _ R => proj2 R) p H) as E.
+    change (Z.to_N (rget ys' p) = rv rs p) in E.
+    rewrite <- E; symmetry; apply Z2N.id, to_Z_bounded. }
+  assert (Gqy : forall p, (0 <= p < nz qy)%Z -> qget fst qs p = yv qy p).
+  { intros p H. exact (represented_field qs queries (@fst sint sint) (@fst Z Z) 0%Z Hqrep (fun _ _ R => proj1 R) p H). }
+  assert (Gqx : forall p, (0 <= p < nz qx)%Z -> qget snd qs p = yv qx p).
+  { intros p H. exact (represented_field qs queries (@snd sint sint) (@snd Z Z) 0%Z Hqrep (fun _ _ R => proj2 R) p H). }
+  assert (Hrs : List.length rs = List.length ys) by (unfold rs, ys; now rewrite !length_map).
   assert (Hnz : nz rs = nz ys) by (unfold nz; rewrite Hrs; reflexivity).
-  assert (Hqz : nz qx = nz qy) by (unfold nz; lia).
+  assert (Hqz : nz qx = nz qy) by (unfold nz, qx, qy; now rewrite !length_map).
   assert (Hinc : forall p, (0 <= p)%Z -> (p + 1 < nz ys)%Z -> (yv ys p < yv ys (p + 1))%Z).
   { intros p Hp Hp1. pose proof (Vinc (Z.to_N p) ltac:(unfold nz in Hp1; lia)) as E.
     unfold at_ in E. unfold yv.
@@ -1386,8 +1498,8 @@ Proof.
     unfold at_ in E. unfold yv.
     replace (N.to_nat (Z.to_N p)) with (Z.to_nat p) in E by lia. lia. }
   unfold worstweather_impl. cbv zeta.
-  set (n := @PArray.length int ys') in *.
-  set (m := @PArray.length int qy') in *.
+  set (n := PArray.length ys') in *.
+  set (m := PArray.length qs) in *.
   assert (Hn1 : (1 <= (φ n) <= 50000)%Z) by (rewrite Lys; unfold nz; lia).
   assert (Hm1 : (1 <= (φ m) <= 10000)%Z) by (rewrite Lqy; unfold nz; lia).
   pose proof (lg_spec n ltac:(lia)) as [Hl0 [Hl1 Hl2]].
@@ -1400,21 +1512,21 @@ Proof.
   set (L := lg n + 1) in *.
   assert (HLn : ((φ L) * (φ n) <= 4194303)%Z).
   { assert ((φ L) * (φ n) <= 16 * 50000)%Z by (apply Z.mul_le_mono_nonneg; lia). lia. }
-  assert (Hbuild := build_spec rs' n L ltac:(lia) ltac:(lia)
+  assert (Hbuild := build_spec ys' n L ltac:(lia) ltac:(lia)
                       ltac:(rewrite HL; replace ((φ (lg n)) + 1 - 1)%Z with (φ (lg n)) by ring;
                             exact Hl1) HLn).
-  assert (HQ := answer_query_spec ys rs ys' rs' (build rs' n L) n L Hrs Hinc Hrain Lys Gys
+  assert (HQ := answer_query_spec ys rs ys' (build ys' n L) n L Hrs Hinc Hrain Lys Gys
                   ltac:(intros p Hp; apply Grs; rewrite Hnz; exact Hp) Hbuild
                   ltac:(rewrite HL; exact Hl2) HLn ltac:(lia)).
   assert (Hmk : PArray.length (PArray.make m Ans_false) = m).
   { rewrite qlength_make. replace (m <=? PArray.max_length) with true; [reflexivity|].
     symmetry. rewrite leb_spec, max_length_val. lia. }
-  destruct (q_loop_spec ys rs ys' rs' (build rs' n L) qy' qx' n qy qx m HQ Lqy Gqy
+  destruct (q_loop_spec ys rs ys' (build ys' n L) qs n qy qx m HQ Lqy Gqy
               ltac:(intros p Hp; apply Gqx; rewrite Hqz; exact Hp) Hq
               _ 0 (PArray.make m Ans_false) (Zwf_well_founded 0 (gap m 0)) eq_refl Hmk
               ltac:(change (φ 0) with 0%Z; lia)
               ltac:(change (φ 0) with 0%Z; intros; lia)) as [Ho1 Ho2].
-  set (out := q_loop ys' rs' (build rs' n L) qy' qx' n m 0 (PArray.make m Ans_false)
+  set (out := q_loop ys' (build ys' n L) qs n m 0 (PArray.make m Ans_false)
                 (Zwf_well_founded 0 (gap m 0))) in *.
   exists (map (fun k => out.[of_nat k]) (seq 0 (List.length qy))).
   split.
@@ -1426,37 +1538,41 @@ Proof.
       * rewrite nth_error_map, nth_error_seq.
         destruct (Nat.ltb_spec k (List.length qy)); [reflexivity | lia].
       * reflexivity.
-  - split.
-    + unfold len. rewrite length_map, length_seq. reflexivity.
-    + intros k Hk. unfold len in Hk. unfold at_.
-      assert (E : nth (N.to_nat k) (map (fun k => out.[of_nat k]) (seq 0 (List.length qy)))
-                    Ans_false = out.[of_nat (N.to_nat k)]).
-      { apply nth_error_nth. rewrite nth_error_map, nth_error_seq.
-        destruct (Nat.ltb_spec (N.to_nat k) (List.length qy)); [reflexivity | lia]. }
-      rewrite E.
-      replace (nth (N.to_nat k) qy 0%Z) with (yv qy (Z.of_N k)) by (unfold yv; f_equal; lia).
-      replace (nth (N.to_nat k) qx 0%Z) with (yv qx (Z.of_N k)) by (unfold yv; f_equal; lia).
-      rewrite N_nat_Z.
-      exact (Ho2 (Z.of_N k) ltac:(rewrite Lqy; unfold nz; lia)).
+  - unfold worstweather_spec.
+    assert (Lout : List.length queries = List.length (map (fun k => out.[of_nat k]) (seq 0 (List.length qy)))).
+    { unfold qy. now rewrite length_map, length_seq, length_map. }
+    assert (F : forall k row v,
+      nth_error queries k = Some row ->
+      nth_error (map (fun k => out.[of_nat k]) (seq 0 (List.length qy))) k = Some v ->
+      answers readings row v).
+    { intros k [a b] v E V. apply reading_answers. fold ys rs.
+      assert (B : (k < List.length queries)%nat).
+      { apply nth_error_Some. intro H. discriminate (eq_trans (eq_sym E) H). }
+      assert (K : (k < List.length qy)%nat) by (unfold qy; rewrite length_map; exact B).
+      rewrite nth_error_map, nth_error_seq in V.
+      destruct (Nat.ltb_spec k (List.length qy)); [|lia]. injection V as <-.
+      pose proof (Ho2 (Z.of_nat k) ltac:(rewrite Lqy; unfold nz; lia)) as Hanswer.
+      unfold yv in Hanswer. rewrite Nat2Z.id in Hanswer. unfold qy, qx in Hanswer.
+      pose proof (eq_trans (nth_error_map fst k queries) (f_equal (option_map fst) E)) as A.
+      pose proof (eq_trans (nth_error_map snd k queries) (f_equal (option_map snd) E)) as B'.
+      rewrite (nth_error_nth _ _ 0%Z A), (nth_error_nth _ _ 0%Z B') in Hanswer. exact Hanswer. }
+    set (results := map (fun k => out.[of_nat k]) (seq 0 (List.length qy))) in Lout, F |- *.
+    clearbody results. clear - Lout F.
+    revert results Lout F.
+    induction queries as [|q qs IH]; intros [|v vs] Lout F; try discriminate.
+    + constructor.
+    + constructor.
+      * exact (F 0%nat q v eq_refl eq_refl).
+      * apply IH; [now injection Lout |]. intros k row r E V. exact (F (S k) row r E V).
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition worstweather :
-  array sint -> array uint -> array sint -> array sint -> array answer :=
-  worstweather_impl.
+Definition worstweather : reading_array -> query_array -> array answer := worstweather_impl.
 Elpi complexity worstweather.
-
-Definition worstweather_correct :
-  forall (ys : list Z) (rs : list N) (qy qx : list Z)
-         (ys' : array sint) (rs' : array uint) (qy' qx' : array sint),
-  valid_input ys rs qy qx ->
-  repr ys' ys -> repr rs' rs -> repr qy' qy -> repr qx' qx ->
-  exists o : list answer,
-    repr (worstweather ys' rs' qy' qx') o /\ worstweather_spec ys rs qy qx o
-  := worstweather_impl_correct.
+Definition worstweather_correct := worstweather_impl_correct.
 
 (* ------------------------------------------------------------------ *)
 (* Cost                                                                *)
@@ -1519,6 +1635,14 @@ Qed.
 Lemma lb_step_0 (lo hi : int) : (lo <? hi) = true -> (gap hi lo < 2 ^ Z.of_nat 0)%Z -> False.
 Proof. intros H Hk. rewrite ltb_spec in H. unfold gap in *. change (2 ^ Z.of_nat 0)%Z with 1%Z in Hk. lia. Qed.
 
+Ltac unpack_cell xs xsC i A B :=
+  let w := fresh "cellC" in let cell := fresh "cell" in
+  set (w := array_elems xsC i) in *; clearbody w;
+  set (cell := @PArray.get (A * B) xs i) in *;
+  change (prod_cost stepsCM A (int_cost stepsCM) B (int_cost stepsCM) cell) in w;
+  clearbody cell; destruct w;
+  cbn [fst_cost snd_cost fst snd extract projT1 projT2 cost] in *.
+
 Lemma lb_loop_time ys ysC key keyC lo loC hi hiC H HC (k : nat) :
   (φ lo <= φ hi)%Z -> (gap hi lo < 2 ^ Z.of_nat k)%Z ->
   (cost (extract (extract (extract (extract (lb_loop_cost stepsCM ys ysC) key keyC) lo loC) hi hiC) H HC)
@@ -1536,7 +1660,11 @@ Proof.
     - lia.
     - destruct (lb_step_r lo' hi' k0 e Hk) as [R1 R2].
       destruct (lb_step_l lo' hi' k0 e Hk) as [L1 L2].
-      cost_destruct (ltsb ys.[lo' + (hi' - lo') / 2] key); cost_simpl.
+      unpack_cell ys ysC (lo' + (hi' - lo') / 2) sint uint.
+      match goal with |- context [ltsb ?year key] =>
+        cost_destruct_prep (ltsb year key); cbn [fst] in *;
+        cost_destruct (ltsb year key); cost_simpl
+      end.
       + match goal with |- context [@cost ?T (?G' ys ysC key keyC ?l2 ?lC2 hi' ?hC2 ?a ?e)] =>
           pose proof (IH l2 lC2 hi' hC2 a e R1 R2 : (@cost T (G' ys ysC key keyC l2 lC2 hi' hC2 a e) <= _)%nat) as HI end.
         lia.
@@ -1681,6 +1809,7 @@ Proof.
     pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB.
     cost_destruct (bdec (i' <? n)); cost_simpl.
     - zero_partials. set_simpl.
+      unpack_cell rs rsC i' sint uint.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap n (i' + 1)) < N)%nat) by lia.
       match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
@@ -1799,9 +1928,25 @@ Proof.
   rewrite E in Hc. lia.
 Qed.
 
+Lemma year_at_time ys ysC i iC :
+  (cost (extract (year_at_cost stepsCM ys ysC) i iC) <= 12)%nat.
+Proof. unfold year_at_cost. cost_simpl. unpack_cell ys ysC i sint uint. lia. Qed.
+
+Lemma rain_at_time ys ysC i iC :
+  (cost (extract (rain_at_cost stepsCM ys ysC) i iC) <= 12)%nat.
+Proof. unfold rain_at_cost. cost_simpl. unpack_cell ys ysC i sint uint. lia. Qed.
+
 Ltac gen_q :=
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with
+    | extract (year_at_cost stepsCM ?a ?aC) ?b ?bC =>
+        let Hc := fresh "Hy" in
+        pose proof (year_at_time a aC b bC : (@cost T X <= _)%nat) as Hc;
+        revert Hc; generalize (@cost T X); intros ? Hc
+    | extract (rain_at_cost stepsCM ?a ?aC) ?b ?bC =>
+        let Hc := fresh "Hr" in
+        pose proof (rain_at_time a aC b bC : (@cost T X <= _)%nat) as Hc;
+        revert Hc; generalize (@cost T X); intros ? Hc
     | extract (extract (lower_bound_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
         let Hc := fresh "Hlb" in
         pose proof (lower_bound_time a aC b bC c cC : (@cost T X <= _)%nat) as Hc;
@@ -1812,8 +1957,8 @@ Ltac gen_q :=
         revert Hc; generalize (@cost T X); intros ? Hc
     end end.
 
-Lemma answer_query_time ys ysC rs rsC t tC n nC Y YC X XC :
-  (cost (extract (extract (extract (extract (extract (answer_query_cost stepsCM ys ysC) rs rsC) t tC) n nC) Y YC) X XC)
+Lemma answer_query_time ys ysC t tC n nC Y YC X XC :
+  (cost (extract (extract (extract (extract (answer_query_cost stepsCM ys ysC) t tC) n nC) Y YC) X XC)
     <= (Nat.log2 (zn n) + 1) * 80 + 3000)%nat.
 Proof.
   unfold answer_query_cost. cost_simpl. zero_partials. gen_q.
@@ -1826,14 +1971,14 @@ Proof.
   all: lia.
 Qed.
 
-Lemma q_loop_time ys ysC rs rsC t tC qy qyC qx qxC n nC m mC k kC out outC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM ys ysC) rs rsC) t tC) qy qyC) qx qxC) n nC) m mC) k kC) out outC) H HC)
+Lemma q_loop_time ys ysC t tC qs qsC n nC m mC k kC out outC H HC :
+  (cost (extract (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM ys ysC) t tC) qs qsC) n nC) m mC) k kC) out outC) H HC)
     <= Z.to_nat (gap m k) * ((Nat.log2 (zn n) + 1) * 80 + 3100) + 20)%nat.
 Proof.
   unfold q_loop_cost. cbn.
-  match goal with |- context [@cost ?T (?G ys ysC rs rsC t tC qy qyC qx qxC n nC m mC k kC out outC H HC)] =>
+  match goal with |- context [@cost ?T (?G ys ysC t tC qs qsC n nC m mC k kC out outC H HC)] =>
     assert (HG : forall N k kC out outC H HC, (Z.to_nat (gap m k) <= N)%nat ->
-       (cost (G ys ysC rs rsC t tC qy qyC qx qxC n nC m mC k kC out outC H HC)
+       (cost (G ys ysC t tC qs qsC n nC m mC k kC out outC H HC)
          <= Z.to_nat (gap m k) * ((Nat.log2 (zn n) + 1) * 80 + 3100) + 20)%nat) end.
   { induction N as [N IH] using lt_wf_ind.
     intros k' kC' o' oC' [g] HC' HN.
@@ -1841,24 +1986,25 @@ Proof.
     pose proof (bdec_time (k' <? m) (bool_w (k' <? m))) as HB.
     cost_destruct (bdec (k' <? m)); cost_simpl.
     - zero_partials. set_simpl.
+      unpack_cell qs qsC k' sint sint.
       match goal with |- context [@cost ?T ?X] =>
-        lazymatch X with extract (extract (extract (extract (extract (answer_query_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
-          pose proof (answer_query_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat) as Ha;
+        lazymatch X with extract (extract (extract (extract (answer_query_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC =>
+          pose proof (answer_query_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat) as Ha;
           revert Ha; generalize (@cost T X); intros ? Ha end end.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap m (k' + 1)) < N)%nat) by lia.
-      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?a13 ?a14 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
+      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
-          : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 i2 iC2 P2 PC2 a e)); intros ? HI
+          : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
+        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 i2 iC2 P2 PC2 a e)); intros ? HI
       end.
       rewrite E.
       set (Q := ((Nat.log2 (zn n) + 1) * 80 + 3100)%nat) in *.
       set (g2 := Z.to_nat (gap m (k' + 1))) in *.
       nia.
     - lia. }
-  match goal with |- context [@cost ?T (?G ys ysC rs rsC t tC qy qyC qx qxC n nC m mC k kC out outC H HC)] =>
-    exact (HG _ k kC out outC H HC (le_n _) : (@cost T (G ys ysC rs rsC t tC qy qyC qx qxC n nC m mC k kC out outC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G ys ysC t tC qs qsC n nC m mC k kC out outC H HC)] =>
+    exact (HG _ k kC out outC H HC (le_n _) : (@cost T (G ys ysC t tC qs qsC n nC m mC k kC out outC H HC) <= _)%nat) end.
 Qed.
 
 Lemma impl_arith (n : int) : (1 <= φ n <= 50000)%Z ->
@@ -1884,11 +2030,11 @@ Qed.
 Lemma gap0 (m : int) : Z.to_nat (gap m 0) = zn m.
 Proof. unfold gap, zn. change (φ 0) with 0%Z. f_equal. lia. Qed.
 
-Lemma worstweather_impl_time ys ysC rs rsC qy qyC qx qxC :
+Lemma worstweather_impl_time ys ysC qs qsC :
   (1 <= φ (PArray.length ys) <= 50000)%Z ->
-  (cost (extract (extract (extract (worstweather_impl_cost stepsCM ys ysC) rs rsC) qy qyC) qx qxC)
+  (cost (extract (worstweather_impl_cost stepsCM ys ysC) qs qsC)
     <= zn (PArray.length ys) * 40 + Nat.log2 (zn (PArray.length ys)) * (zn (PArray.length ys) * 60 + 100)
-       + zn (PArray.length qy) * ((Nat.log2 (zn (PArray.length ys)) + 1) * 80 + 3100) + 2200)%nat.
+       + zn (PArray.length qs) * ((Nat.log2 (zn (PArray.length ys)) + 1) * 80 + 3100) + 2200)%nat.
 Proof.
   intros Hn.
   destruct (impl_arith _ Hn) as (A1 & A2 & A3).
@@ -1898,14 +2044,14 @@ Proof.
       pose proof (build_time a aC b bC c cC A1 A2 : (@cost T X <= _)%nat) as Hb;
       revert Hb; generalize (@cost T X); intros ? Hb end end.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC) ?i ?iC) ?j ?jC =>
-      pose proof (q_loop_time a aC b bC c cC d dC e eC f fC g gC h hC i iC j jC : (@cost T X <= _)%nat) as Hq;
+    lazymatch X with extract (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC =>
+      pose proof (q_loop_time a aC b bC c cC d dC e eC f fC g gC h hC : (@cost T X <= _)%nat) as Hq;
       revert Hq; generalize (@cost T X); intros ? Hq end end.
   rewrite gap0 in Hq.
   set (Ln := Nat.log2 (zn (PArray.length ys))) in *.
   set (g := Z.to_nat (gap (lg (PArray.length ys) + 1) 1)) in *.
   set (N := zn (PArray.length ys)) in *.
-  set (M := zn (PArray.length qy)) in *.
+  set (M := zn (PArray.length qs)) in *.
   nia.
 Qed.
 
@@ -1915,31 +2061,24 @@ Lemma final_arith (N M L C : nat) :
 Proof. intros H. nia. Qed.
 
 Theorem worstweather_time : exists c1 c2 : nat,
-  forall (years : list Z) (rainfalls : list N)
-  (since_years record_years : list Z)
-  (years_arr : array sint ) (rainfalls_arr :
-  array uint )
-  (since_years_arr record_years_arr : array sint),
-  valid_input years rainfalls since_years record_years ->
-  repr years_arr years -> repr rainfalls_arr rainfalls ->
-  repr since_years_arr since_years -> repr record_years_arr
-  record_years ->
-  (cost4 worstweather_cost years_arr rainfalls_arr since_years_arr record_years_arr <= c1 * ((size years_arr + size since_years_arr + 1) * (Nat.log2 (size years_arr) + 1)) + c2)%nat.
+  forall (readings : list (Z * N)) (queries : list (Z * Z))
+         (ys : reading_array) (qs : query_array),
+  valid_input readings queries -> repr ys readings -> repr qs queries ->
+  worstweather_time_spec c1 c2 (size ys) (size qs) (cost2 worstweather_cost ys qs).
 Proof.
   exists 3200%nat, 2200%nat.
-  intros ys rs qy qx ys' rs' qy' qx' Hv Rys _ _ _.
-  destruct Hv as [Vn _ _ _ _ _ _ _]. unfold len in Vn.
-  destruct (repr_sint_arr ys' ys Rys) as [Lys _]. unfold nz in Lys.
-  assert (Hn : (1 <= φ (@PArray.length int ys') <= 50000)%Z) by lia.
-  clear Lys Vn Rys.
-  change (size ys') with (zn (PArray.length ys')).
-  change (size qy') with (zn (PArray.length qy')).
-  remember (3200 * ((zn (PArray.length ys') + zn (PArray.length qy') + 1) * (Nat.log2 (zn (PArray.length ys')) + 1)) + 2200)%nat as RHS eqn:ERHS.
-  unfold cost4, worstweather_cost. cost_simpl. zero_partials.
+  intros readings queries ys qs Hv Hr _.
+  destruct Hv as [Vn _ _ _ _]. unfold len in Vn.
+  pose proof (proj1 Hr) as E.
+  change (Z.of_nat (List.length readings) = φ (PArray.length ys)) in E.
+  assert (Hn : (1 <= φ (PArray.length ys) <= 50000)%Z) by lia.
+  unfold worstweather_time_spec.
+  change (size ys) with (zn (PArray.length ys)).
+  change (size qs) with (zn (PArray.length qs)).
+  unfold cost2. rewrite call_cost2_eq. unfold worstweather_cost. zero_partials.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (worstweather_impl_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
-      pose proof (worstweather_impl_time a aC b bC c cC d dC Hn : (@cost T X <= _)%nat) as Hc;
+    lazymatch X with extract (worstweather_impl_cost stepsCM ?a ?aC) ?b ?bC =>
+      pose proof (worstweather_impl_time a aC b bC Hn : (@cost T X <= _)%nat) as Hc;
       revert Hc; generalize (@cost T X); intros C Hc end end.
-  subst RHS.
-  exact (final_arith _ _ _ _ Hc).
+  apply (final_arith _ _ _ _ Hc).
 Qed.

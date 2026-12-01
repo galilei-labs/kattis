@@ -159,8 +159,10 @@ Definition vset (bd a b : int) (V : array int) : array int :=
     (fun t W => W.[bd + t <- mlt b primes.[t] - mlt a primes.[t]]) 0 V.
 
 (* -- The initial table: the best rate per ordered pair. *)
-Definition init_step (c : int) (xs xd xa xb : array int) (r : int) (T : tabs) : tabs :=
-  let u := xs.[r] in let v := xd.[r] in let a := xa.[r] in let b := xb.[r] in
+Definition init_step (c : int) (rates : array (exchange uint)) (r : int) (T : tabs) : tabs :=
+  let rate := rates.[r] in
+  let u := exchange_source rate in let v := exchange_destination rate in
+  let a := exchange_paid rate in let b := exchange_received rate in
   let q := u * c + v in
   let '(m, e, n) := ratecell a b in
   let better :=
@@ -209,25 +211,78 @@ Definition fw_i (c k : int) (i : int) (s : tabs * bool) : tabs * bool :=
 Definition fw_k (c : int) (k : int) (s : tabs * bool) : tabs * bool :=
   loop c (fun _ s => negb (snd s)) (fw_i c k) 0 s.
 
-Definition arbitrage_impl (c : uint) (xs xd xa xb : array uint) : bool :=
+Definition arbitrage_impl (c : uint) (rates : array (exchange uint)) : bool :=
   let cc := c * c in
   let T0 := mkT (PArray.make cc false) (PArray.make cc f_one) (PArray.make cc 0)
                 (PArray.make cc 0) (PArray.make (25 * cc) 0) in
-  let T1 := loop (PArray.length xs) (fun _ _ => true) (init_step c xs xd xa xb) 0 T0 in
+  let T1 := loop (PArray.length rates) (fun _ _ => true) (init_step c rates) 0 T0 in
   snd (loop c (fun _ s => negb (snd s)) (fw_k c) 0 (T1, false)).
 
 (* ================================================================== *)
 (* Part B: walks and the Floyd-Warshall invariant, on the math side    *)
 (* ================================================================== *)
 
-Notation lget := Prelude.get.
+Local Open Scope N_scope.
+(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
+Definition get (l : list N) (k : N) : N :=
+  nth (N.to_nat k) l 0.
+
+(** The ordered sequence [exchanges] converts currency [start] to currency [finish],
+    with each exchange accepting the currency produced by the preceding one. *)
+Fixpoint column_leads (from_currencies to_currencies : list N)
+  (start finish : N)
+    (exchanges : list N) : Prop :=
+  match exchanges with
+  | [] => start = finish
+  | k :: rest =>
+      get from_currencies k = start /\
+      column_leads from_currencies to_currencies
+        (get to_currencies k) finish rest
+  end.
+
+(** The amount remaining after [exchanges], starting with [amount] units. An
+    exchange quoted as $A:B$ multiplies the amount by $B/A$. *)
+Fixpoint column_amount_after (paid_units got_units : list N)
+  (exchanges : list N)
+    (amount : Q) : Q :=
+  match exchanges with
+  | [] => amount
+  | k :: rest =>
+      column_amount_after paid_units got_units rest
+        (amount * (inject_Z (Z.of_N (get got_units k)) /
+                   inject_Z (Z.of_N (get paid_units k))))%Q
+  end.
+
+(** Some nonempty sequence of available exchanges, from
+    a currency back to itself, ends with strictly more
+    than a positive starting amount. *)
+Definition profitable
+  (from_currencies to_currencies paid_units got_units
+    : list N) : Prop :=
+  exists (currency : N) (exchanges : list N) (amount : Q),
+    exchanges <> [] /\
+    Forall (fun k => k < len from_currencies) exchanges /\
+    column_leads from_currencies to_currencies currency currency
+      exchanges /\
+    (0 < amount)%Q /\
+    (amount < column_amount_after paid_units got_units exchanges
+      amount)%Q.
+
+Definition sources (rates : list (exchange N)) := map exchange_source rates.
+Definition destinations (rates : list (exchange N)) := map exchange_destination rates.
+Definition paid (rates : list (exchange N)) := map exchange_paid rates.
+Definition received (rates : list (exchange N)) := map exchange_received rates.
+
+Local Close Scope N_scope.
+
+Notation lget := get.
 
 Section Walks.
 Local Open Scope N_scope.
 Variables (src dst a b : list N) (c : N).
 
 Definition walk (u v : N) (ks : list N) : Prop :=
-  leads src dst u v ks /\ Forall (fun k => k < len src) ks.
+  column_leads src dst u v ks /\ Forall (fun k => k < len src) ks.
 Definition verts (ks : list N) : list N := map (lget dst) ks.
 Definition inter (ks : list N) : list N := removelast (verts ks).
 Definition below (k : N) (l : list N) : Prop := Forall (fun v => v < k) l.
@@ -237,7 +292,7 @@ Definition rt (k : N) : R := (IZR (Z.of_N (lget b k)) / IZR (Z.of_N (lget a k)))
 Definition wprod (ks : list N) : R := fold_right (fun k acc => (rt k * acc)%R) 1%R ks.
 
 Lemma leads_app : forall l1 l2 u v,
-  leads src dst u v (l1 ++ l2) <-> exists m, leads src dst u m l1 /\ leads src dst m v l2.
+  column_leads src dst u v (l1 ++ l2) <-> exists m, column_leads src dst u m l1 /\ column_leads src dst m v l2.
 Proof.
   induction l1 as [| k l1 IH]; intros l2 u v; simpl.
   - split; [intros H; exists u; auto | intros (m & -> & H); exact H].
@@ -261,7 +316,7 @@ Proof.
   apply Forall_app in F as [F1 F2]. exists m. split; split; auto.
 Qed.
 
-Lemma verts_last : forall ks u v, leads src dst u v ks -> ks <> [] ->
+Lemma verts_last : forall ks u v, column_leads src dst u v ks -> ks <> [] ->
   verts ks = inter ks ++ [v].
 Proof.
   induction ks as [| k ks IH]; intros u v H Hne; [congruence |].
@@ -273,7 +328,7 @@ Proof.
     simpl. f_equal. apply (IH _ _ H). discriminate.
 Qed.
 
-Lemma inter_app : forall l1 l2 u m, leads src dst u m l1 -> l1 <> [] -> l2 <> [] ->
+Lemma inter_app : forall l1 l2 u m, column_leads src dst u m l1 -> l1 <> [] -> l2 <> [] ->
   inter (l1 ++ l2) = inter l1 ++ m :: inter l2.
 Proof.
   intros l1 l2 u m H N1 N2. unfold inter at 1. unfold verts at 1. rewrite map_app.
@@ -303,9 +358,9 @@ Proof.
 Qed.
 
 (* first interior occurrence of v *)
-Lemma split_first : forall ks u w v, leads src dst u w ks -> In v (inter ks) ->
+Lemma split_first : forall ks u w v, column_leads src dst u w ks -> In v (inter ks) ->
   exists l1 l2, ks = l1 ++ l2 /\ l1 <> [] /\ l2 <> [] /\
-    leads src dst u v l1 /\ leads src dst v w l2 /\ ~ In v (inter l1).
+    column_leads src dst u v l1 /\ column_leads src dst v w l2 /\ ~ In v (inter l1).
 Proof.
   induction ks as [| k ks IH]; intros u w v H Hin; [destruct Hin |].
   destruct ks as [| k' ks']; [destruct Hin |].
@@ -329,7 +384,7 @@ Proof.
     simpl. intros [F | F]; auto.
 Qed.
 
-Lemma split_inter : forall l1 l2 u m, leads src dst u m l1 -> l1 <> [] -> l2 <> [] ->
+Lemma split_inter : forall l1 l2 u m, column_leads src dst u m l1 -> l1 <> [] -> l2 <> [] ->
   forall v, (In v (inter l1) \/ In v (inter l2) \/ v = m) -> In v (inter (l1 ++ l2)).
 Proof.
   intros l1 l2 u m H N1 N2 v Hv. rewrite (inter_app l1 l2 u m H N1 N2).
@@ -1558,15 +1613,46 @@ End Cells.
 (* Part E: the machine state and the loops                             *)
 (* ================================================================== *)
 
+Local Open Scope N_scope.
+Lemma rate_fields rates k :
+  let 'Exchange u v a b := exchange_at rates k in
+  get (sources rates) k = u /\ get (destinations rates) k = v /\
+  get (paid rates) k = a /\ get (received rates) k = b.
+Proof.
+  unfold exchange_at, get, sources, destinations, paid, received.
+  generalize (N.to_nat k). induction rates as [|[u v a b] rates IH];
+    intros [|j]; cbn; try exact (IH j); repeat split.
+Qed.
+
+Lemma rate_endpoints_distinct c rates : valid_input c rates ->
+  forall k, k < len (sources rates) -> get (sources rates) k <> get (destinations rates) k.
+Proof.
+  intros [_ _ F].
+  intros k K. unfold len, sources in K. rewrite length_map in K.
+    assert (B : (N.to_nat k < List.length rates)%nat).
+    { apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id. exact (proj1 (N2Z.inj_lt _ _) K). }
+    assert (I : In (exchange_at rates k) rates) by (unfold exchange_at; apply nth_In; exact B).
+    rewrite Forall_forall in F. specialize (F _ I).
+    pose proof (rate_fields rates k) as G.
+    destruct (exchange_at rates k) as [u v a b].
+    destruct G as (-> & -> & _). exact (proj1 (proj2 (proj2 F))).
+Qed.
+Local Close Scope N_scope.
+
 Section Main.
-Variables (c : N) (src dst a b : list N).
-Variables (xc : uint) (xs xd xa xb : array uint).
-Hypothesis Hv : valid_input c src dst a b.
+Variables (c : N) (rates : list (exchange N)).
+Variables (xc : uint) (xr : array (exchange uint)).
+Local Notation src := (sources rates).
+Local Notation dst := (destinations rates).
+Local Notation a := (paid rates).
+Local Notation b := (received rates).
+Local Notation src_at i := (exchange_source xr.[i]).
+Local Notation dst_at i := (exchange_destination xr.[i]).
+Local Notation paid_at i := (exchange_paid xr.[i]).
+Local Notation received_at i := (exchange_received xr.[i]).
+Hypothesis Hv : valid_input c rates.
 Hypothesis Hc : repr xc c.
-Hypothesis Hs : repr xs src.
-Hypothesis Hd : repr xd dst.
-Hypothesis Ha : repr xa a.
-Hypothesis Hb : repr xb b.
+Hypothesis Hrates : repr xr rates.
 
 Local Notation walk := (walk src dst).
 Local Notation wprod := (wprod a b).
@@ -1576,8 +1662,27 @@ Local Notation inter := (inter dst).
 Definition NR : Z := Z.of_nat (List.length src).
 Definition CZ : Z := Z.of_N c.
 
+Local Open Scope N_scope.
+Lemma source_bounds : Forall (fun u => u < c) src.
+Proof. unfold sources. rewrite Forall_map. eapply Forall_impl; [|exact (vi_rates _ _ Hv)]. intros [u v x y] H. exact (proj1 H). Qed.
+Lemma target_bounds : Forall (fun u => u < c) dst.
+Proof. unfold destinations. rewrite Forall_map. eapply Forall_impl; [|exact (vi_rates _ _ Hv)]. intros [u v x y] H. exact (proj1 (proj2 H)). Qed.
+Lemma paid_bounds : Forall (fun x => 1 <= x <= 100) a.
+Proof. unfold paid. rewrite Forall_map. eapply Forall_impl; [|exact (vi_rates _ _ Hv)]. intros [u v x y] H. exact (proj1 (proj2 (proj2 (proj2 H)))). Qed.
+Lemma received_bounds : Forall (fun x => 1 <= x <= 100) b.
+Proof. unfold received. rewrite Forall_map. eapply Forall_impl; [|exact (vi_rates _ _ Hv)]. intros [u v x y] H. exact (proj2 (proj2 (proj2 (proj2 H)))). Qed.
+Lemma rate_count : len src <= c * (c - 1).
+Proof. unfold len, sources. rewrite length_map. exact (vi_r _ _ Hv). Qed.
+Lemma target_count : len dst = len src.
+Proof. unfold len, destinations, sources. now rewrite !length_map. Qed.
+Lemma paid_count : len a = len src.
+Proof. unfold len, paid, sources. now rewrite !length_map. Qed.
+Lemma received_count : len b = len src.
+Proof. unfold len, received, sources. now rewrite !length_map. Qed.
+Local Close Scope N_scope.
+
 Lemma CZ_bounds : (1 <= CZ <= 200)%Z.
-Proof. pose proof (vi_c _ _ _ _ _ Hv). unfold CZ. lia. Qed.
+Proof. pose proof ((vi_c _ _ Hv)). unfold CZ. lia. Qed.
 
 Lemma xc_val : to_Z xc = CZ.
 Proof.
@@ -1587,58 +1692,77 @@ Qed.
 
 Lemma NR_bound : (NR <= 39800)%Z.
 Proof.
-  pose proof (vi_r _ _ _ _ _ Hv). pose proof (vi_c _ _ _ _ _ Hv).
+  pose proof (rate_count). pose proof ((vi_c _ _ Hv)).
   unfold NR. unfold len in H. nia.
 Qed.
 
-Lemma len_arr : forall (t : array uint) (l : list N), repr t l ->
-  to_Z (PArray.length t) = Z.of_nat (List.length l).
-Proof. intros t l [E _]. symmetry. exact E. Qed.
+Lemma rates_len : to_Z (PArray.length xr) = NR.
+Proof. unfold NR, sources. rewrite length_map. symmetry. exact (proj1 Hrates). Qed.
 
-Lemma arr_get0 : forall (t : array uint) (l : list N), repr t l ->
-  forall i : int, (to_Z i < Z.of_nat (List.length l))%Z ->
-  to_Z t.[i] = Z.of_N (lget l (Z.to_N (to_Z i))).
+Lemma rate_field (f : exchange N -> N) (g : exchange uint -> uint) :
+  (forall y x, repr x y -> repr (g x) (f y)) ->
+  forall i : int, (to_Z i < NR)%Z ->
+  to_Z (g xr.[i]) = Z.of_N (lget (map f rates) (Z.to_N (to_Z i))).
 Proof.
-  intros t l [_ H] i Hi. pose proof (to_Z_bounded i).
-  destruct (H (Z.to_nat (to_Z i)) ltac:(lia)) as (m & E & R).
+  intros F i Hi. pose proof (to_Z_bounded i).
+  unfold NR, sources in Hi. rewrite length_map in Hi.
+  assert (B : (Z.to_nat (to_Z i) < List.length rates)%nat).
+  { apply Nat2Z.inj_lt. rewrite Z2Nat.id by lia. exact Hi. }
+  destruct (proj2 Hrates _ B) as (m & E & R).
+  pose proof (F m _ R) as G. clear R. rename G into R.
   unfold repr, repr_uint in R. rewrite Z2Nat.id in R by lia. rewrite of_to_Z in R.
-  unfold lget, Prelude.get. rewrite Z_N_nat. rewrite (nth_error_nth _ _ _ E).
-  rewrite <- R. pose proof (to_Z_bounded t.[i]). lia.
+  pose proof (nth_error_map f (Z.to_nat (to_Z i)) rates) as M.
+  rewrite E in M. simpl in M.
+  unfold lget, get. rewrite Z_N_nat. rewrite (nth_error_nth _ _ _ M).
+  rewrite <- R. symmetry. apply Z2N.id. exact (proj1 (to_Z_bounded (g xr.[i]))).
 Qed.
 
-Lemma arr_get : forall (t : array@{Set} uint) (l : list N), repr t l ->
-  forall i : int, (to_Z i < Z.of_nat (List.length l))%Z ->
-  to_Z (@PArray.get@{Set} uint t i) = Z.of_N (lget l (Z.to_N (to_Z i))).
-Proof. intros t l H i Hi. exact (arr_get0 t l H i Hi). Qed.
+Lemma src_get i : (to_Z i < NR)%Z -> to_Z (src_at i) = Z.of_N (lget src (Z.to_N (to_Z i))).
+Proof.
+  apply (rate_field exchange_source exchange_source).
+  intros y x R. exact (proj1 R).
+Qed.
+Lemma dst_get i : (to_Z i < NR)%Z -> to_Z (dst_at i) = Z.of_N (lget dst (Z.to_N (to_Z i))).
+Proof.
+  apply (rate_field exchange_destination exchange_destination).
+  intros y x R. exact (proj1 (proj2 R)).
+Qed.
+Lemma paid_get i : (to_Z i < NR)%Z -> to_Z (paid_at i) = Z.of_N (lget a (Z.to_N (to_Z i))).
+Proof.
+  apply (rate_field exchange_paid exchange_paid).
+  intros y x R. exact (proj1 (proj2 (proj2 R))).
+Qed.
+Lemma received_get i : (to_Z i < NR)%Z -> to_Z (received_at i) = Z.of_N (lget b (Z.to_N (to_Z i))).
+Proof. apply (rate_field exchange_received exchange_received). intros y x R. exact (proj2 (proj2 (proj2 R))). Qed.
 
 Lemma len_src : len src = Z.to_N NR.
 Proof. unfold len, NR. lia. Qed.
 
 Lemma lget_in : forall (l : list N) k, (k < len l)%N -> In (lget l k) l.
-Proof. intros l k H. unfold lget, Prelude.get. apply nth_In. unfold len in H. lia. Qed.
+Proof. intros l k H. unfold lget, get. apply nth_In. unfold len in H. lia. Qed.
 
 Lemma src_lt : forall k, (k < len src)%N -> (lget src k < c)%N.
 Proof.
-  intros k H. pose proof (vi_src _ _ _ _ _ Hv) as F. rewrite Forall_forall in F.
+  intros k H. pose proof (source_bounds) as F. rewrite Forall_forall in F.
   apply F, lget_in, H.
 Qed.
 
 Lemma dst_lt : forall k, (k < len src)%N -> (lget dst k < c)%N.
 Proof.
-  intros k H. pose proof (vi_dst _ _ _ _ _ Hv) as F. rewrite Forall_forall in F.
-  apply F, lget_in. rewrite (vi_dst_len _ _ _ _ _ Hv). exact H.
+  intros k H. pose proof (target_bounds) as F. rewrite Forall_forall in F.
+  apply F, lget_in. rewrite (target_count). exact H.
 Qed.
 
 Lemma a_rng : forall k, (k < len src)%N -> (1 <= lget a k <= 100)%N.
 Proof.
-  intros k H. pose proof (vi_a _ _ _ _ _ Hv) as F. rewrite Forall_forall in F.
-  apply F, lget_in. rewrite (vi_a_len _ _ _ _ _ Hv). exact H.
+  intros k H. pose proof (paid_bounds) as F. rewrite Forall_forall in F.
+  apply F, lget_in. rewrite (paid_count). exact H.
 Qed.
 
 Lemma b_rng : forall k, (k < len src)%N -> (1 <= lget b k <= 100)%N.
 Proof.
-  intros k H. pose proof (vi_b _ _ _ _ _ Hv) as F. rewrite Forall_forall in F.
-  apply F, lget_in. rewrite (vi_b_len _ _ _ _ _ Hv). exact H.
+  intros k H. pose proof (received_bounds) as F. rewrite Forall_forall in F.
+  apply F, lget_in. rewrite (received_count). exact H.
 Qed.
 
 (* -- the exponent vector of a walk -- *)
@@ -2059,29 +2183,29 @@ Proof.
 Qed.
 
 Lemma len_dst : Z.of_nat (List.length dst) = NR.
-Proof. pose proof (vi_dst_len _ _ _ _ _ Hv). unfold len, NR in *. lia. Qed.
+Proof. pose proof (target_count). unfold len, NR in *. lia. Qed.
 Lemma len_a : Z.of_nat (List.length a) = NR.
-Proof. pose proof (vi_a_len _ _ _ _ _ Hv). unfold len, NR in *. lia. Qed.
+Proof. pose proof (paid_count). unfold len, NR in *. lia. Qed.
 Lemma len_b : Z.of_nat (List.length b) = NR.
-Proof. pose proof (vi_b_len _ _ _ _ _ Hv). unfold len, NR in *. lia. Qed.
+Proof. pose proof (received_count). unfold len, NR in *. lia. Qed.
 
 (* the vector of the rate b_k / a_k, as the machine computes it *)
 Lemma sZ_rate : forall (r : int) t, (to_Z r < NR)%Z -> (t < 25)%nat ->
-  sZ (mlt xb.[r] primes.[of_Z (Z.of_nat t)] - mlt xa.[r] primes.[of_Z (Z.of_nat t)])
+  sZ (mlt (received_at r) primes.[of_Z (Z.of_nat t)] - mlt (paid_at r) primes.[of_Z (Z.of_nat t)])
   = rv (Z.to_N (to_Z r)) t.
 Proof.
   intros r t Hr Ht. pose proof (to_Z_bounded r).
   set (k := Z.to_N (to_Z r)).
   assert (Hk : (k < len src)%N) by (unfold k; rewrite len_src; lia).
   pose proof (a_rng k Hk). pose proof (b_rng k Hk).
-  assert (Ea : to_Z xa.[r] = Z.of_N (lget a k)) by (apply arr_get; [exact Ha | rewrite len_a; lia]).
-  assert (Eb : to_Z xb.[r] = Z.of_N (lget b k)) by (apply arr_get; [exact Hb | rewrite len_b; lia]).
-  pose proof (mlt_ok xa.[r] t ltac:(lia) Ht) as Ma. pose proof (mlt_ok xb.[r] t ltac:(lia) Ht) as Mb.
+  pose proof (paid_get r Hr) as Ea. fold k in Ea.
+  pose proof (received_get r Hr) as Eb. fold k in Eb.
+  pose proof (mlt_ok (paid_at r) t ltac:(lia) Ht) as Ma. pose proof (mlt_ok (received_at r) t ltac:(lia) Ht) as Mb.
   rewrite Ea in Ma. rewrite Eb in Mb.
   pose proof (mZ_bound (Z.of_N (lget a k)) (pZ t)). pose proof (mZ_bound (Z.of_N (lget b k)) (pZ t)).
-  assert (Sa : sZ (mlt xa.[r] primes.[of_Z (Z.of_nat t)]) = mZ (Z.of_N (lget a k)) (pZ t))
+  assert (Sa : sZ (mlt (paid_at r) primes.[of_Z (Z.of_nat t)]) = mZ (Z.of_N (lget a k)) (pZ t))
     by (rewrite sZ_small; lia).
-  assert (Sb : sZ (mlt xb.[r] primes.[of_Z (Z.of_nat t)]) = mZ (Z.of_N (lget b k)) (pZ t))
+  assert (Sb : sZ (mlt (received_at r) primes.[of_Z (Z.of_nat t)]) = mZ (Z.of_N (lget b k)) (pZ t))
     by (rewrite sZ_small; lia).
   rewrite sZ_sub; rewrite Sa, Sb; [unfold rv; reflexivity | lia].
 Qed.
@@ -2145,7 +2269,7 @@ Qed.
 
 Lemma init_step_ok : forall (r : int) T D, (to_Z r < NR)%Z -> Rep T D ->
   InitInv (Z.to_N (to_Z r)) D ->
-  exists D', Rep (init_step xc xs xd xa xb r T) D' /\ InitInv (Z.to_N (to_Z r) + 1) D'.
+  exists D', Rep (init_step xc xr r T) D' /\ InitInv (Z.to_N (to_Z r) + 1) D'.
 Proof.
   intros r T D Hr HR [I1 I2].
   pose proof (to_Z_bounded r) as Br.
@@ -2155,29 +2279,25 @@ Proof.
   assert (Hx : (x < c)%N) by (apply src_lt; exact Hk).
   assert (Hy : (y < c)%N) by (apply dst_lt; exact Hk).
   pose proof (a_rng k Hk) as Ak. pose proof (b_rng k Hk) as Bk.
-  assert (Es : to_Z xs.[r] = Z.of_N x) by (apply arr_get; [exact Hs | unfold NR in Hr; lia]).
-  assert (Ed : to_Z xd.[r] = Z.of_N y) by (apply arr_get; [exact Hd | rewrite len_dst; lia]).
-  assert (Ea : to_Z xa.[r] = Z.of_N (lget a k)) by (apply arr_get; [exact Ha | rewrite len_a; lia]).
-  assert (Eb : to_Z xb.[r] = Z.of_N (lget b k)) by (apply arr_get; [exact Hb | rewrite len_b; lia]).
-  assert (Eq : xs.[r] * xc + xd.[r] = qi x y) by (apply idx_q; assumption).
+  assert (Es : to_Z (src_at r) = Z.of_N x) by (apply src_get; exact Hr).
+  assert (Ed : to_Z (dst_at r) = Z.of_N y) by (apply dst_get; exact Hr).
+  assert (Ea : to_Z (paid_at r) = Z.of_N (lget a k)) by (apply paid_get; exact Hr).
+  assert (Eb : to_Z (received_at r) = Z.of_N (lget b k)) by (apply received_get; exact Hr).
+  assert (Eq : src_at r * xc + dst_at r = qi x y) by (apply idx_q; assumption).
   unfold init_step. cbv zeta.
-  change (@PArray.get int xs r) with (@PArray.get uint xs r).
-  change (@PArray.get int xd r) with (@PArray.get uint xd r).
-  change (@PArray.get int xa r) with (@PArray.get uint xa r).
-  change (@PArray.get int xb r) with (@PArray.get uint xb r).
   rewrite Eq.
-  pose proof (ratecell_ok xa.[r] xb.[r] ltac:(lia) ltac:(lia)) as Hrc.
-  destruct (ratecell xa.[r] xb.[r]) as [[m e] n].
+  pose proof (ratecell_ok (paid_at r) (received_at r) ltac:(lia) ltac:(lia)) as Hrc.
+  destruct (ratecell (paid_at r) (received_at r)) as [[m e] n].
   rewrite Ea, Eb in Hrc. change (IZR (Z.of_N (lget b k)) / IZR (Z.of_N (lget a k)))%R with (rt k) in Hrc.
   pose proof HR as (L1 & L2 & L3 & L4 & L5 & HC).
   destruct (HC x y Hx Hy) as [P1 P2].
   pose proof (bd_val x y Hx Hy) as Bd.
   assert (Hbd : (to_Z (25 * qi x y) + 25 <= to_Z (PArray.length (tVT T)))%Z).
   { rewrite Bd, L5. pose proof (cell_lt x y Hx Hy) as CL. clear - CL. lia. }
-  pose proof (vset_spec (25 * qi x y) (fun t => mlt xb.[r] primes.[t] - mlt xa.[r] primes.[t])
+  pose proof (vset_spec (25 * qi x y) (fun t => mlt (received_at r) primes.[t] - mlt (paid_at r) primes.[t])
               (tVT T) Hbd) as VS.
   destruct VS as (V1 & V2 & V3).
-  assert (Wr : Rep (wr_head T (qi x y) m e n (vset (25 * qi x y) xa.[r] xb.[r] (tVT T)))
+  assert (Wr : Rep (wr_head T (qi x y) m e n (vset (25 * qi x y) (paid_at r) (received_at r) (tVT T)))
                    (Dset D x y (Some [k]))).
   { apply Rep_write; [exact HR | exact Hx | exact Hy | | | | | |].
     - simpl wprod. rewrite Rmult_1_r. exact Hrc.
@@ -2236,7 +2356,7 @@ Proof.
 Qed.
 
 Definition T1 : tabs :=
-  loop (PArray.length xs) (fun _ _ => true) (init_step xc xs xd xa xb) 0
+  loop (PArray.length xr) (fun _ _ => true) (init_step xc xr) 0
     (mkT (PArray.make (xc * xc) false) (PArray.make (xc * xc) f_one)
          (PArray.make (xc * xc) 0) (PArray.make (xc * xc) 0)
          (PArray.make (25 * (xc * xc)) 0)).
@@ -2246,17 +2366,17 @@ Proof.
   unfold T1.
   pose (P := fun (r : int) (T : tabs) => (to_Z r <= NR)%Z /\
                exists D, Rep T D /\ InitInv (Z.to_N (to_Z r)) D).
-  assert (HP : P (PArray.length xs) (loop (PArray.length xs) (fun _ _ => true)
-       (init_step xc xs xd xa xb) 0
+  assert (HP : P (PArray.length xr) (loop (PArray.length xr) (fun _ _ => true)
+       (init_step xc xr) 0
        (mkT (PArray.make (xc * xc) false) (PArray.make (xc * xc) f_one)
          (PArray.make (xc * xc) 0) (PArray.make (xc * xc) 0) (PArray.make (25 * (xc * xc)) 0)))).
   { apply for_inv.
-    - change (to_Z 0) with 0%Z. pose proof (to_Z_bounded (PArray.length xs)). lia.
+    - change (to_Z 0) with 0%Z. pose proof (to_Z_bounded (PArray.length xr)). lia.
     - split; [change (to_Z 0) with 0%Z; unfold NR; lia |].
       exists (fun _ _ => None). split; [exact Rep_T0 |].
       split; [intros x y w E; discriminate | intros k Hk; change (to_Z 0) with 0%Z in Hk; lia].
     - intros j T Hj [Hj' (D & HR & HI)].
-      assert (Hl : to_Z (PArray.length xs) = NR) by exact (len_arr xs src Hs).
+      pose proof rates_len as Hl.
       rewrite Hl in Hj.
       destruct (init_step_ok j T D ltac:(lia) HR HI) as (D' & HR' & HI').
       assert (Ej : to_Z (j + 1) = (to_Z j + 1)%Z) by (pose proof NR_bound; sia).
@@ -2265,7 +2385,7 @@ Proof.
         by (rewrite Ej; pose proof (to_Z_bounded j); lia).
       exact HI'. }
   destruct HP as [_ (D & HR & HI)]. exists D. split; [exact HR |].
-  assert (Hl : to_Z (PArray.length xs) = NR) by exact (len_arr xs src Hs).
+  pose proof rates_len as Hl.
   rewrite Hl, <- len_src in HI. exact HI.
 Qed.
 
@@ -2292,10 +2412,10 @@ Proof.
     destruct (I2 k H1) as (w & Ew & Lw). simpl in S2. subst y.
     exists w. split; [exact Ew |]. simpl. lra.
   - intros x w E. destruct (I1 _ _ _ E) as (k & -> & Hk & S1 & S2).
-    pose proof (vi_diff _ _ _ _ _ Hv k Hk). congruence.
+    pose proof (rate_endpoints_distinct c rates Hv k Hk). congruence.
 Qed.
 
-Lemma leads_end : forall ks u v, leads src dst u v ks -> ks <> [] ->
+Lemma leads_end : forall ks u v, column_leads src dst u v ks -> ks <> [] ->
   exists k, In k ks /\ v = lget dst k.
 Proof.
   induction ks as [| k ks IH]; intros u v H N; [congruence |].
@@ -2775,7 +2895,7 @@ Proof.
     + unfold Qeq. simpl. lia.
 Qed.
 
-Lemma amount_R : forall ks x, Q2R (amount_after a b ks x) = (Q2R x * wprod ks)%R.
+Lemma amount_R : forall ks x, Q2R (column_amount_after a b ks x) = (Q2R x * wprod ks)%R.
 Proof.
   induction ks as [| k ks IH]; intros x; simpl; [ring |].
   rewrite IH, Q2R_mult, Q2R_rate. ring.
@@ -2794,7 +2914,7 @@ Proof.
     apply (Rmult_lt_reg_l (Q2R x)); [exact Hx |]. lra.
 Qed.
 
-Lemma arbitrage_main : arbitrage_impl xc xs xd xa xb = true <-> profitable src dst a b.
+Lemma arbitrage_main : arbitrage_impl xc xr = true <-> profitable src dst a b.
 Proof.
   rewrite <- Prof_iff, <- closure_ok. unfold arbitrage_impl. cbv zeta. reflexivity.
 Qed.
@@ -2812,19 +2932,36 @@ Proof.
   intros [|] P H; [apply H; reflexivity | intros HP; apply H in HP; discriminate].
 Qed.
 
-Definition arbitrage : uint -> array uint -> array uint -> array uint -> array uint -> bool :=
+Definition arbitrage : uint -> array (exchange uint) -> bool :=
   arbitrage_impl.
 
-Lemma arbitrage_correct :
-  forall (c : N) (src dst a b : list N)
-         (xc : uint) (xsrc xdst xa xb : array uint),
-  valid_input c src dst a b ->
-  repr xc c -> repr xsrc src -> repr xdst dst -> repr xa a -> repr xb b ->
-  exists o : bool, repr (arbitrage xc xsrc xdst xa xb) o /\
-                   arbitrage_spec c src dst a b o.
+Lemma leads_fields rates route u v :
+  column_leads (sources rates) (destinations rates) u v route <-> leads rates u v route.
 Proof.
-  intros c src dst a b xc xs xd xa xb Hv Hc Hs Hd Ha Hb.
-  exists (arbitrage_impl xc xs xd xa xb). split; [reflexivity |].
+  revert u. induction route as [|k rest IH]; intro u; [reflexivity|].
+  cbn [column_leads leads]. pose proof (rate_fields rates k) as F.
+  destruct (exchange_at rates k) as [a b c d].
+  destruct F as (-> & -> & _). now rewrite IH.
+Qed.
+
+Lemma amount_fields rates route amount :
+  column_amount_after (paid rates) (received rates) route amount = amount_after rates route amount.
+Proof.
+  revert amount. induction route as [|k rest IH]; intro amount; [reflexivity|].
+  cbn [column_amount_after amount_after]. pose proof (rate_fields rates k) as F.
+  destruct (exchange_at rates k) as [a b c d].
+  destruct F as (_ & _ & -> & ->). apply IH.
+Qed.
+
+Lemma arbitrage_correct :
+  forall (c : N) (rates : list (exchange N)) (xc : uint) (xr : array (exchange uint)),
+  valid_input c rates -> repr xc c -> repr xr rates ->
+  exists o : bool, repr (arbitrage xc xr) o /\ arbitrage_spec c rates o.
+Proof.
+  intros c rates xc xr Hv Hc Hr.
+  exists (arbitrage_impl xc xr). split; [reflexivity |].
   unfold arbitrage_spec.
-  exact (arbitrage_main c src dst a b xc xs xd xa xb Hv Hc Hs Hd Ha Hb).
+  rewrite (arbitrage_main c rates xc xr Hv Hc Hr).
+  unfold profitable, Prelude.profitable. assert (L : len (sources rates) = len rates) by (unfold len, sources; now rewrite length_map).
+  rewrite L. setoid_rewrite leads_fields. setoid_rewrite amount_fields. reflexivity.
 Qed.

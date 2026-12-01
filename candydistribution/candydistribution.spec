@@ -156,14 +156,12 @@ Program candydistribution : uint -> uint -> option uint.
     the program returns a represented output satisfying
     [candydistribution_spec]. *)
 Specification candydistribution_correct :
-  forall (kid_count bag_size : N)
-    (kid_count_int bag_size_int : uint),
+  forall (kid_count bag_size : N) (kid_count_int bag_size_int : uint),
   valid_input kid_count bag_size ->
-  repr kid_count_int kid_count
-    -> repr bag_size_int bag_size ->
+  repr kid_count_int kid_count ->
+  repr bag_size_int bag_size ->
   exists output : option N,
-    repr (candydistribution kid_count_int bag_size_int)
-      output /\
+    repr (candydistribution kid_count_int bag_size_int) output /\
     candydistribution_spec kid_count bag_size output.
 
 (** ** Complexity *)

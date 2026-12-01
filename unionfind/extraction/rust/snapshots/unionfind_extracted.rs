@@ -13,7 +13,23 @@ pub enum sumbool {
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
+pub enum operation<A: 'static> {
+  Union(A, A),
+  Query(A, A),
+}
+
+impl<A: Clone + 'static> Clone for operation<A> {
+  fn clone(&self) -> Self {
+    match self {
+      operation::Union(__field0, __field1) => operation::Union(Clone::clone(__field0), Clone::clone(__field1)),
+      operation::Query(__field0, __field1) => operation::Query(Clone::clone(__field0), Clone::clone(__field1)),
+    }
+  }
+}
+
 pub type uint = Int63;
+
+pub type operation_array = Array<operation<Int63>>;
 
 // Rocq: Unionfind.unionfind_implem.bdec
 pub fn bdec(b_1: bool) -> sumbool {
@@ -24,21 +40,38 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Unionfind.unionfind_implem.operation_kind
+pub fn operation_kind<A: 'static>(op: operation<A>) -> bool {
+  match op {
+    operation::Union(v2, v4) => {
+      std::mem::drop(v2);
+      std::mem::drop(v4);
+      true
+    },
+    operation::Query(v10, v12) => {
+      std::mem::drop(v10);
+      std::mem::drop(v12);
+      false
+    },
+  }
+}
+
 // Rocq: Unionfind.unionfind_implem.count_queries
 // Variant: uncurried
-pub fn count_queries_1(xu: Array<bool>, q: Int63, k: Int63, c: Int63) -> Int63 {
+pub fn count_queries_1(xu: Array<operation<Int63>>, q: Int63, k: Int63, c: Int63) -> Int63 {
   count_queries(xu, q, k, c, ())
 }
 
 // Rocq: Unionfind.unionfind_implem.count_queries (local: count_queries)
 // Variant: uncurried, lifted
-pub fn count_queries(xu: Array<bool>, q: Int63, k: Int63, c: Int63, _H: ()) -> Int63 {
+pub fn count_queries(xu: Array<operation<Int63>>, q: Int63, k: Int63, c: Int63, _H: ()) -> Int63 {
   let tmp = k < q;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = k + int63!(1);
-      let tmp_2 = xu.get_cloned(k);
-      let tmp_3 = if tmp_2 {
+      let xu_ref = &xu;
+      let tmp_2 = xu_ref.get_cloned(k);
+      let tmp_3 = if operation_kind::<Int63>(tmp_2) {
         c
       } else {
         c + int63!(1)
@@ -54,18 +87,19 @@ pub fn count_queries(xu: Array<bool>, q: Int63, k: Int63, c: Int63, _H: ()) -> I
 
 // Rocq: Unionfind.unionfind_implem.pack_queries
 // Variant: uncurried
-pub fn pack_queries_1(xu: Array<bool>, raw: Array<bool>, q: Int63, k: Int63, c: Int63, out: Array<bool>) -> Array<bool> {
+pub fn pack_queries_1(xu: Array<operation<Int63>>, raw: Array<bool>, q: Int63, k: Int63, c: Int63, out: Array<bool>) -> Array<bool> {
   pack_queries(xu, raw, q, k, c, out, ())
 }
 
 // Rocq: Unionfind.unionfind_implem.pack_queries (local: pack_queries)
 // Variant: uncurried, lifted
-pub fn pack_queries(xu: Array<bool>, raw: Array<bool>, q: Int63, k: Int63, c: Int63, out: Array<bool>, _H: ()) -> Array<bool> {
+pub fn pack_queries(xu: Array<operation<Int63>>, raw: Array<bool>, q: Int63, k: Int63, c: Int63, out: Array<bool>, _H: ()) -> Array<bool> {
   let tmp = k < q;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = xu.get_cloned(k);
-      if tmp_1 {
+      let xu_ref = &xu;
+      let tmp_1 = xu_ref.get_cloned(k);
+      if operation_kind::<Int63>(tmp_1) {
         pack_queries(xu, raw, q, k + int63!(1), c, out, ())
       } else {
         let tmp_2 = k + int63!(1);
@@ -84,11 +118,39 @@ pub fn pack_queries(xu: Array<bool>, raw: Array<bool>, q: Int63, k: Int63, c: In
 
 // Rocq: Unionfind.unionfind_implem.compact_queries
 // Variant: uncurried
-pub fn compact_queries(xu: Array<bool>, raw: Array<bool>) -> Array<bool> {
+pub fn compact_queries(xu: Array<operation<Int63>>, raw: Array<bool>) -> Array<bool> {
   let q = xu.length();
   let xu_clone = Clone::clone(&xu);
   let count = count_queries_1(xu_clone, q, int63!(0), int63!(0));
   pack_queries_1(xu, raw, q, int63!(0), int63!(0), Array::<bool>::make(count, false))
+}
+
+// Rocq: Unionfind.unionfind_implem.operation_first
+pub fn operation_first<A: Clone + 'static>(op: operation<A>) -> A {
+  match op {
+    operation::Union(v2, v4) => {
+      std::mem::drop(v4);
+      v2
+    },
+    operation::Query(v8, v10) => {
+      std::mem::drop(v10);
+      v8
+    },
+  }
+}
+
+// Rocq: Unionfind.unionfind_implem.operation_second
+pub fn operation_second<A: Clone + 'static>(op: operation<A>) -> A {
+  match op {
+    operation::Union(v2, v4) => {
+      std::mem::drop(v2);
+      v4
+    },
+    operation::Query(v8, v10) => {
+      std::mem::drop(v8);
+      v10
+    },
+  }
 }
 
 // Rocq: Corelib.Init.Datatypes.fst
@@ -152,38 +214,41 @@ pub fn link(par: Array<Int63>, rk: Array<Int63>, ra: Int63, rb: Int63) -> (Array
 
 // Rocq: Unionfind.unionfind_implem.scan
 // Variant: uncurried
-pub fn scan_1(xu: Array<bool>, xa: Array<Int63>, xb: Array<Int63>, q: Int63, k: Int63, par: Array<Int63>, rk: Array<Int63>, out: Array<bool>) -> Array<bool> {
-  scan(xu, xa, xb, q, k, par, rk, out, (), ())
+pub fn scan_1(xu: Array<operation<Int63>>, q: Int63, k: Int63, par: Array<Int63>, rk: Array<Int63>, out: Array<bool>) -> Array<bool> {
+  scan(xu, q, k, par, rk, out, (), ())
 }
 
 // Rocq: Unionfind.unionfind_implem.scan (local: scan)
 // Variant: uncurried, lifted
-pub fn scan(xu: Array<bool>, xa: Array<Int63>, xb: Array<Int63>, q: Int63, k: Int63, par: Array<Int63>, rk: Array<Int63>, out: Array<bool>, _W: (), _H: ()) -> Array<bool> {
+pub fn scan(xu: Array<operation<Int63>>, q: Int63, k: Int63, par: Array<Int63>, rk: Array<Int63>, out: Array<bool>, _W: (), _H: ()) -> Array<bool> {
   let tmp = k < q;
   match bdec(tmp) {
     sumbool::left => {
-      let a_1 = xa.get_cloned(k);
-      let b_1 = xb.get_cloned(k);
+      let xu_ref = &xu;
+      let tmp_1 = xu_ref.get_cloned(k);
+      let a_1 = operation_first::<Int63>(tmp_1);
+      let xu_ref_1 = &xu;
+      let tmp_2 = xu_ref_1.get_cloned(k);
+      let b_1 = operation_second::<Int63>(tmp_2);
       let fa = find_1(par, a_1);
       let fa_clone = Clone::clone(&fa);
       let fb = find_1(snd::<Int63, Array<Int63>>(fa_clone), b_1);
-      let tmp_1 = xu.get_cloned(k);
-      if tmp_1 {
+      let xu_ref_2 = &xu;
+      let tmp_3 = xu_ref_2.get_cloned(k);
+      if operation_kind::<Int63>(tmp_3) {
         let fb_clone = Clone::clone(&fb);
         let l = link(snd::<Int63, Array<Int63>>(fb_clone), rk, fst::<Int63, Array<Int63>>(fa), fst::<Int63, Array<Int63>>(fb));
-        let tmp_2 = k + int63!(1);
+        let tmp_4 = k + int63!(1);
         let l_clone = Clone::clone(&l);
-        scan(xu, xa, xb, q, tmp_2, fst::<Array<Int63>, Array<Int63>>(l_clone), snd::<Array<Int63>, Array<Int63>>(l), out, (), ())
+        scan(xu, q, tmp_4, fst::<Array<Int63>, Array<Int63>>(l_clone), snd::<Array<Int63>, Array<Int63>>(l), out, (), ())
       } else {
-        let tmp_3 = k + int63!(1);
+        let tmp_5 = k + int63!(1);
         let fb_clone_1 = Clone::clone(&fb);
-        scan(xu, xa, xb, q, tmp_3, snd::<Int63, Array<Int63>>(fb_clone_1), rk, out.set(k, fst::<Int63, Array<Int63>>(fa) == fst::<Int63, Array<Int63>>(fb)), (), ())
+        scan(xu, q, tmp_5, snd::<Int63, Array<Int63>>(fb_clone_1), rk, out.set(k, fst::<Int63, Array<Int63>>(fa) == fst::<Int63, Array<Int63>>(fb)), (), ())
       }
     },
     sumbool::right => {
       std::mem::drop(xu);
-      std::mem::drop(xa);
-      std::mem::drop(xb);
       std::mem::drop(par);
       std::mem::drop(rk);
       out
@@ -219,17 +284,17 @@ pub fn init_par(n: Int63) -> Array<Int63> {
 
 // Rocq: Unionfind.unionfind_implem.run_ops_raw
 // Variant: uncurried
-pub fn run_ops_raw(xn: Int63, xu: Array<bool>, xa: Array<Int63>, xb: Array<Int63>) -> Array<bool> {
+pub fn run_ops_raw(xn: Int63, xu: Array<operation<Int63>>) -> Array<bool> {
   let q = xu.length();
   let tmp = init_par(xn);
   let tmp_1 = Array::<Int63>::make(xn, int63!(0));
   let tmp_2 = Array::<bool>::make(q, false);
-  scan_1(xu, xa, xb, q, int63!(0), tmp, tmp_1, tmp_2)
+  scan_1(xu, q, int63!(0), tmp, tmp_1, tmp_2)
 }
 
 // Rocq: Unionfind.unionfind_implem.run_ops_impl
 // Variant: uncurried
-pub fn run_ops_impl(xn: Int63, xu: Array<bool>, xa: Array<Int63>, xb: Array<Int63>) -> Array<bool> {
+pub fn run_ops_impl(xn: Int63, xu: Array<operation<Int63>>) -> Array<bool> {
   let xu_clone = Clone::clone(&xu);
-  compact_queries(xu, run_ops_raw(xn, xu_clone, xa, xb))
+  compact_queries(xu, run_ops_raw(xn, xu_clone))
 }

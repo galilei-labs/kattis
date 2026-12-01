@@ -78,16 +78,14 @@ Fixpoint seq_lcm (terms : list N) : N :=
 (** [terms] contains [term_count] positive integers with greatest common divisor
     [target_gcd] and least common multiple [target_lcm]. *)
 Definition is_sequence
-  (term_count target_gcd target_lcm : N)
-    (terms : list N) : Prop :=
+  (term_count target_gcd target_lcm : N) (terms : list N) : Prop :=
   len terms = term_count /\ Forall
     (fun term => 0 < term) terms /\
   seq_gcd terms = target_gcd /\ seq_lcm terms = target_lcm.
 
 (** Exactly [sequence_count] distinct ordered sequences satisfy [is_sequence]. *)
 Definition num_sequences
-  (term_count target_gcd target_lcm sequence_count
-    : N) : Prop :=
+  (term_count target_gcd target_lcm sequence_count : N) : Prop :=
   exists sequences : list (list N),
     NoDup sequences /\
     (forall terms, In terms sequences <->
@@ -97,8 +95,7 @@ Definition num_sequences
 
 (** [@inside atrivialpursuit_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (term_count : N)
-  (gcd_factors lcm_factors : list N)
-    : Prop := {
+  (gcd_factors lcm_factors : list N) : Prop := {
   (* 1 <= P <= 10^18 *)
   vi_P : 1 <= term_count <= 10 ^ 18;
   (* 1 <= N, M <= 400 *)
@@ -118,8 +115,7 @@ Record valid_input (term_count : N)
     The output counts ordered sequences with the specified length, GCD and LCM, modulo
     $10^9 + 7$. *)
 Definition atrivialpursuit_spec (term_count : N)
-    (gcd_factors lcm_factors : list N)
-      (output : N) : Prop :=
+  (gcd_factors lcm_factors : list N) (output : N) : Prop :=
   exists sequence_count,
     num_sequences term_count (prod gcd_factors)
       (prod lcm_factors)
@@ -135,8 +131,8 @@ Definition atrivialpursuit_spec (term_count : N)
     - Input [gcd_factors]: Factors whose product is the required greatest common divisor.
     - Input [lcm_factors]: Factors whose product is the required least common multiple.
     - Output [output]: The output counts ordered sequences with the specified length, GCD and LCM, modulo $10^9 + 7$. *)
-Program atrivialpursuit : uint -> array uint -> array uint
-  -> uint.
+Program atrivialpursuit : uint -> array uint -> array uint ->
+  uint.
 
 (** [@example atrivialpursuit]
     - Sample: 1
@@ -154,18 +150,15 @@ Program atrivialpursuit : uint -> array uint -> array uint
     [atrivialpursuit_spec]. *)
 Specification atrivialpursuit_correct :
   forall (term_count : N) (gcd_factors lcm_factors : list N)
-         (term_count_int : uint)
-           (gcd_factors_arr lcm_factors_arr : array uint),
+         (term_count_int : uint) (gcd_factors_arr lcm_factors_arr : array uint),
   valid_input term_count gcd_factors lcm_factors ->
   repr term_count_int term_count ->
-  repr gcd_factors_arr gcd_factors
-    -> repr lcm_factors_arr lcm_factors ->
+  repr gcd_factors_arr gcd_factors ->
+  repr lcm_factors_arr lcm_factors ->
   exists output : N,
-    repr (atrivialpursuit term_count_int gcd_factors_arr
-      lcm_factors_arr)
+    repr (atrivialpursuit term_count_int gcd_factors_arr lcm_factors_arr)
       output /\
-    atrivialpursuit_spec term_count gcd_factors lcm_factors
-      output.
+    atrivialpursuit_spec term_count gcd_factors lcm_factors output.
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

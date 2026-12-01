@@ -105,11 +105,12 @@ Program pascal : uint -> uint.
     valid represented inputs, [pascal] returns a represented output
     satisfying [pascal_spec]. *)
 Specification pascal_correct : forall (number : N)
-  (number_int : uint),
-  valid_input number -> repr number_int number ->
+                                      (number_int : uint),
+  valid_input number ->
+  repr number_int number ->
   exists output : N,
-    repr (pascal number_int) output /\ pascal_spec number
-      output.
+    repr (pascal number_int) output /\
+    pascal_spec number output.
 
 (** ** Complexity *)
 
@@ -123,7 +124,8 @@ Complexity pascal_cost for pascal.
     3037000499^2 the accepted program overruns sqrt n). [@requirement pascal_time_spec] *)
 Specification pascal_time : exists c1 c2 : nat,
   forall (number : N) (number_int : uint),
-  valid_input number -> repr number_int number ->
+  valid_input number ->
+  repr number_int number ->
   pascal_time_spec c1 c2 (size number_int) (cost1 pascal_cost number_int).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their

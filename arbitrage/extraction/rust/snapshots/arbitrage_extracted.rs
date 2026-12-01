@@ -44,6 +44,21 @@ impl Clone for tabs {
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
+pub struct exchange<A: 'static> {
+  pub exchange_source: A,
+  pub exchange_destination: A,
+  pub exchange_paid: A,
+  pub exchange_received: A,
+}
+
+impl<A: Clone + 'static> Clone for exchange<A> {
+  fn clone(&self) -> Self {
+    match self {
+      exchange { exchange_source: __field0, exchange_destination: __field1, exchange_paid: __field2, exchange_received: __field3 } => exchange { exchange_source: Clone::clone(__field0), exchange_destination: Clone::clone(__field1), exchange_paid: Clone::clone(__field2), exchange_received: Clone::clone(__field3) },
+    }
+  }
+}
+
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::PositiveTag>; };
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::NaturalTag>; };
@@ -116,6 +131,34 @@ pub fn loop_<St: Clone + 'static>(hi: Int63, cont: Rc<dyn Fn(Int63, St) -> bool>
   wloop_1::<St>(hi, cont, f, i, s)
 }
 
+// Rocq: Arbitrage.spec.Prelude.exchange_source
+pub fn exchange_source<A: Clone + 'static>(e: Rc<exchange<A>>) -> A {
+  let e_exchange_source_clone = Clone::clone(&e.exchange_source);
+  std::mem::drop(e);
+  e_exchange_source_clone
+}
+
+// Rocq: Arbitrage.spec.Prelude.exchange_destination
+pub fn exchange_destination<A: Clone + 'static>(e: Rc<exchange<A>>) -> A {
+  let e_exchange_destination_clone = Clone::clone(&e.exchange_destination);
+  std::mem::drop(e);
+  e_exchange_destination_clone
+}
+
+// Rocq: Arbitrage.spec.Prelude.exchange_paid
+pub fn exchange_paid<A: Clone + 'static>(e: Rc<exchange<A>>) -> A {
+  let e_exchange_paid_clone = Clone::clone(&e.exchange_paid);
+  std::mem::drop(e);
+  e_exchange_paid_clone
+}
+
+// Rocq: Arbitrage.spec.Prelude.exchange_received
+pub fn exchange_received<A: Clone + 'static>(e: Rc<exchange<A>>) -> A {
+  let e_exchange_received_clone = Clone::clone(&e.exchange_received);
+  std::mem::drop(e);
+  e_exchange_received_clone
+}
+
 // Rocq: Arbitrage.arbitrage_implem.f_two
 pub fn f_two(_v0: ()) -> f64 {
   rocq_float64::of_uint63(int63!(2))
@@ -137,7 +180,7 @@ pub fn ratecell(a_1: Int63, b_1: Int63) -> ((f64, Int63), Int63) {
     a_1 << ha - hb
   };
   let r = rocq_float64::div(rocq_float64::of_uint63(num), rocq_float64::of_uint63(den));
-  let e = __rocq_global_359 + ha - hb;
+  let e = __rocq_global_371 + ha - hb;
   let tmp = f_one(());
   if rocq_float64::ltb(r, tmp) {
     ((rocq_float64::mul(r, f_two(())), e - int63!(1)), int63!(2))
@@ -176,8 +219,8 @@ pub fn f_c0(_v0: ()) -> f64 {
 // Rocq: Arbitrage.arbitrage_implem.fcmp
 // Variant: uncurried
 pub fn fcmp(m1: f64, e1: Int63, n1: Int63, m2: f64, e2: Int63, n2: Int63) -> Rc<option<bool>> {
-  let tmp = __rocq_global_467 < n1;
-  let tmp_1 = __rocq_global_467 < n2;
+  let tmp = __rocq_global_479 < n1;
+  let tmp_1 = __rocq_global_479 < n2;
   if orb(tmp, tmp_1) {
     Rc::new(option::<bool>::None)
   } else {
@@ -444,20 +487,24 @@ pub fn vset(bd: Int63, a_1: Int63, b_1: Int63, V: Array<Int63>) -> Array<Int63> 
 
 // Rocq: Arbitrage.arbitrage_implem.init_step
 // Variant: uncurried
-pub fn init_step(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>, xb: Array<Int63>, r: Int63, T: Rc<tabs>) -> Rc<tabs> {
-  let u = xs.get_cloned(r);
-  let v = xd.get_cloned(r);
-  let a_1 = xa.get_cloned(r);
-  let b_1 = xb.get_cloned(r);
+pub fn init_step(c: Int63, rates: Array<Rc<exchange<Int63>>>, r: Int63, T: Rc<tabs>) -> Rc<tabs> {
+  let rate = rates.get_cloned(r);
+  let rate_clone = Rc::clone(&rate);
+  let u = exchange_source::<Int63>(rate_clone);
+  let rate_clone_1 = Rc::clone(&rate);
+  let v = exchange_destination::<Int63>(rate_clone_1);
+  let rate_clone_2 = Rc::clone(&rate);
+  let a_1 = exchange_paid::<Int63>(rate_clone_2);
+  let b_1 = exchange_received::<Int63>(rate);
   let q = u * c + v;
   let tmp = ratecell(a_1, b_1);
   match tmp {
-    (v42, v44) => {
-      let p = &v44;
-      match v42 {
-        (v48, v50) => {
-          let e = &v48;
-          let m = &v50;
+    (v46, v48) => {
+      let p = &v48;
+      match v46 {
+        (v52, v54) => {
+          let e = &v52;
+          let m = &v54;
           let T_clone = Rc::clone(&T);
           let tmp_1 = tPR(T_clone);
           let tmp_2 = tmp_1.get_cloned(q);
@@ -471,15 +518,15 @@ pub fn init_step(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>,
             let T_clone_3 = Rc::clone(&T);
             let tmp_7 = tCN(T_clone_3);
             let tmp_8 = tmp_7.get_cloned(q);
-            let tmp_9 = fcmp(v48, v50, v44, tmp_4, tmp_6, tmp_8);
-            let (v105, v106) = __rocq_reuse::reset(tmp_9, |__payload| Clone::clone(__payload));
-            std::mem::drop(v106);
-            match v105 {
-              option::Some(v111) => {
+            let tmp_9 = fcmp(v52, v54, v48, tmp_4, tmp_6, tmp_8);
+            let (v109, v110) = __rocq_reuse::reset(tmp_9, |__payload| Clone::clone(__payload));
+            std::mem::drop(v110);
+            match v109 {
+              option::Some(v115) => {
                 std::mem::drop(tmp_7);
                 std::mem::drop(tmp_5);
                 std::mem::drop(tmp_3);
-                v111
+                v115
               },
               option::None => {
                 std::mem::drop(tmp_7);
@@ -487,14 +534,14 @@ pub fn init_step(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>,
                 std::mem::drop(tmp_3);
                 let T_clone_4 = Rc::clone(&T);
                 let callback: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
-                  let __anf_capture_126 = b_1;
-                  let __anf_capture_128 = a_1;
-                  let __anf_capture_132 = q;
+                  let __anf_capture_130 = b_1;
+                  let __anf_capture_132 = a_1;
+                  let __anf_capture_136 = q;
                   move |t: Int63| -> Int63 {
-                    let b_1 = &__anf_capture_126;
-                    let a_1 = &__anf_capture_128;
+                    let b_1 = &__anf_capture_130;
+                    let a_1 = &__anf_capture_132;
                     let T = &T_clone_4;
-                    let q = &__anf_capture_132;
+                    let q = &__anf_capture_136;
                     let tmp_10 = primes(());
                     let tmp_11 = tmp_10.get_cloned(t);
                     std::mem::drop(tmp_10);
@@ -503,7 +550,7 @@ pub fn init_step(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>,
                     let tmp_14 = tmp_13.get_cloned(t);
                     std::mem::drop(tmp_13);
                     let tmp_15 = tmp_12 - mlt(Clone::clone(a_1), tmp_14);
-                    let tmp_16 = tVT(T);
+                    let tmp_16 = tVT_owned(Rc::clone(T));
                     let q_clone = Clone::clone(q);
                     let tmp_17 = tmp_16.get_cloned(int63!(25) * q_clone + t);
                     std::mem::drop(tmp_16);
@@ -517,11 +564,8 @@ pub fn init_step(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>,
             true
           };
           if better {
-            std::mem::drop(xs);
-            std::mem::drop(xd);
-            std::mem::drop(xa);
             std::mem::drop(tmp_1);
-            std::mem::drop(xb);
+            std::mem::drop(rates);
             let tmp_18 = int63!(25) * q;
             let T_clone_5 = Rc::clone(&T);
             let tmp_19 = vset(tmp_18, a_1, b_1, tVT_owned(T_clone_5));
@@ -530,11 +574,8 @@ pub fn init_step(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>,
             let p_clone = Clone::clone(p);
             wr_head(T, q, e_clone, m_clone, p_clone, tmp_19)
           } else {
-            std::mem::drop(xs);
-            std::mem::drop(xd);
-            std::mem::drop(xa);
             std::mem::drop(tmp_1);
-            std::mem::drop(xb);
+            std::mem::drop(rates);
             T
           }
         },
@@ -571,17 +612,17 @@ pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
 pub fn mulcell(m1: f64, e1: Int63, n1: Int63, m2: f64, e2: Int63, n2: Int63) -> ((f64, Int63), Int63) {
   let p = rocq_float64::mul(m1, m2);
   let n = n1 + n2 + int63!(2);
-  let tmp = __rocq_global_467;
+  let tmp = __rocq_global_479;
   let n_ = if tmp < n {
-    __rocq_global_467 + int63!(1)
+    __rocq_global_479 + int63!(1)
   } else {
     n
   };
   let tmp_1 = f_two(());
   if rocq_float64::leb(tmp_1, p) {
-    ((rocq_float64::div(p, f_two(())), e1 + e2 - __rocq_global_359 + int63!(1)), n_)
+    ((rocq_float64::div(p, f_two(())), e1 + e2 - __rocq_global_371 + int63!(1)), n_)
   } else {
-    ((p, e1 + e2 - __rocq_global_359), n_)
+    ((p, e1 + e2 - __rocq_global_371), n_)
   }
 }
 
@@ -654,7 +695,7 @@ pub fn fw_j(c: Int63, k: Int63, i: Int63, j: Int63, s: (Rc<tabs>, bool)) -> (Rc<
               let bkj = int63!(25) * qkj;
               let bij = int63!(25) * qij;
               let ex = if i == j {
-                let tmp_15 = fcmp(v140, v142, v136, f_one(()), __rocq_global_359, int63!(0));
+                let tmp_15 = fcmp(v140, v142, v136, f_one(()), __rocq_global_371, int63!(0));
                 let (v200, v201) = __rocq_reuse::reset(tmp_15, |__payload| Clone::clone(__payload));
                 std::mem::drop(v201);
                 match v200 {
@@ -847,38 +888,35 @@ pub fn fw_k(c: Int63, k: Int63, s: (Rc<tabs>, bool)) -> (Rc<tabs>, bool) {
 
 // Rocq: Arbitrage.arbitrage_implem.arbitrage_impl
 // Variant: uncurried
-pub fn arbitrage_impl(c: Int63, xs: Array<Int63>, xd: Array<Int63>, xa: Array<Int63>, xb: Array<Int63>) -> bool {
+pub fn arbitrage_impl(c: Int63, rates: Array<Rc<exchange<Int63>>>) -> bool {
   let cc = c * c;
   let T0 = Rc::new(tabs { tPR: Array::<bool>::make(cc, false), tMA: Array::<f64>::make(cc, f_one(())), tEX: Array::<Int63>::make(cc, int63!(0)), tCN: Array::<Int63>::make(cc, int63!(0)), tVT: Array::<Int63>::make(int63!(25) * cc, int63!(0)) });
-  let tmp = xs.length();
-  let callback: Rc<dyn Fn(Int63, Rc<tabs>) -> bool> = Rc::new(move |_v75: Int63, v76: Rc<tabs>| -> bool {
-    std::mem::drop(v76);
+  let tmp = rates.length();
+  let callback: Rc<dyn Fn(Int63, Rc<tabs>) -> bool> = Rc::new(move |_v72: Int63, v73: Rc<tabs>| -> bool {
+    std::mem::drop(v73);
     true
   });
   let callback_1: Rc<dyn Fn(Int63, Rc<tabs>) -> Rc<tabs>> = Rc::new({
-    let __anf_capture_94 = c;
-    let __anf_capture_96 = xs;
-    move |v104: Int63, v105: Rc<tabs>| -> Rc<tabs> {
-      let tmp_1 = Clone::clone(&__anf_capture_94);
-      let tmp_2 = Clone::clone(&__anf_capture_96);
-      let xd_clone = Clone::clone(&xd);
-      let xa_clone = Clone::clone(&xa);
-      let xb_clone = Clone::clone(&xb);
-      init_step(tmp_1, tmp_2, xd_clone, xa_clone, xb_clone, v104, v105)
+    let __anf_capture_85 = c;
+    let __anf_capture_87 = rates;
+    move |v89: Int63, v90: Rc<tabs>| -> Rc<tabs> {
+      let tmp_1 = Clone::clone(&__anf_capture_85);
+      let tmp_2 = Clone::clone(&__anf_capture_87);
+      init_step(tmp_1, tmp_2, v89, v90)
     }
   });
   let T1 = loop_::<Rc<tabs>>(tmp, callback, callback_1, int63!(0), T0);
-  let callback_2: Rc<dyn Fn(Int63, (Rc<tabs>, bool)) -> bool> = Rc::new(move |_v142: Int63, s: (Rc<tabs>, bool)| -> bool {
+  let callback_2: Rc<dyn Fn(Int63, (Rc<tabs>, bool)) -> bool> = Rc::new(move |_v121: Int63, s: (Rc<tabs>, bool)| -> bool {
     negb(snd::<Rc<tabs>, bool>(s))
   });
   let callback_3: Rc<dyn Fn(Int63, (Rc<tabs>, bool)) -> (Rc<tabs>, bool)> = Rc::new({
-    let __anf_capture_159 = c;
-    move |v161: Int63, v162: (Rc<tabs>, bool)| -> (Rc<tabs>, bool) {
-      let tmp_3 = Clone::clone(&__anf_capture_159);
-      fw_k(tmp_3, v161, v162)
+    let __anf_capture_138 = c;
+    move |v140: Int63, v141: (Rc<tabs>, bool)| -> (Rc<tabs>, bool) {
+      let tmp_3 = Clone::clone(&__anf_capture_138);
+      fw_k(tmp_3, v140, v141)
     }
   });
   snd::<Rc<tabs>, bool>(loop_::<(Rc<tabs>, bool)>(c, callback_2, callback_3, int63!(0), (T1, false)))
 }
-const __rocq_global_359: Int63 = int63!(1073741824);
-const __rocq_global_467: Int63 = int63!(1048576);
+const __rocq_global_371: Int63 = int63!(1073741824);
+const __rocq_global_479: Int63 = int63!(1048576);

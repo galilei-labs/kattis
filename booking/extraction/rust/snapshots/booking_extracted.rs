@@ -144,6 +144,20 @@ pub fn mach_minutes(t: Rc<datetime<Int63>>) -> Int63 {
   (tmp_4 + tmp_5) * int63!(60) + minute::<Int63>(t)
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Booking.booking_implem.key_al
 // Variant: uncurried
 pub fn key_al(ma: Int63, r: Int63, i: Int63) -> Int63 {
@@ -166,29 +180,29 @@ pub fn key_rh(ma: Int63, r: Int63, i: Int63) -> Int63 {
 
 // Rocq: Booking.booking_implem.fill
 // Variant: uncurried
-pub fn fill_1(xa: Array<Rc<datetime<Int63>>>, xd: Array<Rc<datetime<Int63>>>, c: Int63, n: Int63, k: Int63, A: Array<Int63>, R: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
-  fill(xa, xd, c, n, k, A, R, ())
+pub fn fill_1(xa: Array<(Rc<datetime<Int63>>, Rc<datetime<Int63>>)>, c: Int63, n: Int63, k: Int63, A: Array<Int63>, R: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+  fill(xa, c, n, k, A, R, ())
 }
 
 // Rocq: Booking.booking_implem.fill (local: fill)
 // Variant: uncurried, lifted
-pub fn fill(xa: Array<Rc<datetime<Int63>>>, xd: Array<Rc<datetime<Int63>>>, c: Int63, n: Int63, k: Int63, A: Array<Int63>, R: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn fill(xa: Array<(Rc<datetime<Int63>>, Rc<datetime<Int63>>)>, c: Int63, n: Int63, k: Int63, A: Array<Int63>, R: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = k < n;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = xa.get_cloned(k);
-      let ma = mach_minutes(tmp_1);
-      let tmp_2 = xd.get_cloned(k);
-      let r = mach_minutes(tmp_2) + c;
-      let tmp_3 = k + int63!(1);
-      let tmp_4 = key_al(ma, r, k);
-      let tmp_5 = A.set(k, tmp_4);
-      let tmp_6 = key_rh(ma, r, k);
-      fill(xa, xd, c, n, tmp_3, tmp_5, R.set(k, tmp_6), ())
+      let xa_ref = &xa;
+      let booking = xa_ref.get_cloned(k);
+      let booking_clone = Clone::clone(&booking);
+      let ma = mach_minutes(fst::<Rc<datetime<Int63>>, Rc<datetime<Int63>>>(booking_clone));
+      let r = mach_minutes(snd::<Rc<datetime<Int63>>, Rc<datetime<Int63>>>(booking)) + c;
+      let tmp_1 = k + int63!(1);
+      let tmp_2 = key_al(ma, r, k);
+      let tmp_3 = A.set(k, tmp_2);
+      let tmp_4 = key_rh(ma, r, k);
+      fill(xa, c, n, tmp_1, tmp_3, R.set(k, tmp_4), ())
     },
     sumbool::right => {
       std::mem::drop(xa);
-      std::mem::drop(xd);
       (A, R)
     },
   }
@@ -326,15 +340,15 @@ pub fn sweep(A: Array<Int63>, R: Array<Int63>, n: Int63, p: Int63, q: Int63, bes
 
 // Rocq: Booking.booking_implem.min_rooms_impl
 // Variant: uncurried
-pub fn min_rooms_impl(c: Int63, xa: Array<Rc<datetime<Int63>>>, xd: Array<Rc<datetime<Int63>>>) -> Int63 {
+pub fn min_rooms_impl(c: Int63, xa: Array<(Rc<datetime<Int63>>, Rc<datetime<Int63>>)>) -> Int63 {
   let n = xa.length();
   let tmp = Array::<Int63>::make(n, int63!(0));
   let tmp_1 = Array::<Int63>::make(n, int63!(0));
-  let tmp_2 = fill_1(xa, xd, c, n, int63!(0), tmp, tmp_1);
+  let tmp_2 = fill_1(xa, c, n, int63!(0), tmp, tmp_1);
   match tmp_2 {
-    (v38, v40) => {
-      let A_ = sort_all(v38);
-      let R_ = sort_all(v40);
+    (v35, v37) => {
+      let A_ = sort_all(v35);
+      let R_ = sort_all(v37);
       sweep_1(A_, R_, n, int63!(0), int63!(0), int63!(0))
     },
   }

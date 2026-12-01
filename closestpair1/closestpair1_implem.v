@@ -122,17 +122,19 @@ Definition fex (f : float) : Z * Z :=
   ((if (f <? 0)%float then - m else m)%Z, (zofi e - 2154)%Z).
 
 (* the exact squared distance between points a and b *)
-Definition dex (x y : array float) (a b : int) : Z * Z :=
-  let dx := dsub (fex x.[a]) (fex x.[b]) in
-  let dy := dsub (fex y.[a]) (fex y.[b]) in
+Definition dex (x : array (float * float)) (a b : int) : Z * Z :=
+  let '(ax, ay) := x.[a] in let '(bx, by_) := x.[b] in
+  let dx := dsub (fex ax) (fex bx) in
+  let dy := dsub (fex ay) (fex by_) in
   dadd (dmul dx dx) (dmul dy dy).
 
 (* -- Floats. ---------------------------------------------------------- *)
 
 (* The squared distance between points a and b, in binary64. *)
-Definition fd (x y : array float) (a b : int) : float :=
-  let dx := (x.[a] - x.[b])%float in
-  let dy := (y.[a] - y.[b])%float in
+Definition fd (x : array (float * float)) (a b : int) : float :=
+  let '(ax, ay) := x.[a] in let '(bx, by_) := x.[b] in
+  let dx := (ax - bx)%float in
+  let dy := (ay - by_)%float in
   (dx * dx + dy * dy)%float.
 
 (* the float square of a float difference *)
@@ -154,8 +156,8 @@ Definition key (s : float) (n1 : int) (f : float) : int :=
 
 (* -- The bucket sort. ------------------------------------------------- *)
 
-Definition key_step (x : array float) (s : float) (n1 : int) (i : int) (K : array int)
-    : array int := K.[i <- key s n1 x.[i]].
+Definition key_step (x : array (float * float)) (s : float) (n1 : int) (i : int) (K : array int)
+    : array int := K.[i <- key s n1 (fst x.[i])].
 
 Definition count_step (K : array int) (i : int) (C : array int) : array int :=
   let b := K.[i] in let v := C.[b] in C.[b <- v + 1].
@@ -169,36 +171,36 @@ Definition place_step (K : array int) (i : int) (st : array int * array int)
   let b := K.[i] in let v := C.[b] in (P.[v <- i], C.[b <- v + 1]).
 
 (* the least abscissa of each bucket (cinit for an empty one) *)
-Definition min_step (x : array float) (K : array int) (i : int) (M : array float)
+Definition min_step (x : array (float * float)) (K : array int) (i : int) (M : array float)
     : array float :=
-  let b := K.[i] in let xi := x.[i] in
+  let b := K.[i] in let xi := fst x.[i] in
   if (xi <? M.[b])%float then M.[b <- xi] else M.
 
 (* -- The sweep. ------------------------------------------------------- *)
 
 (* the candidate pair (p, P[c]) against the best (bf, bi, bj) *)
-Definition cand_step (x y : array float) (P : array int) (p : int)
+Definition cand_step (x : array (float * float)) (P : array int) (p : int)
     (c : int) (st : float * int * int) : float * int * int :=
   let '(bf, bi, bj) := st in
   let q := P.[c] in
-  let f := fd x y p q in
+  let f := fd x p q in
   if (bf + tol <? f)%float then st
-  else if dlt (dex x y p q) (dex x y bi bj) then (f, p, q) else st.
+  else if dlt (dex x p q) (dex x bi bj) then (f, p, q) else st.
 
 (* go on unless every point from position c on is, by its bucket's least
    abscissa, certainly farther from p than the best *)
-Definition cand_cont (x : array float) (K : array int) (M : array float)
+Definition cand_cont (x : array (float * float)) (K : array int) (M : array float)
     (P : array int) (p kp : int) (c : int) (st : float * int * int) : bool :=
   let '(bf, _, _) := st in
   let kq := K.[P.[c]] in
-  if kp <? kq then negb (bf + tol <? gx M.[kq] x.[p])%float else true.
+  if kp <? kq then negb (bf + tol <? gx M.[kq] (fst x.[p]))%float else true.
 
-Definition sweep_step (x y : array float) (K : array int) (M : array float)
+Definition sweep_step (x : array (float * float)) (K : array int) (M : array float)
     (P : array int) (n : int) (a : int) (st : float * int * int) : float * int * int :=
   let p := P.[a] in
-  loop n (cand_cont x K M P p K.[p]) (cand_step x y P p) (a + 1) st.
+  loop n (cand_cont x K M P p K.[p]) (cand_step x P p) (a + 1) st.
 
-Definition closestpair (x y : array float) : uint * uint :=
+Definition closestpair (x : array (float * float)) : uint * uint :=
   let n := PArray.length x in
   if 2 <=? n then
     let s := (of_uint63 n / cinit)%float in
@@ -208,7 +210,7 @@ Definition closestpair (x y : array float) : uint * uint :=
     let '(C, _) := loop n (fun _ _ => true) prefix_step 0 (C, 0) in
     let '(P, _) := loop n (fun _ _ => true) (place_step K) 0 (PArray.make n 0, C) in
     let M := loop n (fun _ _ => true) (min_step x K) 0 (PArray.make n cinit) in
-    let '(_, i, j) := loop n (fun _ _ => true) (sweep_step x y K M P n) 0 (fd x y 0 1, 0, 1) in
+    let '(_, i, j) := loop n (fun _ _ => true) (sweep_step x K M P n) 0 (fd x 0 1, 0, 1) in
     (i, j)
   else (0, 1).
 
@@ -297,9 +299,9 @@ Proof.
   exact H.
 Qed.
 
-Lemma flength_bound : forall (t : array float), (to_Z (PArray.length t) <= 4194303)%Z.
+Lemma flength_bound : forall A (t : array A), (to_Z (PArray.length t) <= 4194303)%Z.
 Proof.
-  intros t. pose proof (leb_length float t) as H. rewrite Uint63.leb_spec in H.
+  intros A t. pose proof (leb_length A t) as H. rewrite Uint63.leb_spec in H.
   exact H.
 Qed.
 
@@ -754,10 +756,11 @@ Local Close Scope R_scope.
 (* ------------------------------------------------------------------ *)
 
 Section Main.
-Variables (xs ys : list R) (x y : array float).
-Hypothesis Hv : valid_input xs ys.
-Hypothesis Hx : repr x xs.
-Hypothesis Hy : repr y ys.
+Variables (points : list (R * R)) (x : array (float * float)).
+Local Notation xs := (List.map fst points).
+Local Notation ys := (List.map snd points).
+Hypothesis Hv : valid_input points.
+Hypothesis Hpoints : repr x points.
 
 Definition X (a : int) : R := nth (Z.to_nat (to_Z a)) xs 0%R.
 Definition Y (a : int) : R := nth (Z.to_nat (to_Z a)) ys 0%R.
@@ -765,32 +768,34 @@ Definition Pd (a : int) : Prop := (to_Z a < to_Z (PArray.length x))%Z.
 Definition F (a b : int) : R := Fd (X a - X b) (Y a - Y b).
 
 Lemma len_x : Z.of_nat (List.length xs) = to_Z (PArray.length x).
-Proof. exact (proj1 Hx). Qed.
+Proof. rewrite length_map. exact (proj1 Hpoints). Qed.
 
 Lemma len_y : Z.of_nat (List.length ys) = to_Z (PArray.length x).
 Proof.
-  rewrite <- len_x. pose proof (vi_ys _ _ Hv) as E. unfold len in E. lia.
+  rewrite <- len_x, !length_map. reflexivity.
 Qed.
 
 Lemma n_bounds : (2 <= to_Z (PArray.length x) <= 100000)%Z.
-Proof. rewrite <- len_x. pose proof (vi_n _ _ Hv) as E. unfold len in E. lia. Qed.
+Proof. rewrite <- len_x, length_map. pose proof (vi_n _ Hv) as E. unfold len in E. lia. Qed.
 
-Lemma length_y : PArray.length y = PArray.length x.
-Proof. apply to_Z_inj. pose proof len_y. destruct Hy as [E _]. exact (eq_trans (eq_sym E) H). Qed.
-
-Lemma repr_nth : forall (l : list R) (t : array float) (a : int), repr t l ->
-  (to_Z a < Z.of_nat (List.length l))%Z -> repr t.[a] (nth (Z.to_nat (to_Z a)) l 0%R).
+Lemma repr_point : forall a, Pd a -> repr x.[a] (X a, Y a).
 Proof.
-  intros l t a [_ H] Ha. destruct (H (Z.to_nat (to_Z a)) ltac:(lia)) as (m & E & R).
-  rewrite (nth_error_nth _ _ _ E). rewrite Z2Nat.id in R by (pose proof (to_Z_bounded a); lia).
-  rewrite of_to_Z in R. exact R.
+  intros a Ha. unfold Pd in Ha. pose proof len_x as L. rewrite length_map in L.
+  pose proof (to_Z_bounded a).
+  assert (Hindex : (Z.to_nat (to_Z a) < List.length points)%nat) by lia.
+  destruct (proj2 Hpoints _ Hindex) as (m & E & Hr).
+  assert (Ex : nth_error xs (Z.to_nat (to_Z a)) = Some (fst m)) by now rewrite nth_error_map, E.
+  assert (Ey : nth_error ys (Z.to_nat (to_Z a)) = Some (snd m)) by now rewrite nth_error_map, E.
+  unfold X, Y. rewrite (nth_error_nth _ _ _ Ex), (nth_error_nth _ _ _ Ey).
+  rewrite Z2Nat.id, of_to_Z in Hr by (pose proof (to_Z_bounded a); lia).
+  now destruct m.
 Qed.
 
-Lemma repr_X : forall a, Pd a -> repr x.[a] (X a).
-Proof. intros a Ha. unfold X. refine (repr_nth xs x a Hx _). rewrite len_x; exact Ha. Qed.
+Lemma repr_X : forall a, Pd a -> repr (fst x.[a]) (X a).
+Proof. intros a Ha. exact (proj1 (repr_point a Ha)). Qed.
 
-Lemma repr_Y : forall a, Pd a -> repr y.[a] (Y a).
-Proof. intros a Ha. unfold Y. refine (repr_nth ys y a Hy _). rewrite len_y; exact Ha. Qed.
+Lemma repr_Y : forall a, Pd a -> repr (snd x.[a]) (Y a).
+Proof. intros a Ha. exact (proj2 (repr_point a Ha)). Qed.
 
 Lemma bound_nth : forall (l : list R) (a : int), Forall (fun c => Rabs c <= 100000)%R l ->
   (to_Z a < Z.of_nat (List.length l))%Z -> (Rabs (nth (Z.to_nat (to_Z a)) l 0%R) <= 100000)%R.
@@ -799,16 +804,17 @@ Proof.
 Qed.
 
 Lemma X_bound : forall a, Pd a -> (Rabs (X a) <= 100000)%R.
-Proof. intros a Ha. apply bound_nth; [exact (vi_x _ _ Hv) | rewrite len_x; exact Ha]. Qed.
+Proof. intros a Ha. apply bound_nth; [rewrite Forall_map; eapply Forall_impl; [| exact (vi_points _ Hv)]; intros [u v]; cbn; tauto | rewrite len_x; exact Ha]. Qed.
 
 Lemma Y_bound : forall a, Pd a -> (Rabs (Y a) <= 100000)%R.
-Proof. intros a Ha. apply bound_nth; [exact (vi_y _ _ Hv) | rewrite len_y; exact Ha]. Qed.
+Proof. intros a Ha. apply bound_nth; [rewrite Forall_map; eapply Forall_impl; [| exact (vi_points _ Hv)]; intros [u v]; cbn; tauto | rewrite len_y; exact Ha]. Qed.
 
-Lemma repr_fd : forall a b, Pd a -> Pd b -> repr (fd x y a b) (F a b).
+Lemma repr_fd : forall a b, Pd a -> Pd b -> repr (fd x a b) (F a b).
 Proof.
   intros a b Ha Hb. unfold fd, F, Fd. cbv zeta.
   destruct (repr_sq_diff _ _ _ _ (repr_X a Ha) (repr_X b Hb) (X_bound a Ha) (X_bound b Hb)) as [R1 B1].
   destruct (repr_sq_diff _ _ _ _ (repr_Y a Ha) (repr_Y b Hb) (Y_bound a Ha) (Y_bound b Hb)) as [R2 B2].
+  destruct x.[a], x.[b]; cbn [fst snd] in R1, R2 |- *.
   apply repr_add; auto. apply no_ovf.
   eapply Rle_trans; [apply Rabs_triang | lra].
 Qed.
@@ -820,7 +826,7 @@ Qed.
 
 Lemma ilength_make_n : forall v : int, PArray.length (PArray.make (PArray.length x) v) = PArray.length x.
 Proof.
-  intros v. rewrite ilength_make. pose proof (flength_bound x) as H.
+  intros v. rewrite ilength_make. pose proof (flength_bound _ x) as H.
   replace (PArray.length x <=? max_length) with true; [reflexivity |].
   symmetry. rewrite Uint63.leb_spec. exact H.
 Qed.
@@ -828,7 +834,7 @@ Qed.
 Lemma flength_make_n : forall v : float, PArray.length (PArray.make (PArray.length x) v) = PArray.length x.
 Proof.
   intros v. pose proof (length_make float (PArray.length x) v) as E.
-  pose proof (flength_bound x) as H.
+  pose proof (flength_bound _ x) as H.
   replace (PArray.length x <=? max_length) with true in E; [exact E |].
   symmetry. rewrite Uint63.leb_spec. exact H.
 Qed.
@@ -859,7 +865,7 @@ Lemma fget_make : forall (m i : int) (v : float), (PArray.make m v : array float
 Proof. intros m i v. exact (get_make float v m i). Qed.
 
 Lemma succ_Z : forall j : int, (to_Z j < to_Z (PArray.length x))%Z -> to_Z (j + 1) = (to_Z j + 1)%Z.
-Proof. intros j H. pose proof (flength_bound x). sia. Qed.
+Proof. intros j H. pose proof (flength_bound _ x). sia. Qed.
 
 (* -- The bucket key of point a. -- *)
 
@@ -884,23 +890,23 @@ Qed.
 
 Definition n1 : int := PArray.length x - 1.
 
-Definition Kf (a : int) : int := key sf n1 x.[a].
+Definition Kf (a : int) : int := key sf n1 (fst x.[a]).
 
 Lemma Kf_bound : forall a, Pd a -> (0 <= to_Z (Kf a) < to_Z (PArray.length x))%Z.
 Proof.
   intros a Ha. pose proof n_bounds.
-  destruct (key_val sf x.[a] sr (X a) n1 (proj1 sr_spec) (proj2 sr_spec) (repr_X a Ha) (X_bound a Ha))
+  destruct (key_val sf (fst x.[a]) sr (X a) n1 (proj1 sr_spec) (proj2 sr_spec) (repr_X a Ha) (X_bound a Ha))
     as (m & _ & Bm & E).
   unfold Kf. assert (to_Z n1 = to_Z (PArray.length x) - 1)%Z by (unfold n1; sia).
-  pose proof (to_Z_bounded (key sf n1 x.[a])). lia.
+  pose proof (to_Z_bounded (key sf n1 (fst x.[a]))). lia.
 Qed.
 
 Lemma Kf_mono : forall a b, Pd a -> Pd b -> (X a <= X b)%R -> (to_Z (Kf a) <= to_Z (Kf b))%Z.
 Proof.
   intros a b Ha Hb H.
-  destruct (key_val sf x.[a] sr (X a) n1 (proj1 sr_spec) (proj2 sr_spec) (repr_X a Ha) (X_bound a Ha))
+  destruct (key_val sf (fst x.[a]) sr (X a) n1 (proj1 sr_spec) (proj2 sr_spec) (repr_X a Ha) (X_bound a Ha))
     as (m & Em & _ & E).
-  destruct (key_val sf x.[b] sr (X b) n1 (proj1 sr_spec) (proj2 sr_spec) (repr_X b Hb) (X_bound b Hb))
+  destruct (key_val sf (fst x.[b]) sr (X b) n1 (proj1 sr_spec) (proj2 sr_spec) (repr_X b Hb) (X_bound b Hb))
     as (m' & Em' & _ & E').
   pose proof (U_mono sr (X a) (X b) (proj1 (proj2 sr_spec)) H) as U1.
   rewrite <- Em, <- Em' in U1. apply le_IZR in U1. unfold Kf. lia.
@@ -1216,7 +1222,7 @@ Definition MN : array float :=
 
 Definition Minv (j : int) (M : array float) (b : int) : Prop :=
   (M.[b] = cinit /\ forall r, (to_Z r < to_Z j)%Z -> Kf r <> b) \/
-  (exists r, (to_Z r < to_Z j)%Z /\ Kf r = b /\ M.[b] = x.[r] /\
+  (exists r, (to_Z r < to_Z j)%Z /\ Kf r = b /\ M.[b] = fst x.[r] /\
      forall r', (to_Z r' < to_Z j)%Z -> Kf r' = b -> (X r <= X r')%R).
 
 Lemma Minv_other : forall j (M M' : array float) b, (to_Z j < to_Z (PArray.length x))%Z ->
@@ -1248,13 +1254,13 @@ Proof.
       unfold min_step. rewrite (HK j Pj). pose proof (Kf_bound j Pj) as Bj.
       set (b0 := Kf j) in *.
       assert (Rm : exists v, repr M.[b0] v /\
-         ((M.[b0] = cinit /\ v = 200001%R) \/ (exists r, Pd r /\ M.[b0] = x.[r] /\ v = X r))).
+         ((M.[b0] = cinit /\ v = 200001%R) \/ (exists r, Pd r /\ M.[b0] = fst x.[r] /\ v = X r))).
       { destruct (HM b0 ltac:(lia)) as [[E _] | (r & Hr & _ & E & _)].
         - exists 200001%R. rewrite E. split; [exact repr_cinit | left; auto].
         - exists (X r). assert (Pr : Pd r) by (unfold Pd; lia). rewrite E.
           split; [exact (repr_X r Pr) | right; exists r; auto]. }
       destruct Rm as (v & Rv & Hv').
-      destruct (x.[j] <? M.[b0])%float eqn:Lt.
+      destruct (fst x.[j] <? M.[b0])%float eqn:Lt.
       + rewrite (repr_ltb_iff _ _ _ _ (repr_X j Pj) Rv) in Lt.
         split; [rewrite flength_set; exact HL |]. intros b Hb.
         destruct (Uint63.eqs b0 b) as [Eb | Nb].
@@ -1306,7 +1312,7 @@ Proof.
   exact G.
 Qed.
 
-Lemma MN_min : forall q, Pd q -> exists r, Pd r /\ Kf r = Kf q /\ MN.[Kf q] = x.[r] /\
+Lemma MN_min : forall q, Pd q -> exists r, Pd r /\ Kf r = Kf q /\ MN.[Kf q] = fst x.[r] /\
   forall r', Pd r' -> Kf r' = Kf q -> (X r <= X r')%R.
 Proof.
   intros q Hq. pose proof (Kf_bound q Hq). destruct (proj2 MN_spec (Kf q) ltac:(lia))
@@ -1348,11 +1354,13 @@ Proof.
 Qed.
 
 Lemma dex_iff : forall a b c d, Pd a -> Pd b -> Pd c -> Pd d ->
-  dlt (dex x y a b) (dex x y c d) = true <-> (Dx a b < Dx c d)%R.
+  dlt (dex x a b) (dex x c d) = true <-> (Dx a b < Dx c d)%R.
 Proof.
-  intros a b c d Ha Hb Hc Hd. unfold dex. cbv zeta. rewrite dlt_iff.
-  rewrite (dex_val4 _ _ _ _ _ _ _ _ (repr_X a Ha) (repr_X b Hb) (repr_Y a Ha) (repr_Y b Hb)).
-  rewrite (dex_val4 _ _ _ _ _ _ _ _ (repr_X c Hc) (repr_X d Hd) (repr_Y c Hc) (repr_Y d Hd)).
+  intros a b c d Ha Hb Hc Hd.
+  pose proof (dex_val4 _ _ _ _ _ _ _ _ (repr_X a Ha) (repr_X b Hb) (repr_Y a Ha) (repr_Y b Hb)) as Eab.
+  pose proof (dex_val4 _ _ _ _ _ _ _ _ (repr_X c Hc) (repr_X d Hd) (repr_Y c Hc) (repr_Y d Hd)) as Ecd.
+  unfold dex. destruct x.[a], x.[b], x.[c], x.[d]; cbn [fst snd] in Eab, Ecd |- *.
+  rewrite dlt_iff, Eab, Ecd.
   reflexivity.
 Qed.
 
@@ -1365,18 +1373,18 @@ Proof.
 Qed.
 
 Lemma cand_spec : forall p c st, good st -> Pd p -> Pd PA.[c] -> p <> PA.[c] ->
-  let st' := cand_step x y PA p c st in
+  let st' := cand_step x PA p c st in
   good st' /\ (Ds st' <= Ds st)%R /\ (Ds st' <= Dx p PA.[c])%R.
 Proof.
   intros p c [[bf bi] bj] (Pi & Pj & Nij & Rb) Pp Pq Npq. cbv zeta. unfold cand_step.
   set (q := PA.[c]) in *.
   destruct tol_spec as (tr & Rt & Bt).
   pose proof (repr_bt bf bi bj tr Pi Pj Rb Rt Bt) as Rs.
-  destruct ((bf + tol) <? fd x y p q)%float eqn:E1.
+  destruct ((bf + tol) <? fd x p q)%float eqn:E1.
   - rewrite (repr_ltb_iff _ _ _ _ Rs (repr_fd p q Pp Pq)) in E1.
     simpl. split; [auto | split; [lra |]]. apply Rlt_le.
     apply (worse_ok (F bi bj) (F p q) _ _ tr); auto using F_err, F_abs.
-  - destruct (dlt (dex x y p q) (dex x y bi bj)) eqn:E2.
+  - destruct (dlt (dex x p q) (dex x bi bj)) eqn:E2.
     + apply (dex_iff p q bi bj Pp Pq Pi Pj) in E2. simpl.
       split; [split; [exact Pp |]; split; [exact Pq |]; split; [exact Npq | apply repr_fd; auto] |]. lra.
     + simpl. split; [auto |]. split; [lra |].
@@ -1419,7 +1427,7 @@ Qed.
 
 Lemma inner_spec : forall a st, (to_Z a < to_Z (PArray.length x))%Z -> good st ->
   let p := PA.[a] in
-  let st' := loop (PArray.length x) (cand_cont x KY MN PA p KY.[p]) (cand_step x y PA p) (a + 1) st in
+  let st' := loop (PArray.length x) (cand_cont x KY MN PA p KY.[p]) (cand_step x PA p) (a + 1) st in
   good st' /\ (Ds st' <= Ds st)%R /\
   forall c', (to_Z a < to_Z c' < to_Z (PArray.length x))%Z -> (Ds st' <= Dx p PA.[c'])%R.
 Proof.
@@ -1427,7 +1435,7 @@ Proof.
   pose proof (succ_Z a Ha) as Ea.
   destruct (loop_inv (fun c s => good s /\ (Ds s <= Ds st)%R /\
       forall c', (to_Z a < to_Z c' < to_Z c)%Z -> (Ds s <= Dx p PA.[c'])%R)
-      (PArray.length x) (a + 1) (cand_cont x KY MN PA p KY.[p]) (cand_step x y PA p) st)
+      (PArray.length x) (a + 1) (cand_cont x KY MN PA p KY.[p]) (cand_step x PA p) st)
     as (j & Bj & (G1 & G2 & G3) & Ej).
   - lia.
   - split; [exact Gs |]. split; [lra |]. intros c' Hc'. lia.
@@ -1446,7 +1454,7 @@ Proof.
       apply Rlt_le. apply (cont_spec p j st' G1 Pp Lj Cj c'). lia.
 Qed.
 
-Lemma good_init : good (fd x y 0 1, 0, 1).
+Lemma good_init : good (fd x 0 1, 0, 1).
 Proof.
   pose proof n_bounds. assert (P0 : Pd 0) by (unfold Pd; change (to_Z 0) with 0%Z; lia).
   assert (P1 : Pd 1) by (unfold Pd; change (to_Z 1) with 1%Z; lia).
@@ -1454,14 +1462,14 @@ Proof.
 Qed.
 
 Lemma sweep_spec :
-  let st := loop (PArray.length x) (fun _ _ => true) (sweep_step x y KY MN PA (PArray.length x)) 0
-              (fd x y 0 1, 0, 1) in
+  let st := loop (PArray.length x) (fun _ _ => true) (sweep_step x KY MN PA (PArray.length x)) 0
+              (fd x 0 1, 0, 1) in
   good st /\ forall a c, (to_Z a < to_Z c < to_Z (PArray.length x))%Z -> (Ds st <= Dx PA.[a] PA.[c])%R.
 Proof.
   cbv zeta. pose proof n_bounds.
   assert (G := for_inv (fun a st => good st /\ forall a' c, (to_Z a' < to_Z a)%Z ->
        (to_Z a' < to_Z c < to_Z (PArray.length x))%Z -> (Ds st <= Dx PA.[a'] PA.[c])%R)
-     (PArray.length x) 0 (sweep_step x y KY MN PA (PArray.length x)) (fd x y 0 1, 0, 1)).
+     (PArray.length x) 0 (sweep_step x KY MN PA (PArray.length x)) (fd x 0 1, 0, 1)).
   destruct G as [G1 G2].
   - change (to_Z 0) with 0%Z. lia.
   - split; [exact good_init |]. intros a' c Ha'. change (to_Z 0) with 0%Z in Ha'.
@@ -1479,7 +1487,7 @@ Lemma Dx_sym : forall a b, Dx a b = Dx b a.
 Proof. intros a b. unfold Dx. ring. Qed.
 
 Lemma closestpair_main :
-  let r := closestpair x y in
+  let r := closestpair x in
   Pd (fst r) /\ Pd (snd r) /\ fst r <> snd r /\
   (forall a b, Pd a -> Pd b -> a <> b -> (Dx (fst r) (snd r) <= Dx a b)%R).
 Proof.
@@ -1491,8 +1499,8 @@ Proof.
   rewrite (surjective_pairing PS). cbv beta iota.
   fold PL. rewrite (surjective_pairing PL). cbv beta iota. fold PA. fold MN.
   pose proof sweep_spec as SW. cbv zeta in SW.
-  destruct (loop (PArray.length x) (fun _ _ => true) (sweep_step x y KY MN PA (PArray.length x)) 0
-              (fd x y 0 1, 0, 1)) as [[bf i] j].
+  destruct (loop (PArray.length x) (fun _ _ => true) (sweep_step x KY MN PA (PArray.length x)) 0
+              (fd x 0 1, 0, 1)) as [[bf i] j].
   destruct SW as [(Pi & Pj & Nij & _) Best]. simpl in Best |- *.
   split; [exact Pi |]. split; [exact Pj |]. split; [exact Nij |].
   intros a b Ha Hb Nab.
@@ -1506,22 +1514,24 @@ Qed.
 
 End Main.
 
-Lemma closestpair_correct_main : forall (xs ys : list R) (x y : array float),
-  valid_input xs ys -> repr x xs -> repr y ys ->
-  exists r : N * N, repr (closestpair x y : uint * uint) r /\ closestpair_spec xs ys r.
+Lemma closestpair_correct : forall (points : list (R * R)) (x : array (float * float)),
+  valid_input points -> repr x points ->
+  exists r : N * N, repr (closestpair x) r /\ closestpair_spec points r.
 Proof.
-  intros xs ys x y Hv Hx Hy.
-  pose proof (closestpair_main xs ys x y Hv Hx Hy) as (Pi & Pj & Nij & Best).
-  destruct (closestpair x y) as [i j]. simpl in Pi, Pj, Nij, Best.
+  intros points x Hv Hr.
+  pose proof (closestpair_main points x Hv Hr) as (Pi & Pj & Nij & Best).
+  destruct (closestpair x) as [i j]. simpl in Pi, Pj, Nij, Best.
   exists (Z.to_N (to_Z i), Z.to_N (to_Z j)). split; [split; reflexivity |].
-  pose proof (len_x xs x Hx) as Lx.
-  assert (D : forall a b, dist2 xs ys (Z.to_N (to_Z a)) (Z.to_N (to_Z b)) = Dx xs ys a b).
-  { intros a b. unfold dist2, Dx, get_list_R, X, Y. rewrite !Z_N_nat. reflexivity. }
+  pose proof (len_x points x Hr) as Lx. rewrite length_map in Lx.
+  assert (D : forall a b, dist2 points
+    (Z.to_N (to_Z a)) (Z.to_N (to_Z b)) = Dx points a b).
+  { intros a b. unfold dist2, Dx, X, Y. rewrite !Z_N_nat.
+    rewrite !(map_nth fst points (0,0)%R), !(map_nth snd points (0,0)%R). reflexivity. }
   unfold Pd in Pi, Pj. pose proof (to_Z_bounded i). pose proof (to_Z_bounded j).
   unfold closestpair_spec, point_pair, len. simpl fst; simpl snd.
   split.
-  - split; [lia |]. split; [lia |]. intros E. apply Nij, to_Z_inj. lia.
-  - intros p q (Hp & Hq & Npq). unfold len in Hp, Hq.
+  - split; [split; lia |]. intros E. apply Nij, to_Z_inj. lia.
+  - intros p q ([Hp Hq] & Npq). unfold len in Hp, Hq.
     set (a := of_Z (Z.of_N p)). set (c := of_Z (Z.of_N q)).
     assert (Ea : to_Z a = Z.of_N p) by (apply to_Z_of_Z_small; pose proof wB_big; lia).
     assert (Ec : to_Z c = Z.of_N q) by (apply to_Z_of_Z_small; pose proof wB_big; lia).
@@ -1532,9 +1542,3 @@ Proof.
     rewrite D. replace p with (Z.to_N (to_Z a)) by lia. replace q with (Z.to_N (to_Z c)) by lia.
     rewrite D. exact B.
 Qed.
-
-Lemma closestpair_correct :
-  forall (xs ys : list R) (x y : array float),
-    valid_input xs ys -> repr x xs -> repr y ys ->
-    exists r : N * N, repr (closestpair x y) r /\ closestpair_spec xs ys r.
-Proof. exact closestpair_correct_main. Qed.

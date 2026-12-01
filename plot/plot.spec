@@ -66,16 +66,14 @@ Fixpoint pval (coefficients : list Z) (point : Z) : Z :=
   match coefficients with
   | [] => 0
   | leading :: lower =>
-      leading * point ^ Z.of_nat (List.length lower) + pval
-        lower point
+      leading * point ^ Z.of_nat (List.length lower) + pval lower point
   end.
 
 (** Perform one finite-difference update: add each entry's old successor to it,
     leaving the last entry unchanged. *)
 Fixpoint step (variables : list Z) : list Z :=
   match variables with
-  | current :: ((following :: _) as rest) => (current +
-    following) :: step rest
+  | current :: ((following :: _) as rest) => (current + following) :: step rest
   | _ => variables
   end.
 
@@ -94,8 +92,7 @@ Record valid_input (degree : N)
   vi_len : len coefficients = (degree + 1)%N;
   (* You may assume that |a_i| <= 50 for all i, *)
   vi_coeffs : Forall (fun coefficient => Z.abs coefficient
-    <= 50)
-                coefficients;
+    <= 50) coefficients;
   (* and a_n <> 0. *)
   vi_lead : hd 0 coefficients <> 0;
 }.
@@ -106,7 +103,7 @@ Record valid_input (degree : N)
     The output contains the initial finite differences that generate the polynomial's
     values at every nonnegative integer input. *)
 Definition plot_spec (degree : N) (coefficients : list Z)
-    (output : list Z) : Prop :=
+  (output : list Z) : Prop :=
   len output = (degree + 1)%N /\
   forall point : N, plotted output point = pval coefficients
     (Z.of_N point).
@@ -141,11 +138,10 @@ Program plot : uint -> array sint -> array sint.
     represented inputs, [plot] returns a represented output
     satisfying [plot_spec]. *)
 Specification plot_correct :
-  forall (degree : N) (coefficients : list Z) (degree_int :
-    uint)
+  forall (degree : N) (coefficients : list Z) (degree_int : uint)
          (coefficients_arr : array sint),
   valid_input degree coefficients ->
-    repr degree_int degree ->
+  repr degree_int degree ->
   repr coefficients_arr coefficients ->
   exists output : list Z,
     repr (plot degree_int coefficients_arr) output /\
@@ -160,9 +156,8 @@ Complexity plot_cost for plot.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1)^2 + c2 steps of the cost model on a valid input, n the degree (the finite-difference table), for two constants
     quantified before the inputs, on every valid input. [@requirement plot_time_spec] *)
 Specification plot_time : exists c1 c2 : nat,
-  forall (degree : N) (coefficients : list Z) (degree_int :
-  uint)
-  (coefficients_arr : array sint),
+  forall (degree : N) (coefficients : list Z) (degree_int : uint)
+         (coefficients_arr : array sint),
   valid_input degree coefficients ->
   repr degree_int degree ->
   repr coefficients_arr coefficients ->

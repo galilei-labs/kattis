@@ -66,8 +66,7 @@ Open Scope N_scope.
     dimensions are positive. *)
 Definition cut_ok (sheet_width sheet_length cut : N) : Prop
   :=
-  1 <= cut /\ 2 * cut < sheet_width /\ 2 * cut <
-    sheet_length.
+  1 <= cut /\ 2 * cut < sheet_width /\ 2 * cut < sheet_length.
 
 (** [volume] is the volume of some box foldable from the
     sheet. *)
@@ -80,8 +79,7 @@ Definition box_size (sheet_width sheet_length volume : N) :
 (** [largest_volume], [second_volume], and [third_volume] are the three largest
     distinct box volumes, in decreasing order. *)
 Definition three_largest (sheet_width sheet_length : N)
-    (largest_volume second_volume third_volume : N) : Prop
-      :=
+  (largest_volume second_volume third_volume : N) : Prop :=
   box_size sheet_width sheet_length largest_volume /\
   box_size sheet_width sheet_length second_volume /\
   box_size sheet_width sheet_length third_volume /\
@@ -93,21 +91,18 @@ Definition three_largest (sheet_width sheet_length : N)
 (** [books] lies between [min_books] and [max_books], inclusive, and has the
     specified remainders modulo the three largest distinct box volumes. *)
 Definition consistent (sheet_width sheet_length : N)
-    (left_largest left_second left_third min_books max_books
-      books : N)
-    : Prop :=
+  (left_largest left_second left_third min_books max_books books : N) : Prop :=
   min_books <= books <= max_books /\
   exists largest_volume second_volume third_volume,
-    three_largest sheet_width sheet_length
-      largest_volume second_volume third_volume /\
+    three_largest sheet_width sheet_length largest_volume second_volume
+      third_volume /\
     books mod largest_volume = left_largest /\
     books mod second_volume = left_second /\
     books mod third_volume = left_third.
 
 (** [@inside remainderreminder_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (sheet_width sheet_length : N)
-    (left_largest left_second left_third min_books max_books
-      : N) : Prop := {
+  (left_largest left_second left_third min_books max_books : N) : Prop := {
   (* a <= b, 7 <= a, b <= 100 *)
   vi_ab : sheet_width <= sheet_length;
   vi_a : 7 <= sheet_width <= 100;
@@ -121,9 +116,8 @@ Record valid_input (sheet_width sheet_length : N)
   vi_g : max_books <= 10 ^ 9;
   (* Each problem is guaranteed to have a unique answer. *)
   vi_unique : exists! books,
-    consistent sheet_width sheet_length
-      left_largest left_second left_third min_books
-        max_books books;
+    consistent sheet_width sheet_length left_largest left_second left_third
+      min_books max_books books;
 }.
 
 (** ** Correctness *)
@@ -133,14 +127,11 @@ Record valid_input (sheet_width sheet_length : N)
     congruences defined by the largest distinct box volumes. *)
 Definition remainderreminder_spec
   (sheet_width sheet_length : N)
-  (left_largest left_second left_third min_books max_books :
-    N)
-  (output : N)
-  : Prop :=
+  (left_largest left_second left_third min_books max_books : N)
+  (output : N) : Prop :=
   forall books,
-    consistent sheet_width sheet_length
-      left_largest left_second left_third min_books
-        max_books books <->
+    consistent sheet_width sheet_length left_largest left_second left_third
+      min_books max_books books <->
     books = output.
 
 (** ** Complexity *)
@@ -163,8 +154,7 @@ Definition remainderreminder_time_spec (c1 c2 n_sheet_width n_sheet_length steps
     - Input [max_books]: Inclusive upper bound for the unknown integer.
     - Output [output]: The output is the unique integer within the given bounds satisfying the three congruences defined by the largest distinct box volumes. *)
 Program remainderreminder :
-  uint -> uint -> uint -> uint -> uint -> uint -> uint ->
-    uint.
+  uint -> uint -> uint -> uint -> uint -> uint -> uint -> uint.
 
 (** [@example remainderreminder]
     - Sample: 1
@@ -186,29 +176,24 @@ Program remainderreminder :
     [remainderreminder_spec]. *)
 Specification remainderreminder_correct :
   forall (sheet_width sheet_length : N)
-         (left_largest left_second left_third min_books
-           max_books : N)
+         (left_largest left_second left_third min_books max_books : N)
          (sheet_width_int sheet_length_int : uint)
-         (left_largest_int left_second_int left_third_int :
-           uint)
+         (left_largest_int left_second_int left_third_int : uint)
          (min_books_int max_books_int : uint),
-  valid_input sheet_width sheet_length
-    left_largest left_second left_third min_books max_books
-      ->
-  repr sheet_width_int sheet_width -> repr sheet_length_int
-    sheet_length ->
-  repr left_largest_int left_largest -> repr left_second_int
-    left_second ->
+  valid_input sheet_width sheet_length left_largest left_second left_third
+    min_books max_books ->
+  repr sheet_width_int sheet_width ->
+  repr sheet_length_int sheet_length ->
+  repr left_largest_int left_largest ->
+  repr left_second_int left_second ->
   repr left_third_int left_third ->
-  repr min_books_int min_books -> repr max_books_int
-    max_books ->
+  repr min_books_int min_books ->
+  repr max_books_int max_books ->
   exists output : N,
-    repr (remainderreminder sheet_width_int sheet_length_int
-            left_largest_int left_second_int left_third_int
-            min_books_int max_books_int) output /\
-    remainderreminder_spec sheet_width sheet_length
-      left_largest left_second left_third min_books
-        max_books output.
+    repr (remainderreminder sheet_width_int sheet_length_int left_largest_int
+      left_second_int left_third_int min_books_int max_books_int) output /\
+    remainderreminder_spec sheet_width sheet_length left_largest left_second
+      left_third min_books max_books output.
 
 (** ** Complexity *)
 
@@ -220,22 +205,19 @@ Complexity remainderreminder_cost for remainderreminder.
     quantified before the inputs, on every valid input. [@requirement remainderreminder_time_spec] *)
 Specification remainderreminder_time : exists c1 c2 : nat,
   forall (sheet_width sheet_length : N)
-  (left_largest left_second left_third min_books
-  max_books : N)
-  (sheet_width_int sheet_length_int : uint)
-  (left_largest_int left_second_int left_third_int :
-  uint)
-  (min_books_int max_books_int : uint),
-  valid_input sheet_width sheet_length
-  left_largest left_second left_third min_books max_books
-  ->
-  repr sheet_width_int sheet_width -> repr sheet_length_int
-  sheet_length ->
-  repr left_largest_int left_largest -> repr left_second_int
-  left_second ->
+         (left_largest left_second left_third min_books max_books : N)
+         (sheet_width_int sheet_length_int : uint)
+         (left_largest_int left_second_int left_third_int : uint)
+         (min_books_int max_books_int : uint),
+  valid_input sheet_width sheet_length left_largest left_second left_third
+    min_books max_books ->
+  repr sheet_width_int sheet_width ->
+  repr sheet_length_int sheet_length ->
+  repr left_largest_int left_largest ->
+  repr left_second_int left_second ->
   repr left_third_int left_third ->
-  repr min_books_int min_books -> repr max_books_int
-  max_books ->
+  repr min_books_int min_books ->
+  repr max_books_int max_books ->
   remainderreminder_time_spec c1 c2 (size sheet_width_int) (size sheet_length_int) (cost7 remainderreminder_cost sheet_width_int sheet_length_int left_largest_int left_second_int left_third_int min_books_int max_books_int).
 
 (** [@hide] The permitted kernel primitives and their

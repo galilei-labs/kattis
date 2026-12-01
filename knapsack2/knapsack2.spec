@@ -65,8 +65,7 @@ Fixpoint total_size (item_sizes : list N)
   (items : list N) : N :=
   match items with
   | [] => 0
-  | item :: rest => get_list_N item_sizes item + total_size
-    item_sizes rest
+  | item :: rest => get_list_N item_sizes item + total_size item_sizes rest
   end.
 
 (** Some bag of items has total size exactly [knapsack_size]. *)
@@ -83,8 +82,7 @@ Record valid_input (knapsack_size : N)
   (* 1 <= k <= 10^18 *)
   vi_size : 1 <= knapsack_size <= 10 ^ 18;
   (* 1 <= g_i <= 10^3 *)
-  vi_item_sizes : Forall (fun item_size => 1 <= item_size <=
-    1000) item_sizes;
+  vi_item_sizes : Forall (fun item_size => 1 <= item_size <= 1000) item_sizes;
 }.
 
 (** ** Correctness *)
@@ -93,8 +91,7 @@ Record valid_input (knapsack_size : N)
     The output is true exactly when the target size is a nonnegative integer combination
     of the available item sizes. *)
 Definition fillable_spec (knapsack_size : N)
-  (item_sizes : list N)
-    (output : bool) : Prop :=
+  (item_sizes : list N) (output : bool) : Prop :=
   output = true <-> exact_filling item_sizes knapsack_size.
 
 (** ** Complexity *)
@@ -125,15 +122,13 @@ Program fillable : uint -> array uint -> bool.
     valid represented inputs, [fillable] returns a represented
     output satisfying [fillable_spec]. *)
 Specification fillable_correct :
-  forall (knapsack_size : N) (item_sizes : list N)
-         (knapsack_size_int : uint) (item_sizes_arr : array
-           uint),
+  forall (knapsack_size : N) (item_sizes : list N) (knapsack_size_int : uint)
+         (item_sizes_arr : array uint),
   valid_input knapsack_size item_sizes ->
   repr knapsack_size_int knapsack_size ->
-    repr item_sizes_arr item_sizes ->
+  repr item_sizes_arr item_sizes ->
   exists output : bool,
-    repr (fillable knapsack_size_int item_sizes_arr) output
-      /\
+    repr (fillable knapsack_size_int item_sizes_arr) output /\
     fillable_spec knapsack_size item_sizes output.
 
 (** ** Complexity *)
@@ -145,9 +140,8 @@ Complexity fillable_cost for fillable.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (G + 1) + c2 steps of the cost model on a valid input, n the number of item sizes and G the largest of them ([max_size]; the residue-class closure costs the smallest size per item, plus a gcd), for two constants
     quantified before the inputs, on every valid input. [@requirement fillable_time_spec] *)
 Specification fillable_time : exists c1 c2 : nat,
-  forall (knapsack_size : N) (item_sizes : list N)
-  (knapsack_size_int : uint) (item_sizes_arr : array
-  uint),
+  forall (knapsack_size : N) (item_sizes : list N) (knapsack_size_int : uint)
+         (item_sizes_arr : array uint),
   valid_input knapsack_size item_sizes ->
   repr knapsack_size_int knapsack_size ->
   repr item_sizes_arr item_sizes ->

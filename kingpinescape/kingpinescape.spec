@@ -37,21 +37,20 @@ Output:
 
 (** ** [@hide] Environment *)
 (* @function        kingpin_escape
-   @signature       uint -> uint -> array uint -> array uint -> array uint * array uint
-   @math_signature  N -> N -> list N -> list N -> list N * list N
-   @summary         [kingpin_escape hideout_count headquarters first_ends
-                    second_ends] takes a tree on hideouts
-                    0..hideout_count-1, given as its hideout_count-1
-                    passageways (first_ends_k, second_ends_k), and the
+   @signature       uint -> uint -> array (uint * uint) -> array uint * array uint
+   @math_signature  N -> N -> list (N * N) -> list N * list N
+   @summary         [kingpin_escape hideout_count headquarters edges] takes a tree on hideouts
+                    numbered from zero, given as a list of
+                    passageway pairs, and the
                     headquarters.  It returns new passageways, as two
                     parallel lists, such that after adding them every
                     hideout still reaches the headquarters when any one
                     passageway is blocked, and no smaller set of new
                     passageways does so.
-                    It runs in at most c1 * (n + e + 1) + c2 steps of the
-                    cost model on a valid input, n the number of hideouts
-                    and e of passageways (one depth-first traversal and the
-                    leaf pairing), for two constants c1, c2.
+                    It runs in at most $c_1 (n + e + 1) + c_2$ steps of the
+                    cost model on a valid input, $n$ the number of hideouts
+                    and $e$ of passageways (one depth-first traversal and the
+                    leaf pairing), for two constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
@@ -75,8 +74,7 @@ Definition passageways
 (** An undirected passageway in [network] joins [hideout] and [hideout']. *)
 Definition joined (network : list (N * N))
   (hideout hideout' : N) : Prop :=
-  In (hideout, hideout') network \/ In (hideout', hideout)
-    network.
+  In (hideout, hideout') network \/ In (hideout', hideout) network.
 
 (** Every consecutive pair in [hideouts] is joined by a passageway in [network]. *)
 Fixpoint linked (network : list (N * N))
@@ -90,8 +88,7 @@ Fixpoint linked (network : list (N * N))
 (** [hideouts] is a simple route in [network] from [origin] to [destination], with
     no repeated hideout. *)
 Definition route (network : list (N * N))
-  (origin destination : N)
-    (hideouts : list N) : Prop :=
+  (origin destination : N) (hideouts : list N) : Prop :=
   NoDup hideouts /\ linked network hideouts /\
   hd_error hideouts = Some origin /\ hd_error (rev hideouts)
     = Some destination.
@@ -99,8 +96,7 @@ Definition route (network : list (N * N))
 (** Some simple route in [network] leads from [origin] to [destination]. *)
 Definition reaches (network : list (N * N))
   (origin destination : N) : Prop :=
-  exists hideouts, route network origin destination
-    hideouts.
+  exists hideouts, route network origin destination hideouts.
 
 (** From every hideout to every other hideout there is precisely one
     route. *)
@@ -108,8 +104,7 @@ Definition is_tree (hideout_count : N)
   (network : list (N * N)) : Prop :=
   forall origin destination, origin < hideout_count ->
     destination < hideout_count ->
-    exists! hideouts, route network origin destination
-      hideouts.
+    exists! hideouts, route network origin destination hideouts.
 
 (** Remove the passageway at zero-based index [k] from [network]. *)
 Definition block (network : list (N * N))
@@ -119,8 +114,7 @@ Definition block (network : list (N * N))
 (** Whenever at most one passageway of network is blocked, every hideout
     still reaches the headquarters. *)
 Definition safe (hideout_count headquarters : N)
-  (network : list (N * N))
-    : Prop :=
+  (network : list (N * N)) : Prop :=
   (forall hideout, hideout < hideout_count ->
      reaches network hideout headquarters) /\
   (forall k hideout, (k < List.length network)%nat ->
@@ -130,61 +124,38 @@ Definition safe (hideout_count headquarters : N)
 (** Both ends of every passageway of additions are hideouts. *)
 Definition in_range (hideout_count : N)
   (additions : list (N * N)) : Prop :=
-  forall hideout hideout', In (hideout, hideout') additions
-    ->
+  forall hideout hideout', In (hideout, hideout') additions ->
     hideout < hideout_count /\ hideout' < hideout_count.
 
-(** [@inside kingpin_escape_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
+(** [@inside kingpin_escape_correct] Bounds and the requirement that the original network is a tree. *)
 Record valid_input (hideout_count headquarters : N)
-    (first_ends second_ends : list N) : Prop := {
-  (* 2 <= n <= 10^5, the number of hideouts *)
+  (edges : list (N * N)) : Prop := {
   vi_n : 2 <= hideout_count <= 10 ^ 5;
-  (* 0 <= h < n, the location of your headquarters *)
   vi_h : headquarters < hideout_count;
-  (* then follow n - 1 lines, each with two integers a, b *)
-  vi_ea_len : len first_ends = hideout_count - 1;
-  vi_eb_len : len second_ends = hideout_count - 1;
-  (* 0 <= a, b < n *)
-  vi_ea : Forall (fun hideout => hideout < hideout_count)
-    first_ends;
-  vi_eb : Forall (fun hideout => hideout < hideout_count)
-    second_ends;
-  (* from every hideout to every other hideout there is
-     precisely one route through the network *)
-  vi_tree : is_tree hideout_count (passageways first_ends
-    second_ends);
+  vi_edges : len edges = hideout_count - 1;
+  vi_endpoints : in_range hideout_count edges;
+  vi_tree : is_tree hideout_count edges;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output adds as few passageways as possible while ensuring that every
-    hideout can reach headquarters when any one passageway is blocked. *)
-Definition kingpin_escape_spec
-  (hideout_count headquarters : N)
-    (first_ends second_ends : list N) (output : list N *
-      list N)
-  : Prop :=
-  match output with
-  | (added_firsts, added_seconds) =>
-      len added_firsts = len added_seconds /\
-      in_range hideout_count (passageways added_firsts
-        added_seconds) /\
-      safe hideout_count headquarters
-        (passageways first_ends second_ends ++
-         passageways added_firsts added_seconds) /\
-      (forall additions, in_range hideout_count additions ->
-         safe hideout_count headquarters
-           (passageways first_ends second_ends ++ additions)
-             ->
-         len added_firsts <= len additions)
-  end.
+(** [@requirement] Add the fewest passageways that keep every hideout connected
+    to headquarters when any one passageway is blocked. *)
+Definition kingpin_escape_spec (hideout_count headquarters : N)
+  (edges : list (N * N)) (output : list N * list N) : Prop :=
+  let '(firsts, seconds) := output in
+  let additions := passageways firsts seconds in
+  len firsts = len seconds /\
+  in_range hideout_count additions /\
+  safe hideout_count headquarters (edges ++ additions) /\
+  forall other, in_range hideout_count other ->
+    safe hideout_count headquarters (edges ++ other) -> len firsts <= len other.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O(V+E+1)$ steps, where $V$ is the hideout count and $E$ the number of connections. *)
-Definition kingpin_escape_time_spec (c1 c2 n_hideout_count n_first_ends steps : nat) : Prop :=
-  (steps <= c1 * (n_hideout_count + n_first_ends + 1) + c2)%nat.
+Definition kingpin_escape_time_spec (c1 c2 n_hideout_count n_edges steps : nat) : Prop :=
+  (steps <= c1 * (n_hideout_count + n_edges + 1) + c2)%nat.
 
 (** ** Interface *)
 
@@ -192,19 +163,16 @@ Definition kingpin_escape_time_spec (c1 c2 n_hideout_count n_first_ends steps : 
     headquarters when any one passageway is blocked.
     - Input [hideout_count]: Number of hideouts, numbered from zero.
     - Input [headquarters]: Hideout containing the safe headquarters.
-    - Input [first_ends]: First hideout of each original passageway.
-    - Input [second_ends]: Second hideout of each corresponding passageway.
+    - Input [edges]: Original passageways as [(u, v)] pairs of endpoint hideouts.
     - Output [output]: Two parallel arrays of endpoint hideouts describing a minimum-size collection of new passageways. *)
 Program kingpin_escape :
-  uint -> uint -> array uint -> array uint ->
-    array uint * array uint.
+  uint -> uint -> array (uint * uint) -> array uint * array uint.
 
 (** [@example kingpin_escape]
     - Sample: 1
     - Input [hideout_count]: 4
     - Input [headquarters]: 0
-    - Input [first_ends]: [0; 0; 0]
-    - Input [second_ends]: [1; 2; 3]
+    - Input [edges]: [(0, 1); (0, 2); (0, 3)]%N
     - Output [output]: ([3; 3], [2; 1])
 *)
 
@@ -214,23 +182,11 @@ Program kingpin_escape :
     statement] On valid represented inputs, [kingpin_escape] returns
     a represented output satisfying [kingpin_escape_spec]. *)
 Specification kingpin_escape_correct :
-  forall (hideout_count headquarters : N) (first_ends
-    second_ends : list N)
-         (hideout_count_int headquarters_int : uint)
-         (first_ends_arr second_ends_arr : array uint),
-  valid_input hideout_count headquarters first_ends
-    second_ends ->
-  repr hideout_count_int hideout_count ->
-  repr headquarters_int headquarters ->
-  repr first_ends_arr first_ends ->
-    repr second_ends_arr second_ends ->
+  forall (n h : N) (edges : list (N * N))
+         (xn xh : uint) (xe : array (uint * uint)),
+  valid_input n h edges -> repr xn n -> repr xh h -> repr xe edges ->
   exists output : list N * list N,
-    repr (kingpin_escape hideout_count_int headquarters_int
-      first_ends_arr
-            second_ends_arr) output /\
-    kingpin_escape_spec hideout_count headquarters
-      first_ends second_ends
-      output.
+    repr (kingpin_escape xn xh xe) output /\ kingpin_escape_spec n h edges output.
 
 (** ** Complexity *)
 
@@ -238,20 +194,14 @@ Specification kingpin_escape_correct :
     recomputes it and compares) ... *)
 Complexity kingpin_escape_cost for kingpin_escape.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + e + 1) + c2 steps of the cost model on a valid input, n the number of hideouts and e of passageways (one depth-first traversal and the leaf pairing), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + e + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of hideouts and $e$ of passageways (one depth-first traversal and the leaf pairing), for two constants
     quantified before the inputs, on every valid input. [@requirement kingpin_escape_time_spec] *)
 Specification kingpin_escape_time : exists c1 c2 : nat,
-  forall (hideout_count headquarters : N) (first_ends
-  second_ends : list N)
-  (hideout_count_int headquarters_int : uint)
-  (first_ends_arr second_ends_arr : array uint),
-  valid_input hideout_count headquarters first_ends
-  second_ends ->
-  repr hideout_count_int hideout_count ->
-  repr headquarters_int headquarters ->
-  repr first_ends_arr first_ends ->
-  repr second_ends_arr second_ends ->
-  kingpin_escape_time_spec c1 c2 (size hideout_count_int) (size first_ends_arr) (cost4 kingpin_escape_cost hideout_count_int headquarters_int first_ends_arr second_ends_arr).
+  forall (n h : N) (edges : list (N * N))
+         (xn xh : uint)
+         (xe : array (uint * uint)),
+  valid_input n h edges -> repr xn n -> repr xh h -> repr xe edges ->
+  kingpin_escape_time_spec c1 c2 (size xn) (size xe) (cost3 kingpin_escape_cost xn xh xe).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

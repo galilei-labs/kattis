@@ -53,16 +53,19 @@ pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
 
 // Rocq: Bank.bank_implem.take_left
 // Variant: uncurried
-pub fn take_left(cash: Array<Int63>, src: Array<Int63>, mid: Int63, hi: Int63, i: Int63, j: Int63) -> bool {
+pub fn take_left(cash: Array<(Int63, Int63)>, src: Array<Int63>, mid: Int63, hi: Int63, i: Int63, j: Int63) -> bool {
   if i < mid {
     if j < hi {
       let tmp = src.get_cloned(j);
-      let tmp_1 = cash.get_cloned(tmp);
-      let tmp_2 = src.get_cloned(i);
+      let cash_ref = &cash;
+      let tmp_1 = cash_ref.get_cloned(tmp);
+      let tmp_2 = fst::<Int63, Int63>(tmp_1);
+      let tmp_3 = src.get_cloned(i);
       std::mem::drop(src);
-      let tmp_3 = cash.get_cloned(tmp_2);
+      let cash_ref_1 = &cash;
+      let tmp_4 = cash_ref_1.get_cloned(tmp_3);
       std::mem::drop(cash);
-      tmp_1 <= tmp_3
+      tmp_2 <= fst::<Int63, Int63>(tmp_4)
     } else {
       std::mem::drop(cash);
       std::mem::drop(src);
@@ -77,13 +80,13 @@ pub fn take_left(cash: Array<Int63>, src: Array<Int63>, mid: Int63, hi: Int63, i
 
 // Rocq: Bank.bank_implem.merge_loop
 // Variant: uncurried
-pub fn merge_loop_1(cash: Array<Int63>, src: Array<Int63>, mid: Int63, hi: Int63, i: Int63, j: Int63, k: Int63, dst: Array<Int63>) -> Array<Int63> {
+pub fn merge_loop_1(cash: Array<(Int63, Int63)>, src: Array<Int63>, mid: Int63, hi: Int63, i: Int63, j: Int63, k: Int63, dst: Array<Int63>) -> Array<Int63> {
   merge_loop(cash, src, mid, hi, i, j, k, dst, ())
 }
 
 // Rocq: Bank.bank_implem.merge_loop (local: merge_loop)
 // Variant: uncurried, lifted
-pub fn merge_loop(cash: Array<Int63>, src: Array<Int63>, mid: Int63, hi: Int63, i: Int63, j: Int63, k: Int63, dst: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn merge_loop(cash: Array<(Int63, Int63)>, src: Array<Int63>, mid: Int63, hi: Int63, i: Int63, j: Int63, k: Int63, dst: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = k < hi;
   match bdec(tmp) {
     sumbool::left => {
@@ -134,13 +137,13 @@ pub fn copy_loop(src: Array<Int63>, hi: Int63, k: Int63, dst: Array<Int63>, _H: 
 
 // Rocq: Bank.bank_implem.msort
 // Variant: uncurried
-pub fn msort_1(cash: Array<Int63>, a_1: Array<Int63>, b_1: Array<Int63>, lo: Int63, len: Int63) -> (Array<Int63>, Array<Int63>) {
+pub fn msort_1(cash: Array<(Int63, Int63)>, a_1: Array<Int63>, b_1: Array<Int63>, lo: Int63, len: Int63) -> (Array<Int63>, Array<Int63>) {
   msort(cash, a_1, b_1, lo, len, ())
 }
 
 // Rocq: Bank.bank_implem.msort (local: msort)
 // Variant: uncurried, lifted
-pub fn msort(cash: Array<Int63>, a_1: Array<Int63>, b_1: Array<Int63>, lo: Int63, len: Int63, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn msort(cash: Array<(Int63, Int63)>, a_1: Array<Int63>, b_1: Array<Int63>, lo: Int63, len: Int63, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = int63!(1) < len;
   match bdec(tmp) {
     sumbool::left => {
@@ -178,6 +181,13 @@ pub fn msort(cash: Array<Int63>, a_1: Array<Int63>, b_1: Array<Int63>, lo: Int63
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Bank.bank_implem.find
 // Variant: uncurried
 pub fn find_1(a_1: Array<Int63>, x: Int63) -> (Array<Int63>, Int63) {
@@ -206,18 +216,21 @@ pub fn find(a_1: Array<Int63>, x: Int63, _H: ()) -> (Array<Int63>, Int63) {
 
 // Rocq: Bank.bank_implem.greedy_loop
 // Variant: uncurried
-pub fn greedy_loop_1(cash: Array<Int63>, dl: Array<Int63>, perm: Array<Int63>, n: Int63, L: Int63, j: Int63, uf: Array<Int63>, tot: Int63) -> Int63 {
-  greedy_loop(cash, dl, perm, n, L, j, uf, tot, ())
+pub fn greedy_loop_1(cash: Array<(Int63, Int63)>, perm: Array<Int63>, n: Int63, L: Int63, j: Int63, uf: Array<Int63>, tot: Int63) -> Int63 {
+  greedy_loop(cash, perm, n, L, j, uf, tot, ())
 }
 
 // Rocq: Bank.bank_implem.greedy_loop (local: greedy_loop)
 // Variant: uncurried, lifted
-pub fn greedy_loop(cash: Array<Int63>, dl: Array<Int63>, perm: Array<Int63>, n: Int63, L: Int63, j: Int63, uf: Array<Int63>, tot: Int63, _H: ()) -> Int63 {
+pub fn greedy_loop(cash: Array<(Int63, Int63)>, perm: Array<Int63>, n: Int63, L: Int63, j: Int63, uf: Array<Int63>, tot: Int63, _H: ()) -> Int63 {
   let tmp = j < n;
   match bdec(tmp) {
     sumbool::left => {
       let i = perm.get_cloned(j);
-      let d = dl.get_cloned(i);
+      let cash_ref = &cash;
+      let customer = cash_ref.get_cloned(i);
+      let customer_clone = Clone::clone(&customer);
+      let d = snd::<Int63, Int63>(customer_clone);
       let c = if d < L {
         d + int63!(1)
       } else {
@@ -225,22 +238,20 @@ pub fn greedy_loop(cash: Array<Int63>, dl: Array<Int63>, perm: Array<Int63>, n: 
       };
       let tmp_1 = find_1(uf, c);
       match tmp_1 {
-        (v55, v57) => {
-          if v57 == int63!(0) {
-            greedy_loop(cash, dl, perm, n, L, j + int63!(1), v55, tot, ())
+        (v59, v61) => {
+          if v61 == int63!(0) {
+            std::mem::drop(customer);
+            greedy_loop(cash, perm, n, L, j + int63!(1), v59, tot, ())
           } else {
             let tmp_2 = j + int63!(1);
-            let tmp_3 = v57 - int63!(1);
-            let tmp_4 = v55.set(v57, tmp_3);
-            let tmp_5 = cash.get_cloned(i);
-            greedy_loop(cash, dl, perm, n, L, tmp_2, tmp_4, tot + tmp_5, ())
+            let tmp_3 = v61 - int63!(1);
+            greedy_loop(cash, perm, n, L, tmp_2, v59.set(v61, tmp_3), tot + fst::<Int63, Int63>(customer), ())
           }
         },
       }
     },
     sumbool::right => {
       std::mem::drop(cash);
-      std::mem::drop(dl);
       std::mem::drop(perm);
       std::mem::drop(uf);
       tot
@@ -250,7 +261,7 @@ pub fn greedy_loop(cash: Array<Int63>, dl: Array<Int63>, perm: Array<Int63>, n: 
 
 // Rocq: Bank.bank_implem.bank_impl
 // Variant: uncurried
-pub fn bank_impl(t: Int63, cash: Array<Int63>, dl: Array<Int63>) -> Int63 {
+pub fn bank_impl(t: Int63, cash: Array<(Int63, Int63)>) -> Int63 {
   let n = cash.length();
   let tmp = Array::<Int63>::make(n, int63!(0));
   let p0 = init_loop_1(n, int63!(0), tmp);
@@ -263,5 +274,5 @@ pub fn bank_impl(t: Int63, cash: Array<Int63>, dl: Array<Int63>) -> Int63 {
     n
   };
   let uf = init_loop_1(L + int63!(1), int63!(0), Array::<Int63>::make(L + int63!(1), int63!(0)));
-  greedy_loop_1(cash, dl, p, n, L, int63!(0), uf, int63!(0))
+  greedy_loop_1(cash, p, n, L, int63!(0), uf, int63!(0))
 }

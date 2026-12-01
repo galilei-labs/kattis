@@ -64,7 +64,7 @@
      in [30, 60] explaining the deliveries (v = 60 len / (len + x)), and
      the duration of a route is its length plus the x of its roads
      (dur_gen, possible_iff); the LP is bounded and feasible
-     (vi_consistent); so D_q + min is the least possible duration and
+     (vc_consistent); so D_q + min is the least column_possible duration and
      D_q - min(-cost) the greatest (query_sem); q2f is within 2^-35
      (q2f_spec, through ReprFloat).
    - P_MF: the answer array, cell by cell. *)
@@ -82,6 +82,86 @@ Ltac sia := zify; Z.to_euclidean_division_equations; lia.
 (* ================================================================== *)
 Section P_B.
 Open Scope uint63_scope.
+
+Local Open Scope N_scope.
+(** The road speeds reproduce every observed delivery duration in [past_minutes]. *)
+Definition column_matches_deliveries distances
+    (past_sources past_destinations past_minutes : list N)
+      speed : Prop :=
+  forall k, k < len past_sources ->
+    trip_takes distances speed (get_list_N past_sources k)
+      (get_list_N past_destinations k)
+      (IZR (Z.of_N (get_list_N past_minutes k))).
+
+(** Some road speeds satisfying the limits and all observed deliveries give the
+    queried journey duration [minutes]. *)
+Definition column_possible distances past_sources past_destinations
+  past_minutes
+    source destination (minutes : R) : Prop :=
+  exists speed, speeds_ok distances speed /\
+    column_matches_deliveries distances past_sources
+      past_destinations
+      past_minutes speed /\
+    trip_takes distances speed source destination minutes.
+
+(** [minutes] is an attainable journey duration, and no consistent choice of road
+    speeds gives a smaller duration. *)
+Definition column_least_possible distances past_sources
+  past_destinations
+    past_minutes source destination (minutes : R) : Prop :=
+  column_possible distances past_sources past_destinations
+    past_minutes
+    source destination minutes /\
+  forall minutes', column_possible distances past_sources
+    past_destinations
+    past_minutes source destination minutes' -> (minutes <=
+      minutes')%R.
+
+(** [minutes] is an attainable journey duration, and no consistent choice of road
+    speeds gives a larger duration. *)
+Definition column_greatest_possible distances past_sources
+  past_destinations
+    past_minutes source destination (minutes : R) : Prop :=
+  column_possible distances past_sources past_destinations
+    past_minutes
+    source destination minutes /\
+  forall minutes', column_possible distances past_sources
+    past_destinations
+    past_minutes source destination minutes' -> (minutes' <=
+      minutes)%R.
+
+(** ** Correctness *)
+
+Definition roadtimes_columns_spec
+  (distances : list (list Z))
+  (past_sources past_destinations past_minutes : list N)
+  (query_sources query_destinations : list N)
+  (output : list (R * R))
+  : Prop :=
+  len output = len query_sources /\
+  forall j, j < len query_sources ->
+    exists least greatest,
+      column_least_possible distances past_sources
+        past_destinations past_minutes
+        (get_list_N query_sources j) (get_list_N
+          query_destinations j)
+        least /\
+      column_greatest_possible distances past_sources
+        past_destinations
+        past_minutes
+        (get_list_N query_sources j) (get_list_N
+          query_destinations j)
+        greatest /\
+      close (fst (nth (N.to_nat j) output (0, 0)%R)) least
+        /\
+      close (snd (nth (N.to_nat j) output (0, 0)%R))
+        greatest.
+
+Definition obs_source (l : list (observation N)) := map observation_source l.
+Definition obs_target (l : list (observation N)) := map observation_destination l.
+Definition obs_minutes (l : list (observation N)) := map observed_minutes l.
+Local Close Scope N_scope.
+
 
 
 (* ------------------------------------------------------------------ *)
@@ -2505,21 +2585,29 @@ Definition bound_rows (E w N : int) (W P : array int) (T : array Q) : array Q :=
      let T := T.[e * w + (E + e) <- 1%Q] in
      T.[e * w + N <- if isroad u then inject_Z (zofs u) else 0%Q]) T.
 
-Definition deliv_row (n E w N : int) (D X I : array int) (rs rd rt : array int) (k : int)
+Definition obs_array := array (observation uint).
+Definition query_array := array (uint * uint).
+Definition os (a : obs_array) i : uint := observation_source a.[i].
+Definition od (a : obs_array) i : uint := observation_destination a.[i].
+Definition ot (a : obs_array) i : uint := observed_minutes a.[i].
+Definition qs_at (a : query_array) i : uint := fst a.[i].
+Definition qd_at (a : query_array) i : uint := snd a.[i].
+
+Definition deliv_row (n E w N : int) (D X I : array int) (xo : obs_array) (k : int)
     (T : array Q) : array Q :=
-  let s := rs.[k] in let d := rd.[k] in
+  let s := (os xo (k)) in let d := (od xo (k)) in
   let cnt := route_cnt n E D X I s d in
-  let b := (zofi rt.[k] - zofi D.[s * n + d])%Z in
+  let b := (zofi (ot xo (k)) - zofi D.[s * n + d])%Z in
   let i := E + k in
   let T := forl 0 E (fun e T =>
      T.[i * w + e <- inject_Z (if Z.ltb b 0 then (- zofi cnt.[e])%Z else zofi cnt.[e])]) T in
   let T := T.[i * w + (E + E + k) <- 1%Q] in
   T.[i * w + N <- inject_Z (Z.abs b)].
 
-Definition build_T (n E R : int) (W D X I P : array int) (rs rd rt : array int) : array Q :=
+Definition build_T (n E R : int) (W D X I P : array int) (xo : obs_array) : array Q :=
   let m := E + R in let w := E + m + 1 in let N := E + m in
   let T := bound_rows E w N W P (PArray.make (m * w) 0%Q) in
-  forl 0 R (fun k T => deliv_row n E w N D X I rs rd rt k T) T.
+  forl 0 R (fun k T => deliv_row n E w N D X I xo k T) T.
 
 Definition guard (E R : int) : bool :=
   (1 <=? E + R) && (E <=? 2048) && (R <=? 2048) && ((E + R) * (E + (E + R) + 1) <=? 4194303).
@@ -2541,7 +2629,7 @@ Section P_BLD.
 Open Scope uint63_scope.
 
 Section Build.
-Variables (n E RR : int) (W D X I P : array int) (rs rd rt : array int).
+Variables (n E RR : int) (W D X I P : array int) (xo : obs_array).
 Hypothesis Hg : guard E RR = true.
 
 Local Notation m := (E + RR).
@@ -2625,8 +2713,8 @@ Proof.
     + simpl. destruct (Z.ltb_spec r (to_Z e)); destruct (Z.ltb_spec r (to_Z e + 1)); try reflexivity; lia.
 Qed.
 
-Definition cntk (k : Z) : array int := route_cnt n E D X I rs.[of_Z k] rd.[of_Z k].
-Definition bk (k : Z) : Z := (zofi rt.[of_Z k] - zofi D.[rs.[of_Z k] * n + rd.[of_Z k]])%Z.
+Definition cntk (k : Z) : array int := route_cnt n E D X I (os xo (of_Z k)) (od xo (of_Z k)).
+Definition bk (k : Z) : Z := (zofi (ot xo (of_Z k)) - zofi D.[(os xo (of_Z k)) * n + (od xo (of_Z k))])%Z.
 Definition delivf (k j : Z) : R :=
   if Z.ltb j (to_Z E) then
     IZR (if Z.ltb (bk k) 0 then (- zofi (cntk k).[of_Z j])%Z else zofi (cntk k).[of_Z j])
@@ -2637,7 +2725,7 @@ Definition T0f (r j : Z) : R :=
   if Z.ltb r (to_Z E) then boundf r j else delivf (r - to_Z E) j.
 
 Lemma build_spec :
-  let T := build_T n E RR W D X I P rs rd rt in
+  let T := build_T n E RR W D X I P xo in
   to_Z (PArray.length T) = (to_Z m * to_Z w)%Z /\
   forall r j, IR w m r j -> cellZ T w r j = T0f r j.
 Proof.
@@ -2661,8 +2749,8 @@ Proof.
     assert (IRi : forall j0 : int, (to_Z j0 < zw)%Z -> IR w m (to_Z (E + k)) (to_Z j0)).
     { intros j0 Hj0. pose proof (to_Z_bounded j0). unfold IR. fold zm zw. rewrite Eik. lia. }
     unfold deliv_row. cbv zeta.
-    set (cnt := route_cnt n E D X I rs.[k] rd.[k]).
-    set (b := (zofi rt.[k] - zofi D.[rs.[k] * n + rd.[k]])%Z).
+    set (cnt := route_cnt n E D X I (os xo (k)) (od xo (k))).
+    set (b := (zofi (ot xo (k)) - zofi D.[(os xo (k)) * n + (od xo (k))])%Z).
     (* the inner loop over the x columns *)
     pose (Jv := fun ez (T' : array Q) => to_Z (PArray.length T') = (to_Z m * to_Z w)%Z /\
        forall r j, IR w m r j -> cellZ T' w r j =
@@ -2726,12 +2814,12 @@ Proof.
     + rewrite gsoZI by (rewrite to_Z_of_Z_small by (rewrite wB_val in *; lia); lia). apply Pk. lia.
 Qed.
 
-Lemma build_ok : P1ok (build_T n E RR W D X I P rs rd rt) (E + RR) E (E + E).
+Lemma build_ok : P1ok (build_T n E RR W D X I P xo) (E + RR) E (E + E).
 Proof.
   pose proof guard_facts as G. pose proof sz_facts as S.
   pose proof m_val as Em. pose proof w_val' as Ew. pose proof N_val' as EN.
   destruct build_spec as [HL PT].
-  set (T := build_T n E RR W D X I P rs rd rt) in *.
+  set (T := build_T n E RR W D X I P xo) in *.
   assert (Hunit : unit0 (Z.to_nat (to_Z (E + RR))) (Z.to_nat (to_Z E)) (cell T (E + (E + RR) + 1))).
   { intros r i Hr Hi. unfold cell. rewrite PT by (unfold IR; lia).
     unfold T0f, boundf, delivf, delta. rewrite Nat2Z.inj_add, !Z2Nat.id by (pose proof (to_Z_bounded E); lia).
@@ -3528,13 +3616,49 @@ End Walk.
 End P_WK.
 
 (* ================================================================== *)
+Local Open Scope N_scope.
+Lemma index_row {A : Type} (rows : list A) k : k < len rows -> exists row, nth_error rows (N.to_nat k) = Some row.
+Proof.
+  intro K. destruct (nth_error rows (N.to_nat k)) as [row|] eqn:E; [eauto|].
+  exfalso. apply nth_error_None in E. apply (proj2 (Nat.nlt_ge _ _) E).
+  apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id. exact (proj1 (N2Z.inj_lt _ _) K).
+Qed.
+Lemma field_at_index {A : Type} (f : A -> N) rows k row : nth_error rows (N.to_nat k) = Some row ->
+  get_list_N (map f rows) k = f row.
+Proof. intro E. unfold get_list_N. apply nth_error_nth. rewrite nth_error_map. setoid_rewrite E. reflexivity. Qed.
+Lemma obs_count obs : len (obs_source obs) = len obs.
+Proof. unfold len, obs_source. now rewrite length_map. Qed.
+Lemma query_count (qs : list (N * N)) : len (map fst qs) = len qs.
+Proof. unfold len. now rewrite length_map. Qed.
+Lemma delivery_fields dist obs speed : column_matches_deliveries dist (obs_source obs) (obs_target obs) (obs_minutes obs) speed <->
+  matches_deliveries dist obs speed.
+Proof.
+  unfold column_matches_deliveries, matches_deliveries. rewrite obs_count, Forall_forall. split.
+  - intros H [u v tm] I. apply In_nth_error in I as (j & E).
+    assert (J : N.of_nat j < len obs).
+    { apply (proj2 (N2Z.inj_lt _ _)). unfold len. rewrite !nat_N_Z. apply Nat2Z.inj_lt.
+      apply nth_error_Some. intro O. discriminate (eq_trans (eq_sym E) O). }
+    specialize (H _ J). unfold obs_source, obs_target, obs_minutes in H.
+    assert (F : nth_error obs (N.to_nat (N.of_nat j)) = Some (Observation u v tm)) by now rewrite Nat2N.id.
+    rewrite (field_at_index _ _ _ _ F), (field_at_index _ _ _ _ F), (field_at_index _ _ _ _ F) in H. exact H.
+  - intros H k K. destruct (index_row obs k K) as ([u v tm] & E).
+    unfold obs_source, obs_target, obs_minutes.
+    rewrite (field_at_index _ _ _ _ E), (field_at_index _ _ _ _ E), (field_at_index _ _ _ _ E).
+    exact (H _ (nth_error_In _ _ E)).
+Qed.
+Local Close Scope N_scope.
+
 Section P_MS1.
 Open Scope uint63_scope.
 
 Section MS1.
-Variables (dist : list (list Z)) (rs rd rt qs qd : list N).
-Variables (xdist : array (array sint)) (xrs xrd xrt xqs xqd : array uint).
-Hypothesis Hv : valid_input dist rs rd rt qs qd.
+Variables (dist : list (list Z)).
+Variables (xdist : array (array sint)).
+Hypothesis Count : (1 <= len dist <= 30)%N.
+Hypothesis RowsBound : Forall (fun row => len row = len dist) dist.
+Hypothesis Diag : forall i, (i < len dist)%N -> entry dist i i = 0%Z.
+Hypothesis DistBound : forall i j, (i < len dist)%N -> (j < len dist)%N -> i <> j ->
+  entry dist i j = (-1)%Z \/ (1 <= entry dist i j <= 1000)%Z.
 Hypothesis Rd : repr xdist dist.
 
 Local Notation n := (PArray.length xdist).
@@ -3545,7 +3669,7 @@ Lemma n_val : to_Z n = Z.of_N nn.
 Proof. destruct Rd as [L _]. unfold len. rewrite nat_N_Z. symmetry. exact L. Qed.
 
 Lemma n_bounds : (1 <= to_Z n <= 30)%Z.
-Proof. rewrite n_val. destruct (vi_n _ _ _ _ _ _ Hv). lia. Qed.
+Proof. rewrite n_val. destruct Count. lia. Qed.
 
 Lemma n_le : (to_Z n <= 2000)%Z.
 Proof. pose proof n_bounds. lia. Qed.
@@ -3556,7 +3680,7 @@ Proof.
   intros a b Ha Hb. destruct Rd as [L Hc].
   unfold len in Ha, Hb.
   destruct (Hc (N.to_nat a) ltac:(lia)) as (row & Er & Rr).
-  pose proof (vi_rows _ _ _ _ _ _ Hv) as Rows. rewrite Forall_forall in Rows.
+  pose proof RowsBound as Rows. rewrite Forall_forall in Rows.
   assert (Hrow : len row = nn) by (apply Rows; apply nth_error_In with (N.to_nat a); exact Er).
   destruct Rr as [Lr Hcr].
   unfold len in Hrow.
@@ -3596,11 +3720,11 @@ Local Notation P := (snd (fst (scan_roads (PArray.length xdist) W))).
 Local Notation E := (snd (scan_roads (PArray.length xdist) W)).
 
 Lemma Hdiag : forall a, (a < nn)%N -> entry dist a a = 0%Z.
-Proof. intros a Ha. apply (vi_diag _ _ _ _ _ _ Hv). exact Ha. Qed.
+Proof. intros a Ha. apply Diag. exact Ha. Qed.
 
 Lemma Hrange : forall a b, (a < nn)%N -> (b < nn)%N -> a <> b ->
   entry dist a b = (-1)%Z \/ (1 <= entry dist a b <= 1000)%Z.
-Proof. intros a b Ha Hb Nab. apply (vi_dist _ _ _ _ _ _ Hv); assumption. Qed.
+Proof. intros a b Ha Hb Nab. apply DistBound; assumption. Qed.
 
 Lemma FWinv : Inv dist (to_Z INF) nn (dN n D) (xN n X).
 Proof. apply (fw_spec dist n W n_val n_le W_spec Hdiag Hrange). Qed.
@@ -3660,7 +3784,7 @@ Proof.
   assert (Dle : (dN n D (toN s) (toN d) <= distance dist p0)%Z) by (apply (inv_route dist _ _ _ FI); apply Sh0).
   pose proof (shortest_bound _ _ _ Sh0) as Bp0.
   assert (Dlt : (dN n D (toN s) (toN d) < to_Z INF)%Z).
-  { rewrite INF_val. destruct (vi_n _ _ _ _ _ _ Hv). lia. }
+  { rewrite INF_val. destruct Count. lia. }
   assert (HLm : to_Z (PArray.length (PArray.make E 0)) = to_Z E) by (rewrite lmakeI; [reflexivity | lia]).
   unfold route_cnt.
   destruct (walk_spec dist n E D X I n_val n_le FI HIr d Hd' (to_Z INF) ltac:(lia)
@@ -3687,13 +3811,13 @@ Open Scope uint63_scope.
 
 (* the rows of the initial tableau, read as linear forms *)
 Section Rows.
-Variables (n E RR : int) (W D X I P rs rd rt : array int).
+Variables (n E RR : int) (W D X I P : array int) (xo : obs_array).
 Hypothesis Hg : guard E RR = true.
 Local Notation Et := (Z.to_nat (to_Z E)).
 Local Notation Rt := (Z.to_nat (to_Z RR)).
 Local Notation w := (E + (E + RR) + 1).
-Local Notation T0 := (build_T n E RR W D X I P rs rd rt).
-Local Notation t0 := (cell (build_T n E RR W D X I P rs rd rt) (E + (E + RR) + 1)).
+Local Notation T0 := (build_T n E RR W D X I P xo).
+Local Notation t0 := (cell (build_T n E RR W D X I P xo) (E + (E + RR) + 1)).
 
 Lemma mn_val : Z.to_nat (to_Z (E + RR)) = (Et + Rt)%nat.
 Proof. rewrite (m_val E RR Hg). pose proof (to_Z_bounded E). pose proof (to_Z_bounded RR). lia. Qed.
@@ -3702,15 +3826,15 @@ Lemma Nn_val : Z.of_nat (Et + (Et + Rt)) = to_Z (E + (E + RR)).
 Proof. rewrite (N_val' E RR Hg). pose proof (to_Z_bounded E). pose proof (to_Z_bounded RR). lia. Qed.
 
 Lemma t0_eq : forall r j, (r < Et + Rt)%nat -> (j <= Et + (Et + Rt))%nat ->
-  t0 r j = T0f n E RR W D X I P rs rd rt (Z.of_nat r) (Z.of_nat j).
+  t0 r j = T0f n E RR W D X I P xo (Z.of_nat r) (Z.of_nat j).
 Proof.
-  intros r j Hr Hj. unfold cell. destruct (build_spec n E RR W D X I P rs rd rt Hg) as [_ PT].
+  intros r j Hr Hj. unfold cell. destruct (build_spec n E RR W D X I P xo Hg) as [_ PT].
   apply PT. unfold IR. rewrite (m_val E RR Hg), (w_val' E RR Hg).
   pose proof (to_Z_bounded E). pose proof (to_Z_bounded RR). lia.
 Qed.
 
-Definition cnt_k (k : nat) : array int := cntk n E D X I rs rd (Z.of_nat k).
-Definition b_k (k : nat) : Z := bk n D rs rd rt (Z.of_nat k).
+Definition cnt_k (k : nat) : array int := cntk n E D X I xo (Z.of_nat k).
+Definition b_k (k : nat) : Z := bk n D xo (Z.of_nat k).
 Definition sg (b : Z) : R := if Z.ltb b 0 then (-1)%R else 1%R.
 
 Lemma lin_bound : forall e z, (e < Et)%nat ->
@@ -3761,7 +3885,7 @@ Proof.
     fold (cnt_k k). unfold cntk. fold (b_k k).
     destruct (Nat.ltb_spec j Et); destruct (Nat.eqb_spec j (Et + Et + k)); try lia.
     + destruct (Z.ltb_spec (Z.of_nat j) (to_Z E)); [|lia]. unfold sg, b_k. rewrite zofi_spec.
-      destruct (Z.ltb (bk n D rs rd rt (Z.of_nat k)) 0); rewrite ?opp_IZR; ring.
+      destruct (Z.ltb (bk n D xo (Z.of_nat k)) 0); rewrite ?opp_IZR; ring.
     + subst j. destruct (Z.ltb_spec (Z.of_nat (Et + Et + k)) (to_Z E)); [lia|].
       destruct (Z.eqb_spec (Z.of_nat (Et + Et + k)) (to_Z E + to_Z E + Z.of_nat k)); [|lia]. ring.
     + destruct (Z.ltb_spec (Z.of_nat j) (to_Z E)); [lia|].
@@ -3880,8 +4004,6 @@ Open Scope uint63_scope.
 
 (* a plain read, a constant of its own so that proofs refer to the very
    same term *)
-Definition aget (t : array int) (i : int) : int := t.[i].
-
 Section Answers.
 Variables (n E RR : int) (D X I : array int) (T0 : array Q).
 Local Notation w := (E + (E + RR) + 1).
@@ -3904,15 +4026,15 @@ Definition qans (st1 : SState)
   (q2f (Qplus (dq s d) (vq st1 Hv1 al s d false)),
    q2f (Qminus (dq s d) (vq st1 Hv1 al s d true))).
 
-Definition answers (xqs xqd : array int) : array (float * float) :=
+Definition answers (xq : query_array) : array (float * float) :=
   let st1 := phase1 T0 (E + RR) E (E + E) Hp in
   let al := al2 (sO st1) (E + E) NN in
-  forl 0 (PArray.length xqs)
-    (fun j out => out.[j <- qans st1 (phase1_VS T0 (E + RR) E (E + E) Hp) al (aget xqs j) (aget xqd j)])
-    (PArray.make (PArray.length xqs) (PrimFloat.zero, PrimFloat.zero)).
+  forl 0 (PArray.length xq)
+    (fun j out => out.[j <- qans st1 (phase1_VS T0 (E + RR) E (E + E) Hp) al (qs_at xq j) (qd_at xq j)])
+    (PArray.make (PArray.length xq) (PrimFloat.zero, PrimFloat.zero)).
 End Answers.
 
-Definition roadtimes_impl (xdist : array (array sint)) (xrs xrd xrt xqs xqd : array uint)
+Definition roadtimes_impl (xdist : array (array sint)) (xo : obs_array) (xq : query_array)
     : array (float * float) :=
   let n := PArray.length xdist in
   let W := flatten n xdist in
@@ -3920,12 +4042,12 @@ Definition roadtimes_impl (xdist : array (array sint)) (xrs xrd xrt xqs xqd : ar
   let D := fst FW in let X := snd FW in
   let SR := scan_roads n W in
   let I := fst (fst SR) in let P := snd (fst SR) in let E := snd SR in
-  let RR := PArray.length xrs in
+  let RR := PArray.length xo in
   match bdec (guard E RR) with
   | left Hg =>
-      let T0 := build_T n E RR W D X I P xrs xrd xrt in
-      answers n E RR D X I T0 (build_ok n E RR W D X I P xrs xrd xrt Hg) xqs xqd
-  | right _ => PArray.make (PArray.length xqs) (PrimFloat.zero, PrimFloat.zero)
+      let T0 := build_T n E RR W D X I P xo in
+      answers n E RR D X I T0 (build_ok n E RR W D X I P xo Hg) xq
+  | right _ => PArray.make (PArray.length xq) (PrimFloat.zero, PrimFloat.zero)
   end.
 End P_MD.
 
@@ -3975,16 +4097,41 @@ Proof.
   exact G.
 Qed.
 
+Definition field_at (f : nat -> uint) (l : list N) :=
+  forall k, (k < List.length l)%nat -> Z.to_N (to_Z (f k)) = get_list_N l (N.of_nat k).
+
+Lemma represented_field {A B} `{Repr A B} (a : array A) (l : list B)
+  (ma : A -> uint) (mb : B -> N) :
+  repr a l -> (forall x y, repr x y -> repr (ma x) (mb y)) ->
+  field_at (fun k => ma a.[of_Z (Z.of_nat k)]) (map mb l).
+Proof.
+  intros [_ Hc] F k Hk. rewrite length_map in Hk.
+  destruct (Hc k Hk) as (v & E & R).
+  unfold get_list_N. rewrite Nat2N.id.
+  pose proof (eq_trans (nth_error_map mb k l) (f_equal (option_map mb) E)) as E'.
+  rewrite (nth_error_nth _ _ _ E'). exact (F _ _ R).
+Qed.
+
+Lemma query_length_bound (xq : query_array) : (to_Z (PArray.length xq) <= 4194303)%Z.
+Proof. pose proof (leb_length _ xq) as H. rewrite Uint63.leb_spec in H. exact H. Qed.
+
 Section Sem.
-Variables (dist : list (list Z)) (rs rd rt qs qd : list N).
-Variables (xdist : array (array sint)) (xrs xrd xrt xqs xqd : array uint).
-Hypothesis Hv : valid_input dist rs rd rt qs qd.
+Variables (dist : list (list Z)) (observations : list (observation N)) (queries : list (N * N)).
+Local Notation rs := (obs_source observations).
+Local Notation rd := (obs_target observations).
+Local Notation rt := (obs_minutes observations).
+Local Notation qs := (map fst queries).
+Local Notation qd := (map snd queries).
+Variables (xdist : array (array sint)) (xo : obs_array) (xq : query_array).
+Hypothesis Hv : valid_input dist observations queries.
 Hypothesis Rd : repr xdist dist.
-Hypothesis Rrs : repr xrs rs.
-Hypothesis Rrd : repr xrd rd.
-Hypothesis Rrt : repr xrt rt.
-Hypothesis Rqs : repr xqs qs.
-Hypothesis Rqd : repr xqd qd.
+Hypothesis Lobs : to_Z (PArray.length xo) = Z.of_N (len rs).
+Hypothesis Rrs : field_at (fun k => os xo (of_Z (Z.of_nat k))) rs.
+Hypothesis Rrd : field_at (fun k => od xo (of_Z (Z.of_nat k))) rd.
+Hypothesis Rrt : field_at (fun k => ot xo (of_Z (Z.of_nat k))) rt.
+Hypothesis Lquery : to_Z (PArray.length xq) = Z.of_nat (List.length qs).
+Hypothesis Rqs : field_at (fun k => qs_at xq (of_Z (Z.of_nat k))) qs.
+Hypothesis Rqd : field_at (fun k => qd_at xq (of_Z (Z.of_nat k))) qd.
 
 Local Notation n := (PArray.length xdist).
 Local Notation nn := (len dist).
@@ -3994,20 +4141,20 @@ Local Notation X := (snd (fw (PArray.length xdist) W)).
 Local Notation I := (fst (fst (scan_roads (PArray.length xdist) W))).
 Local Notation P := (snd (fst (scan_roads (PArray.length xdist) W))).
 Local Notation E := (snd (scan_roads (PArray.length xdist) W)).
-Local Notation RR := (PArray.length xrs).
+Local Notation RR := (PArray.length xo).
 Local Notation Et := (Z.to_nat (to_Z E)).
 Local Notation Rt := (Z.to_nat (to_Z RR)).
 
 Lemma RR_val : to_Z RR = Z.of_N (len rs).
-Proof. exact (repr_uint_len xrs rs Rrs). Qed.
+Proof. exact (Lobs). Qed.
 
 Lemma Rt_val : Rt = List.length rs.
 Proof. rewrite RR_val. unfold len. lia. Qed.
 
 Lemma Hg : guard E RR = true.
 Proof.
-  pose proof (E_le dist rs rd rt qs qd xdist Hv Rd) as HE. pose proof RR_val as HR.
-  destruct (vi_r _ _ _ _ _ _ Hv) as [R1 R2].
+  pose proof (E_le dist xdist (vi_n _ _ _ Hv) Rd) as HE. pose proof RR_val as HR.
+  pose proof (vi_r _ _ _ Hv) as [R1 R2]. rewrite <- (obs_count observations) in R1, R2.
   pose proof (to_Z_bounded E).
   apply guard_true; try lia.
   assert (0 <= (to_Z E + to_Z RR) * (2 * to_Z E + to_Z RR + 1) <= 1000 * 1901)%Z
@@ -4024,8 +4171,8 @@ Definition uR (e : nat) : R := IZR (ue W P (Z.of_nat e)).
 Lemma road_e : forall e, (e < Et)%nat ->
   road dist (rA e) (rB e) /\ ue W P (Z.of_nat e) = entry dist (rA e) (rB e) /\ idx (rA e) (rB e) = e.
 Proof.
-  intros e He. pose proof (n_val dist xdist Rd) as En. pose proof (n_bounds dist rs rd rt qs qd xdist Hv Rd) as Bn.
-  destruct (scan_facts dist rs rd rt qs qd xdist Hv Rd) as (_ & _ & _ & _ & S2).
+  intros e He. pose proof (n_val dist xdist Rd) as En. pose proof (n_bounds dist xdist (vi_n _ _ _ Hv) Rd) as Bn.
+  destruct (scan_facts dist xdist (vi_n _ _ _ Hv) Rd) as (_ & _ & _ & _ & S2).
   destruct (S2 (Z.of_nat e) ltac:(lia)) as (B1 & B2 & B3). fold (pe e) in B1.
   assert (Ep : pe e = (Z.of_N (rA e) * to_Z n + Z.of_N (rB e))%Z).
   { unfold rA, rB. pose proof (Z.div_mod (pe e) (to_Z n) ltac:(lia)).
@@ -4039,9 +4186,9 @@ Proof.
   assert (EP : P.[of_Z (Z.of_nat e)] = of_Z (Z.of_N (rA e) * to_Z n + Z.of_N (rB e))).
   { rewrite <- Ep. unfold pe. rewrite of_Z_to_Z. reflexivity. }
   rewrite EP in B2, B3.
-  split; [apply (isroad_iff dist n W (W_spec dist rs rd rt qs qd xdist Hv Rd)); assumption|].
+  split; [apply (isroad_iff dist n W (W_spec dist xdist (vi_n _ _ _ Hv) (vi_rows _ _ _ Hv) Rd)); assumption|].
   split.
-  - unfold ue. rewrite EP, B2. rewrite zofs_spec. apply (W_spec dist rs rd rt qs qd xdist Hv Rd); assumption.
+  - unfold ue. rewrite EP, B2. rewrite zofs_spec. apply (W_spec dist xdist (vi_n _ _ _ Hv) (vi_rows _ _ _ Hv) Rd); assumption.
   - unfold idx, dN. rewrite B3. lia.
 Qed.
 
@@ -4049,11 +4196,11 @@ Lemma idx_road : forall a b, road dist a b ->
   (idx a b < Et)%nat /\ rA (idx a b) = a /\ rB (idx a b) = b.
 Proof.
   intros a b R. pose proof R as (Ha & Hb & _).
-  pose proof (n_val dist xdist Rd) as En. pose proof (n_bounds dist rs rd rt qs qd xdist Hv Rd) as Bn.
-  destruct (scan_facts dist rs rd rt qs qd xdist Hv Rd) as (_ & _ & _ & S1 & _).
-  pose proof (pos_lt dist xdist Rd a b Ha Hb) as Hp.
+  pose proof (n_val dist xdist Rd) as En. pose proof (n_bounds dist xdist (vi_n _ _ _ Hv) Rd) as Bn.
+  destruct (scan_facts dist xdist (vi_n _ _ _ Hv) Rd) as (_ & _ & _ & S1 & _).
+  pose proof (pos_lt dist xdist (vi_n _ _ _ Hv) Rd a b Ha Hb) as Hp.
   destruct (S1 _ Hp) as [L1 L2].
-  { apply (isroad_iff dist n W (W_spec dist rs rd rt qs qd xdist Hv Rd)); assumption. }
+  { apply (isroad_iff dist n W (W_spec dist xdist (vi_n _ _ _ Hv) (vi_rows _ _ _ Hv) Rd)); assumption. }
   assert (Ei : of_Z (Z.of_nat (idx a b)) = I.[of_Z (Z.of_N a * to_Z n + Z.of_N b)]).
   { unfold idx, dN. rewrite Z2Nat.id by (apply to_Z_bounded). apply of_Z_to_Z. }
   assert (Epe : pe (idx a b) = (Z.of_N a * to_Z n + Z.of_N b)%Z) by (unfold pe; rewrite Ei; exact L2).
@@ -4067,20 +4214,20 @@ Qed.
 Lemma uR_pos : forall e, (e < Et)%nat -> (1 <= uR e <= 1000)%R.
 Proof.
   intros e He. destruct (road_e e He) as (R & Eu & _). unfold uR. rewrite Eu.
-  pose proof (road_le dist rs rd rt qs qd Hv _ _ R). split; apply IZR_le; lia.
+  pose proof (road_le dist (vi_n _ _ _ Hv) (vi_diag _ _ _ Hv) (vi_dist _ _ _ Hv) _ _ R). split; apply IZR_le; lia.
 Qed.
 
 
-Local Notation T0 := (build_T n E RR W D X I P xrs xrd xrt).
-Local Notation t0 := (cell (build_T n E RR W D X I P xrs xrd xrt) (E + (E + RR) + 1)).
+Local Notation T0 := (build_T n E RR W D X I P xo).
+Local Notation t0 := (cell (build_T n E RR W D X I P xo) (E + (E + RR) + 1)).
 Local Notation mn := (Z.to_nat (to_Z (E + RR))).
 Local Notation A0n := (Z.to_nat (to_Z (E + E))).
-Local Notation Ck := (cnt_k n E D X I xrs xrd).
-Local Notation bK := (b_k n D xrs xrd xrt).
+Local Notation Ck := (cnt_k n E D X I xo).
+Local Notation bK := (b_k n D xo).
 
 Lemma A0n_val : A0n = (Et + Et)%nat.
 Proof.
-  pose proof (E_le dist rs rd rt qs qd xdist Hv Rd) as HE. pose proof (to_Z_bounded E).
+  pose proof (E_le dist xdist (vi_n _ _ _ Hv) Rd) as HE. pose proof (to_Z_bounded E).
   assert (to_Z (E + E) = to_Z E + to_Z E)%Z by (rewrite add_spec; apply Z.mod_small; rewrite wB_val; lia).
   lia.
 Qed.
@@ -4121,34 +4268,44 @@ Lemma TripOK_intro : forall s d a b, toN s = a -> toN d = b -> (a < nn)%N -> (b 
 Proof. intros s d a b Ea Eb Ha Hb U. subst a b. split; [exact Ha|]. split; [exact Hb | exact U]. Qed.
 
 Lemma deliv_ok : forall k, (k < Rt)%nat ->
-  TripOK xrs.[of_Z (Z.of_nat k)] xrd.[of_Z (Z.of_nat k)] /\
-  toN xrs.[of_Z (Z.of_nat k)] = get_list_N rs (N.of_nat k) /\
-  toN xrd.[of_Z (Z.of_nat k)] = get_list_N rd (N.of_nat k) /\
-  Z.to_N (to_Z xrt.[of_Z (Z.of_nat k)]) = get_list_N rt (N.of_nat k).
+  TripOK (os xo (of_Z (Z.of_nat k))) (od xo (of_Z (Z.of_nat k))) /\
+  toN (os xo (of_Z (Z.of_nat k))) = get_list_N rs (N.of_nat k) /\
+  toN (od xo (of_Z (Z.of_nat k))) = get_list_N rd (N.of_nat k) /\
+  Z.to_N (to_Z (ot xo (of_Z (Z.of_nat k)))) = get_list_N rt (N.of_nat k).
 Proof.
   intros k Hk. rewrite Rt_val in Hk.
-  pose proof (vi_rd _ _ _ _ _ _ Hv) as Ld. pose proof (vi_rt _ _ _ _ _ _ Hv) as Lt. unfold len in Ld, Lt.
-  assert (Es : toN xrs.[of_Z (Z.of_nat k)] = get_list_N rs (N.of_nat k)) by (apply repr_uint_nth; assumption).
-  assert (Ed : toN xrd.[of_Z (Z.of_nat k)] = get_list_N rd (N.of_nat k)) by (apply repr_uint_nth; [assumption | lia]).
-  assert (Et' : Z.to_N (to_Z xrt.[of_Z (Z.of_nat k)]) = get_list_N rt (N.of_nat k)) by (apply repr_uint_nth; [assumption | lia]).
+  assert (Ld : len rd = len rs) by (unfold len, obs_source, obs_target, obs_minutes; now rewrite !length_map). assert (Lt : len rt = len rs) by (unfold len, obs_source, obs_target, obs_minutes; now rewrite !length_map). unfold len in Ld, Lt.
+  assert (Es : toN (os xo (of_Z (Z.of_nat k))) = get_list_N rs (N.of_nat k)) by (apply Rrs; lia).
+  assert (Ed : toN (od xo (of_Z (Z.of_nat k))) = get_list_N rd (N.of_nat k)) by (apply Rrd; lia).
+  assert (Et' : Z.to_N (to_Z (ot xo (of_Z (Z.of_nat k)))) = get_list_N rt (N.of_nat k)) by (apply Rrt; lia).
   split; [|auto].
-  destruct (vi_r_cities _ _ _ _ _ _ Hv (N.of_nat k) ltac:(unfold len; lia)) as [C1 C2].
-  pose proof (vi_r_unique _ _ _ _ _ _ Hv (N.of_nat k) ltac:(unfold len; lia)) as U.
+  assert (Index : (N.of_nat k < len observations)%N) by (rewrite <- (obs_count observations); unfold len; lia).
+  destruct (index_row observations _ Index) as ([u v tm] & Erow).
+  pose proof (vi_observations _ _ _ Hv) as Bounds. rewrite Forall_forall in Bounds.
+  pose proof (Bounds _ (nth_error_In _ _ Erow)) as BRow.
+  assert (F : valid_route dist (get_list_N rs (N.of_nat k)) (get_list_N rd (N.of_nat k))).
+  { unfold obs_source, obs_target. rewrite (field_at_index _ _ _ _ Erow), (field_at_index _ _ _ _ Erow). exact BRow. }
+  destruct F as (C1 & C2 & U).
   eapply TripOK_intro; [exact Es | exact Ed | exact C1 | exact C2 | exact U].
 Qed.
 
 Lemma query_ok : forall j, (j < List.length qs)%nat ->
-  TripOK xqs.[of_Z (Z.of_nat j)] xqd.[of_Z (Z.of_nat j)] /\
-  toN xqs.[of_Z (Z.of_nat j)] = get_list_N qs (N.of_nat j) /\
-  toN xqd.[of_Z (Z.of_nat j)] = get_list_N qd (N.of_nat j).
+  TripOK (qs_at xq (of_Z (Z.of_nat j))) (qd_at xq (of_Z (Z.of_nat j))) /\
+  toN (qs_at xq (of_Z (Z.of_nat j))) = get_list_N qs (N.of_nat j) /\
+  toN (qd_at xq (of_Z (Z.of_nat j))) = get_list_N qd (N.of_nat j).
 Proof.
   intros j Hj.
-  pose proof (vi_qd _ _ _ _ _ _ Hv) as Ld. unfold len in Ld.
-  assert (Es : toN xqs.[of_Z (Z.of_nat j)] = get_list_N qs (N.of_nat j)) by (apply repr_uint_nth; assumption).
-  assert (Ed : toN xqd.[of_Z (Z.of_nat j)] = get_list_N qd (N.of_nat j)) by (apply repr_uint_nth; [assumption | lia]).
+  assert (Ld : len qd = len qs) by (unfold len, obs_source, obs_target, obs_minutes; now rewrite !length_map). unfold len in Ld.
+  assert (Es : toN (qs_at xq (of_Z (Z.of_nat j))) = get_list_N qs (N.of_nat j)) by (apply Rqs; lia).
+  assert (Ed : toN (qd_at xq (of_Z (Z.of_nat j))) = get_list_N qd (N.of_nat j)) by (apply Rqd; lia).
   split; [|auto].
-  destruct (vi_q_cities _ _ _ _ _ _ Hv (N.of_nat j) ltac:(unfold len; lia)) as [C1 C2].
-  pose proof (vi_q_unique _ _ _ _ _ _ Hv (N.of_nat j) ltac:(unfold len; lia)) as U.
+  assert (Index : (N.of_nat j < len queries)%N) by (rewrite <- (query_count queries); unfold len; lia).
+  destruct (index_row queries _ Index) as ([u v] & Erow).
+  pose proof (vi_queries _ _ _ Hv) as Bounds. rewrite Forall_forall in Bounds.
+  pose proof (Bounds _ (nth_error_In _ _ Erow)) as BRow.
+  assert (F : valid_route dist (get_list_N qs (N.of_nat j)) (get_list_N qd (N.of_nat j))).
+  { rewrite (field_at_index _ _ _ _ Erow), (field_at_index _ _ _ _ Erow). exact BRow. }
+  destruct F as (C1 & C2 & U).
   eapply TripOK_intro; [exact Es | exact Ed | exact C1 | exact C2 | exact U].
 Qed.
 
@@ -4162,26 +4319,26 @@ Lemma trip_facts : forall s d, TripOK s d ->
     (forall p', shortest_route dist (toN s) (toN d) p' -> p' = p) /\
     forall z, cntsum E (RC s d) z = psumR (fun a b => z (idx a b)) p.
 Proof.
-  intros s d (Hs & Hd & U). apply (route_cnt_spec dist rs rd rt qs qd xdist Hv Rd s d Hs Hd U).
+  intros s d (Hs & Hd & U). apply (route_cnt_spec dist xdist (vi_n _ _ _ Hv) (vi_rows _ _ _ Hv) (vi_diag _ _ _ Hv) (vi_dist _ _ _ Hv) Rd s d Hs Hd U).
 Qed.
 
 Lemma Dsd_get : forall s d, TripOK s d -> to_Z D.[s * n + d] = Dsd s d.
 Proof.
   intros s d (Hs & Hd & _). unfold Dsd, dN. pose proof (n_val dist xdist Rd) as En.
-  pose proof (n_le dist rs rd rt qs qd xdist Hv Rd) as Hn.
+  pose proof (n_le dist xdist (vi_n _ _ _ Hv) Rd) as Hn.
   rewrite (get_idx n Hn); [reflexivity | |]; unfold toN in *; pose proof (to_Z_bounded s); pose proof (to_Z_bounded d);
     clear - Hs Hd En H H0; lia.
 Qed.
 
 Lemma bK_val : forall k, (k < Rt)%nat ->
-  bK k = (Z.of_N (get_list_N rt (N.of_nat k)) - Dsd xrs.[of_Z (Z.of_nat k)] xrd.[of_Z (Z.of_nat k)])%Z.
+  bK k = (Z.of_N (get_list_N rt (N.of_nat k)) - Dsd (os xo (of_Z (Z.of_nat k))) (od xo (of_Z (Z.of_nat k))))%Z.
 Proof.
   intros k Hk. destruct (deliv_ok k Hk) as (T & _ & _ & Et').
   unfold b_k, bk. rewrite !zofi_spec. rewrite Dsd_get by exact T. rewrite <- Et'.
   rewrite Z2N.id; [reflexivity | apply to_Z_bounded].
 Qed.
 
-Lemma Ck_eq : forall k, Ck k = RC xrs.[of_Z (Z.of_nat k)] xrd.[of_Z (Z.of_nat k)].
+Lemma Ck_eq : forall k, Ck k = RC (os xo (of_Z (Z.of_nat k))) (od xo (of_Z (Z.of_nat k))).
 Proof. reflexivity. Qed.
 
 
@@ -4213,10 +4370,10 @@ Proof.
   intros z (S & Pz & Az). unfold Sol in S. rewrite mn_eq in S, Pz, Az. rewrite A0n_val in Az.
   split; [|split; [|exact Pz]].
   - intros e He. pose proof (S e ltac:(lia)) as Se.
-    rewrite (lin_bound n E RR W D X I P xrs xrd xrt Hg e z He), (rhs_bound n E RR W D X I P xrs xrd xrt Hg e He) in Se.
+    rewrite (lin_bound n E RR W D X I P xo Hg e z He), (rhs_bound n E RR W D X I P xo Hg e He) in Se.
     pose proof (Pz e ltac:(lia)). pose proof (Pz (Et + e)%nat ltac:(lia)). unfold uR. lra.
   - intros k Hk. pose proof (S (Et + k)%nat ltac:(lia)) as Sk.
-    rewrite (lin_deliv n E RR W D X I P xrs xrd xrt Hg k z Hk), (rhs_deliv n E RR W D X I P xrs xrd xrt Hg k Hk) in Sk.
+    rewrite (lin_deliv n E RR W D X I P xo Hg k z Hk), (rhs_deliv n E RR W D X I P xo Hg k Hk) in Sk.
     rewrite (Az (Et + Et + k)%nat ltac:(lia) ltac:(lia)) in Sk. rewrite Rplus_0_r in Sk.
     apply sg_abs. exact Sk.
 Qed.
@@ -4232,13 +4389,13 @@ Lemma x_feas : forall x, (forall e, (e < Et)%nat -> (0 <= x e <= uR e)%R) ->
 Proof.
   intros x Hx Hd. unfold Feas, Sol. rewrite mn_eq, A0n_val. split; [|split].
   - intros r Hr. destruct (Nat.ltb_spec r Et).
-    + rewrite (lin_bound n E RR W D X I P xrs xrd xrt Hg r _ H), (rhs_bound n E RR W D X I P xrs xrd xrt Hg r H).
+    + rewrite (lin_bound n E RR W D X I P xo Hg r _ H), (rhs_bound n E RR W D X I P xo Hg r H).
       unfold zext. destruct (Nat.ltb_spec r Et); [|lia]. destruct (Nat.ltb_spec (Et + r) Et); [lia|].
       destruct (Nat.ltb_spec (Et + r) (Et + Et)); [|lia]. replace (Et + r - Et)%nat with r by lia.
       unfold uR. ring.
     + replace r with (Et + (r - Et))%nat by lia.
-      rewrite (lin_deliv n E RR W D X I P xrs xrd xrt Hg (r - Et) _ ltac:(lia)),
-              (rhs_deliv n E RR W D X I P xrs xrd xrt Hg (r - Et) ltac:(lia)).
+      rewrite (lin_deliv n E RR W D X I P xo Hg (r - Et) _ ltac:(lia)),
+              (rhs_deliv n E RR W D X I P xo Hg (r - Et) ltac:(lia)).
       rewrite cntsum_zext. rewrite Hd by lia.
       unfold zext. destruct (Nat.ltb_spec (Et + Et + (r - Et)) Et); [lia|].
       destruct (Nat.ltb_spec (Et + Et + (r - Et)) (Et + Et)); [lia|].
@@ -4257,7 +4414,7 @@ Proof.
   intros z S Pz j Hj. rewrite mn_eq in Hj, Pz. unfold Sol in S. rewrite mn_eq in S.
   assert (Bu : forall e, (e < Et)%nat -> (z e <= uR e)%R).
   { intros e He. pose proof (S e ltac:(lia)) as Se.
-    rewrite (lin_bound n E RR W D X I P xrs xrd xrt Hg e z He), (rhs_bound n E RR W D X I P xrs xrd xrt Hg e He) in Se.
+    rewrite (lin_bound n E RR W D X I P xo Hg e z He), (rhs_bound n E RR W D X I P xo Hg e He) in Se.
     pose proof (Pz (Et + e)%nat ltac:(lia)). unfold uR. lra. }
   assert (Pk : forall k, (k < Rt)%nat -> (0 <= IZR (Z.abs (bK k)) + cntsum E (Ck k) uR)%R).
   { intros k Hk. pose proof (IZR_le 0 _ (Z.abs_nonneg (bK k))).
@@ -4269,14 +4426,14 @@ Proof.
   - pose proof (Bu j H). pose proof (sumR_term Et uR j uR_nonneg H). lra.
   - destruct (Nat.ltb_spec j (Et + Et)).
     + pose proof (S (j - Et)%nat ltac:(lia)) as Se.
-      rewrite (lin_bound n E RR W D X I P xrs xrd xrt Hg (j - Et) z ltac:(lia)),
-              (rhs_bound n E RR W D X I P xrs xrd xrt Hg (j - Et) ltac:(lia)) in Se.
+      rewrite (lin_bound n E RR W D X I P xo Hg (j - Et) z ltac:(lia)),
+              (rhs_bound n E RR W D X I P xo Hg (j - Et) ltac:(lia)) in Se.
       replace (Et + (j - Et))%nat with j in Se by lia.
       pose proof (Pz (j - Et)%nat ltac:(lia)). pose proof (sumR_term Et uR (j - Et) uR_nonneg ltac:(lia)).
       unfold uR in *. lra.
     + set (k := (j - Et - Et)%nat). assert (Hk : (k < Rt)%nat) by (unfold k; lia).
       pose proof (S (Et + k)%nat ltac:(lia)) as Sk.
-      rewrite (lin_deliv n E RR W D X I P xrs xrd xrt Hg k z Hk), (rhs_deliv n E RR W D X I P xrs xrd xrt Hg k Hk) in Sk.
+      rewrite (lin_deliv n E RR W D X I P xo Hg k z Hk), (rhs_deliv n E RR W D X I P xo Hg k Hk) in Sk.
       replace (Et + Et + k)%nat with j in Sk by (unfold k; lia).
       pose proof (cntsum_nonneg (Ck k) z (Ck_facts k Hk) (fun e He => Pz e ltac:(lia))) as C0.
       pose proof (cntsum_le (Ck k) z uR (Ck_facts k Hk) Bu) as C1.
@@ -4312,7 +4469,7 @@ Lemma vx_rel : forall x, (forall e, (e < Et)%nat -> (0 <= x e <= uR e)%R) ->
   (60 * IZR (entry dist a b) / vx x a b = IZR (entry dist a b) + x (idx a b))%R.
 Proof.
   intros x Hx a b R. destruct (idx_road a b R) as (Hi & _ & _). pose proof (Hx _ Hi).
-  pose proof (road_le dist rs rd rt qs qd Hv _ _ R) as Re. pose proof (IZR_le 1 _ (proj1 Re)).
+  pose proof (road_le dist (vi_n _ _ _ Hv) (vi_diag _ _ _ Hv) (vi_dist _ _ _ Hv) _ _ R) as Re. pose proof (IZR_le 1 _ (proj1 Re)).
   unfold vx. field. lra.
 Qed.
 
@@ -4320,7 +4477,7 @@ Lemma vx_speeds : forall x, (forall e, (e < Et)%nat -> (0 <= x e <= uR e)%R) -> 
 Proof.
   intros x Hx a b R. destruct (idx_road a b R) as (Hi & Ea & Eb). pose proof (Hx _ Hi) as Bx.
   destruct (road_e _ Hi) as (_ & Eu & _). unfold uR in Bx. rewrite Eu, Ea, Eb in Bx.
-  pose proof (road_le dist rs rd rt qs qd Hv _ _ R) as Re. pose proof (IZR_le 1 _ (proj1 Re)).
+  pose proof (road_le dist (vi_n _ _ _ Hv) (vi_diag _ _ _ Hv) (vi_dist _ _ _ Hv) _ _ R) as Re. pose proof (IZR_le 1 _ (proj1 Re)).
   unfold vx. set (e := IZR (entry dist a b)) in *. set (y := x (idx a b)) in *.
   split.
   - apply (Rmult_le_reg_r (e + y)); [lra|]. field_simplify; lra.
@@ -4340,9 +4497,9 @@ Qed.
 
 Lemma deliv_iff : forall (v : N -> N -> R) (x : nat -> R),
   (forall a b, road dist a b -> (60 * IZR (entry dist a b) / v a b = IZR (entry dist a b) + x (idx a b))%R) ->
-  matches_deliveries dist rs rd rt v <-> forall k, (k < Rt)%nat -> cntsum E (Ck k) x = IZR (bK k).
+  column_matches_deliveries dist rs rd rt v <-> forall k, (k < Rt)%nat -> cntsum E (Ck k) x = IZR (bK k).
 Proof.
-  intros v x Hr. unfold matches_deliveries. split.
+  intros v x Hr. unfold column_matches_deliveries. split.
   - intros H k Hk. destruct (deliv_ok k Hk) as (T & Es & Ed & Et').
     pose proof (H (N.of_nat k) ltac:(rewrite Rt_val in Hk; unfold len; lia)) as Hk'.
     rewrite <- Es, <- Ed in Hk'. apply (trip_dur _ _ T v x Hr) in Hk'.
@@ -4355,7 +4512,7 @@ Proof.
 Qed.
 
 Lemma possible_iff : forall s d, TripOK s d -> forall t,
-  possible dist rs rd rt (toN s) (toN d) t <->
+  column_possible dist rs rd rt (toN s) (toN d) t <->
   exists x, (forall e, (e < Et)%nat -> (0 <= x e <= uR e)%R) /\
     (forall k, (k < Rt)%nat -> cntsum E (Ck k) x = IZR (bK k)) /\
     t = (IZR (Dsd s d) + cntsum E (RC s d) x)%R.
@@ -4371,7 +4528,7 @@ Qed.
 
 Lemma feas_exists : exists x0, Feas mn Et t0 A0n x0.
 Proof.
-  destruct (vi_consistent _ _ _ _ _ _ Hv) as (v & Hs & Hm).
+  destruct (vi_consistent _ _ _ Hv) as (v & Hs & Hm). apply (proj2 (delivery_fields dist observations v)) in Hm.
   exists (zext (xv v)). apply x_feas; [apply xv_bounds; exact Hs|].
   apply (deliv_iff v (xv v) (xv_rel v)). exact Hm.
 Qed.
@@ -4382,8 +4539,8 @@ Local Notation NN := (E + (E + RR)).
 
 Lemma w_facts : (to_Z E < to_Z w)%Z /\ (to_Z w <= 4194303)%Z /\ to_Z w = (2 * to_Z E + to_Z RR + 1)%Z.
 Proof.
-  pose proof (w_val' E RR Hg) as Ew. pose proof (E_le dist rs rd rt qs qd xdist Hv Rd).
-  pose proof RR_val. destruct (vi_r _ _ _ _ _ _ Hv). pose proof (to_Z_bounded RR). lia.
+  pose proof (w_val' E RR Hg) as Ew. pose proof (E_le dist xdist (vi_n _ _ _ Hv) Rd).
+  pose proof RR_val. pose proof (vi_r _ _ _ Hv) as [R1 R2]. rewrite <- (obs_count observations) in R1, R2. pose proof (to_Z_bounded RR). lia.
 Qed.
 
 Lemma cost_eq : forall cnt neg z,
@@ -4452,8 +4609,8 @@ Proof.
 Qed.
 
 Lemma query_sem : forall s d, TripOK s d ->
-  least_possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) + Q2R (VQ s d false))%R /\
-  greatest_possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) - Q2R (VQ s d true))%R /\
+  column_least_possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) + Q2R (VQ s d false))%R /\
+  column_greatest_possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) - Q2R (VQ s d true))%R /\
   (0 <= IZR (Dsd s d) + Q2R (VQ s d false))%R /\
   (IZR (Dsd s d) - Q2R (VQ s d true) <= 60000)%R /\
   (IZR (Dsd s d) + Q2R (VQ s d false) <= IZR (Dsd s d) - Q2R (VQ s d true))%R.
@@ -4471,11 +4628,11 @@ Proof.
   assert (Dn : (0 <= IZR (Dsd s d))%R).
   { rewrite <- Dp. apply IZR_le. apply (distance_nonneg dist _ _ _ (proj1 Sh)). }
   assert (Db : (IZR (Dsd s d) <= 29000)%R).
-  { rewrite <- Dp. apply IZR_le. pose proof (shortest_bound dist rs rd rt qs qd Hv _ _ _ Sh).
-    destruct (vi_n _ _ _ _ _ _ Hv). lia. }
-  assert (Ex1 : possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) + Q2R (VQ s d false))%R).
+  { rewrite <- Dp. apply IZR_le. pose proof (shortest_bound dist (vi_n _ _ _ Hv) (vi_diag _ _ _ Hv) (vi_dist _ _ _ Hv) _ _ _ Sh).
+    destruct (vi_n _ _ _ Hv). lia. }
+  assert (Ex1 : column_possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) + Q2R (VQ s d false))%R).
   { apply (possible_iff s d T). exists z1. split; [exact B1|]. split; [exact D1|]. rewrite <- C1. reflexivity. }
-  assert (Ex2 : possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) - Q2R (VQ s d true))%R).
+  assert (Ex2 : column_possible dist rs rd rt (toN s) (toN d) (IZR (Dsd s d) - Q2R (VQ s d true))%R).
   { apply (possible_iff s d T). exists z2. split; [exact B2|]. split; [exact D2|]. rewrite <- C2. ring. }
   split.
   { split; [exact Ex1|]. intros t' Ht'. apply (possible_iff s d T) in Ht'. destruct Ht' as (x & Bx & Dx & ->).
@@ -4495,8 +4652,8 @@ Qed.
 Local Notation QA := (qans n E RR D X I T0 Hp st1 Hv1 al).
 
 Lemma qans_spec : forall s d, TripOK s d ->
-  exists lo hi, least_possible dist rs rd rt (toN s) (toN d) lo /\
-    greatest_possible dist rs rd rt (toN s) (toN d) hi /\
+  exists lo hi, column_least_possible dist rs rd rt (toN s) (toN d) lo /\
+    column_greatest_possible dist rs rd rt (toN s) (toN d) hi /\
     repr (fst (QA s d)) (fval (fst (QA s d))) /\ repr (snd (QA s d)) (fval (snd (QA s d))) /\
     close (fval (fst (QA s d))) lo /\ close (fval (snd (QA s d))) hi.
 Proof.
@@ -4555,15 +4712,22 @@ Proof.
 Qed.
 
 Section Main.
-Variables (dist : list (list Z)) (rs rd rt qs qd : list N).
-Variables (xdist : array (array sint)) (xrs xrd xrt xqs xqd : array uint).
-Hypothesis Hv : valid_input dist rs rd rt qs qd.
+Variables (dist : list (list Z)) (observations : list (observation N)) (queries : list (N * N)).
+Local Notation rs := (obs_source observations).
+Local Notation rd := (obs_target observations).
+Local Notation rt := (obs_minutes observations).
+Local Notation qs := (map fst queries).
+Local Notation qd := (map snd queries).
+Variables (xdist : array (array sint)) (xo : obs_array) (xq : query_array).
+Hypothesis Hv : valid_input dist observations queries.
 Hypothesis Rd : repr xdist dist.
-Hypothesis Rrs : repr xrs rs.
-Hypothesis Rrd : repr xrd rd.
-Hypothesis Rrt : repr xrt rt.
-Hypothesis Rqs : repr xqs qs.
-Hypothesis Rqd : repr xqd qd.
+Hypothesis Lobs : to_Z (PArray.length xo) = Z.of_N (len rs).
+Hypothesis Rrs : field_at (fun k => os xo (of_Z (Z.of_nat k))) rs.
+Hypothesis Rrd : field_at (fun k => od xo (of_Z (Z.of_nat k))) rd.
+Hypothesis Rrt : field_at (fun k => ot xo (of_Z (Z.of_nat k))) rt.
+Hypothesis Lquery : to_Z (PArray.length xq) = Z.of_nat (List.length qs).
+Hypothesis Rqs : field_at (fun k => qs_at xq (of_Z (Z.of_nat k))) qs.
+Hypothesis Rqd : field_at (fun k => qd_at xq (of_Z (Z.of_nat k))) qd.
 
 Local Notation n := (PArray.length xdist).
 Local Notation W := (flatten (PArray.length xdist) xdist).
@@ -4572,28 +4736,28 @@ Local Notation X := (snd (fw (PArray.length xdist) W)).
 Local Notation I := (fst (fst (scan_roads (PArray.length xdist) W))).
 Local Notation P := (snd (fst (scan_roads (PArray.length xdist) W))).
 Local Notation E := (snd (scan_roads (PArray.length xdist) W)).
-Local Notation RR := (PArray.length xrs).
-Local Notation T0 := (build_T n E RR W D X I P xrs xrd xrt).
+Local Notation RR := (PArray.length xo).
+Local Notation T0 := (build_T n E RR W D X I P xo).
 Local Notation NN := (E + (E + RR)).
 
-Lemma nq_val : to_Z (PArray.length xqs) = Z.of_nat (List.length qs).
-Proof. pose proof (repr_uint_len xqs qs Rqs) as H. unfold len in H. etransitivity; [exact H | lia]. Qed.
+Lemma nq_val : to_Z (PArray.length xq) = Z.of_nat (List.length qs).
+Proof. exact Lquery. Qed.
 
 Theorem main_correct : exists o : list (R * R),
-  repr (roadtimes_impl xdist xrs xrd xrt xqs xqd) o /\ roadtimes_spec dist rs rd rt qs qd o.
+  repr (roadtimes_impl xdist xo xq) o /\ roadtimes_columns_spec dist rs rd rt qs qd o.
 Proof.
   unfold roadtimes_impl. cbv zeta.
   destruct (bdec (guard E RR)) as [Hg'|Hg'].
-  2:{ exfalso. rewrite (Hg dist rs rd rt qs qd xdist xrs Hv Rd Rrs) in Hg'. discriminate. }
+  2:{ exfalso. rewrite (Hg dist observations queries xdist xo xq Hv Rd Lobs) in Hg'. discriminate. }
   unfold answers. cbv zeta.
-  pose (Hp := build_ok n E RR W D X I P xrs xrd xrt Hg').
+  pose (Hp := build_ok n E RR W D X I P xo Hg').
   pose (F := fun j => qans n E RR D X I T0 Hp (phase1 T0 (E + RR) E (E + E) Hp)
                        (phase1_VS T0 (E + RR) E (E + E) Hp) (al2 (sO (phase1 T0 (E + RR) E (E + E) Hp)) (E + E) NN)
-                       (aget xqs j) (aget xqd j)).
+                       (qs_at xq j) (qd_at xq j)).
   match goal with |- context [forl 0 ?nq ?f (PArray.make ?nq ?z0)] => set (ff := f) end.
   assert (Hf : forall j out, ff j out = out.[j <- F j]) by (intros j out; exact_no_check (eq_refl (ff j out))).
-  destruct (fill1P (PArray.length xqs) ff F (PrimFloat.zero, PrimFloat.zero) Hf (lboundI xqs)) as [HL' HC'].
-  set (out := forl 0 (PArray.length xqs) ff (PArray.make (PArray.length xqs) (PrimFloat.zero, PrimFloat.zero))) in *.
+  destruct (fill1P (PArray.length xq) ff F (PrimFloat.zero, PrimFloat.zero) Hf (query_length_bound xq)) as [HL' HC'].
+  set (out := forl 0 (PArray.length xq) ff (PArray.make (PArray.length xq) (PrimFloat.zero, PrimFloat.zero))) in *.
   pose (o := map (fun k => (fval (fst (F (of_Z (Z.of_nat k)))), fval (snd (F (of_Z (Z.of_nat k))))))
                  (seq 0 (List.length qs))).
   assert (Lo : List.length o = List.length qs) by (unfold o; rewrite length_map, length_seq; reflexivity).
@@ -4601,16 +4765,16 @@ Proof.
             nth_error o k = Some (fval (fst (F (of_Z (Z.of_nat k)))), fval (snd (F (of_Z (Z.of_nat k)))))).
   { intros k Hk. unfold o. rewrite nth_error_map, nth_error_seq. destruct (Nat.ltb_spec k (List.length qs)); [reflexivity|lia]. }
   assert (Qk : forall k, (k < List.length qs)%nat ->
-     exists lo hi, least_possible dist rs rd rt (get_list_N qs (N.of_nat k)) (get_list_N qd (N.of_nat k)) lo /\
-       greatest_possible dist rs rd rt (get_list_N qs (N.of_nat k)) (get_list_N qd (N.of_nat k)) hi /\
+     exists lo hi, column_least_possible dist rs rd rt (get_list_N qs (N.of_nat k)) (get_list_N qd (N.of_nat k)) lo /\
+       column_greatest_possible dist rs rd rt (get_list_N qs (N.of_nat k)) (get_list_N qd (N.of_nat k)) hi /\
        repr (fst (F (of_Z (Z.of_nat k)))) (fval (fst (F (of_Z (Z.of_nat k))))) /\
        repr (snd (F (of_Z (Z.of_nat k)))) (fval (snd (F (of_Z (Z.of_nat k))))) /\
        close (fval (fst (F (of_Z (Z.of_nat k))))) lo /\ close (fval (snd (F (of_Z (Z.of_nat k))))) hi).
-  { intros k Hk. destruct (query_ok dist rs rd rt qs qd xqs xqd Hv Rqs Rqd k Hk) as (T & Es & Ed).
-    assert (T' : TripOK dist (aget xqs (of_Z (Z.of_nat k))) (aget xqd (of_Z (Z.of_nat k)))) by exact T.
-    assert (Es' : toN (aget xqs (of_Z (Z.of_nat k))) = get_list_N qs (N.of_nat k)) by exact Es.
-    assert (Ed' : toN (aget xqd (of_Z (Z.of_nat k))) = get_list_N qd (N.of_nat k)) by exact Ed.
-    destruct (qans_spec dist rs rd rt qs qd xdist xrs xrd xrt Hv Rd Rrs Rrd Rrt Hp _ _ T')
+  { intros k Hk. destruct (query_ok dist observations queries xo xq Hv Rqs Rqd k Hk) as (T & Es & Ed).
+    assert (T' : TripOK dist (qs_at xq (of_Z (Z.of_nat k))) (qd_at xq (of_Z (Z.of_nat k)))) by exact T.
+    assert (Es' : toN (qs_at xq (of_Z (Z.of_nat k))) = get_list_N qs (N.of_nat k)) by exact Es.
+    assert (Ed' : toN (qd_at xq (of_Z (Z.of_nat k))) = get_list_N qd (N.of_nat k)) by exact Ed.
+    destruct (qans_spec dist observations queries xdist xo xq Hv Rd Lobs Rrs Rrd Rrt Hp _ _ T')
       as (lo & hi & H1 & H2 & H3 & H4 & H5 & H6).
     rewrite Es', Ed' in H1, H2.
     exists lo, hi. exact_no_check (conj H1 (conj H2 (conj H3 (conj H4 (conj H5 H6))))). }
@@ -4619,8 +4783,8 @@ Proof.
     + rewrite Lo. rewrite <- nq_val. exact_no_check (f_equal to_Z (eq_sym HL')).
     + intros k Hk. rewrite Lo in Hk. eexists. split; [apply No; exact Hk|].
       destruct (Qk k Hk) as (lo & hi & _ & _ & R1 & R2 & _).
-      assert (Hk' : (to_Z (of_Z (Z.of_nat k)) < to_Z (PArray.length xqs))%Z).
-      { pose proof nq_val. rewrite to_Z_of_Z_small by (rewrite wB_val; pose proof (lboundI xqs); lia). lia. }
+      assert (Hk' : (to_Z (of_Z (Z.of_nat k)) < to_Z (PArray.length xq))%Z).
+      { pose proof nq_val. rewrite to_Z_of_Z_small by (rewrite wB_val; pose proof (query_length_bound xq); lia). lia. }
       pose proof (HC' _ Hk') as Ek.
       assert (Rp : repr (F (of_Z (Z.of_nat k)))
                         (fval (fst (F (of_Z (Z.of_nat k)))), fval (snd (F (of_Z (Z.of_nat k)))))) by (split; assumption).
@@ -4642,17 +4806,43 @@ End P_MF.
 (* The spec's items, at top level                                      *)
 (* ================================================================== *)
 
-Definition roadtimes : array (array sint) -> array uint -> array uint ->
-  array uint -> array uint -> array uint -> array (float * float) := roadtimes_impl.
+Definition roadtimes : array (array sint) -> obs_array -> query_array -> array (float * float) := roadtimes_impl.
 
-Definition roadtimes_correct :
-  forall (dist : list (list Z)) (rs rd rt qs qd : list N)
-         (xdist : array (array sint))
-         (xrs xrd xrt xqs xqd : array uint),
-    valid_input dist rs rd rt qs qd ->
-    repr xdist dist -> repr xrs rs -> repr xrd rd -> repr xrt rt ->
-    repr xqs qs -> repr xqd qd ->
-    exists o : list (R * R),
-      repr (roadtimes xdist xrs xrd xrt xqs xqd) o /\
-      roadtimes_spec dist rs rd rt qs qd o
-  := main_correct.
+Local Open Scope N_scope.
+Lemma answers_fields dist observations queries out : roadtimes_columns_spec dist (obs_source observations) (obs_target observations) (obs_minutes observations) (map fst queries) (map snd queries) out -> roadtimes_spec dist observations queries out.
+Proof.
+  unfold roadtimes_columns_spec, roadtimes_spec. rewrite query_count. intros [L H]. split; [exact L|].
+  intros j [u v] E.
+  assert (J : N.of_nat j < len queries).
+  { unfold len. apply (proj2 (N2Z.inj_lt _ _)). rewrite !nat_N_Z. apply Nat2Z.inj_lt.
+    apply nth_error_Some. intro O. discriminate (eq_trans (eq_sym E) O). }
+  assert (F : nth_error queries (N.to_nat (N.of_nat j)) = Some (u,v)) by now rewrite Nat2N.id.
+  specialize (H _ J). rewrite (field_at_index _ _ _ _ F), (field_at_index _ _ _ _ F), Nat2N.id in H.
+  unfold column_least_possible, column_greatest_possible, column_possible in H.
+  setoid_rewrite delivery_fields in H.
+  destruct (nth j out (0,0)%R). exact H.
+Qed.
+Local Close Scope N_scope.
+
+Theorem roadtimes_correct :
+  forall (dist : list (list Z)) (observations : list (observation N)) (queries : list (N * N))
+         (xdist : array (array sint)) (xo : obs_array) (xq : query_array),
+    valid_input dist observations queries -> repr xdist dist -> repr xo observations -> repr xq queries ->
+    exists o : list (R * R), repr (roadtimes xdist xo xq) o /\ roadtimes_spec dist observations queries o.
+Proof.
+  intros dist observations queries xdist xo xq Hv Rd Ro Rq.
+  unfold roadtimes.
+  enough (exists o, repr (roadtimes_impl xdist xo xq) o /\ roadtimes_columns_spec dist (obs_source observations) (obs_target observations) (obs_minutes observations) (map fst queries) (map snd queries) o)
+    as (o & R & S) by (exists o; split; [exact R|now apply answers_fields]).
+  apply (main_correct dist observations queries); try assumption.
+  - unfold obs_source, len. rewrite length_map, nat_N_Z. symmetry. exact (proj1 Ro).
+  - exact (represented_field xo observations observation_source
+      observation_source Ro (fun _ _ H => proj1 H)).
+  - exact (represented_field xo observations observation_destination
+      observation_destination Ro (fun _ _ H => proj1 (proj2 H))).
+  - exact (represented_field xo observations observed_minutes observed_minutes
+      Ro (fun _ _ H => proj2 (proj2 H))).
+  - rewrite length_map. symmetry. exact (proj1 Rq).
+  - exact (represented_field xq queries fst fst Rq (fun _ _ H => proj1 H)).
+  - exact (represented_field xq queries snd snd Rq (fun _ _ H => proj2 H)).
+Qed.

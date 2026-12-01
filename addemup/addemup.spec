@@ -124,8 +124,7 @@ Record valid_input (desired_sum : N)
     The output is true exactly when two distinct cards, each in an allowed orientation,
     sum to the target. *)
 Definition addemup_spec (desired_sum : N) (cards : list N)
-  (output : bool)
-    : Prop :=
+  (output : bool) : Prop :=
   output = true <-> winnable desired_sum cards.
 
 (** ** Complexity *)
@@ -158,11 +157,11 @@ Program addemup : uint -> array uint -> bool.
     returns a represented output satisfying
     [addemup_spec]. *)
 Specification addemup_correct :
-  forall (desired_sum : N) (cards : list N)
-         (desired_sum_int : uint) (cards_arr : array uint),
+  forall (desired_sum : N) (cards : list N) (desired_sum_int : uint)
+         (cards_arr : array uint),
   valid_input desired_sum cards ->
-  repr desired_sum_int desired_sum -> repr cards_arr cards
-    ->
+  repr desired_sum_int desired_sum ->
+  repr cards_arr cards ->
   exists output : bool,
     repr (addemup desired_sum_int cards_arr) output /\
     addemup_spec desired_sum cards output.
@@ -176,11 +175,11 @@ Complexity addemup_cost for addemup.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + 1) + c2 steps of the cost model on a valid input, n the number of cards (the sort of the readings and one binary search per reading; the digits of a card are a bounded number), for two constants
     quantified before the inputs, on every valid input. [@requirement addemup_time_spec] *)
 Specification addemup_time : exists c1 c2 : nat,
-  forall (desired_sum : N) (cards : list N)
-  (desired_sum_int : uint) (cards_arr : array uint),
+  forall (desired_sum : N) (cards : list N) (desired_sum_int : uint)
+         (cards_arr : array uint),
   valid_input desired_sum cards ->
-  repr desired_sum_int desired_sum -> repr cards_arr cards
-  ->
+  repr desired_sum_int desired_sum ->
+  repr cards_arr cards ->
   addemup_time_spec c1 c2 (size cards_arr) (cost2 addemup_cost desired_sum_int cards_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

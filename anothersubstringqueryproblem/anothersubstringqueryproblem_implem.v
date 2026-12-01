@@ -246,6 +246,7 @@ Elpi complexity andb.
 Elpi complexity orb.
 Elpi complexity negb.
 Elpi complexity fst.
+Elpi complexity snd.
 Elpi complexity bdec.
 Arguments bdec_cost : simpl never.
 
@@ -2387,31 +2388,32 @@ End Answer.
 (* ================================================================== *)
 
 Fixpoint qloop (x : PrimString.string) (n : int) (sa L R C roots : array int) (D : int)
-    (ts : array PrimString.string) (ks : array int) (out : array int) (q Q : int)
+    (ts : array (PrimString.string * uint)) (out : array int) (q Q : int)
     (H : Acc (Zwf 0) (gap Q q)) {struct H} : array int :=
   match bdec (q <? Q) with
   | left Hq =>
-      qloop x n sa L R C roots D ts ks
-        out.[q <- answer1 x n sa L R C roots D ts.[q] ks.[q]] (q + 1) Q
+      let a := let '(pattern, rank) := ts.[q] in answer1 x n sa L R C roots D pattern rank in
+      qloop x n sa L R C roots D ts
+        out.[q <- a] (q + 1) Q
         (Acc_inv H (dec_step Q q Hq))
   | right _ => out
   end.
 Elpi complexity qloop.
 Arguments qloop_cost : simpl never.
 
-Lemma qloop_eq : forall x n sa L R C roots D ts ks out q Q H,
-  qloop x n sa L R C roots D ts ks out q Q H =
+Lemma qloop_eq : forall x n sa L R C roots D ts out q Q H,
+  qloop x n sa L R C roots D ts out q Q H =
   match bdec (q <? Q) with
   | left Hq =>
-      qloop x n sa L R C roots D ts ks
-        out.[q <- answer1 x n sa L R C roots D ts.[q] ks.[q]] (q + 1) Q
+      let a := let '(pattern, rank) := ts.[q] in answer1 x n sa L R C roots D pattern rank in
+      qloop x n sa L R C roots D ts
+        out.[q <- a] (q + 1) Q
         (Acc_inv H (dec_step Q q Hq))
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition kth_occurrences_impl (x : PrimString.string) (ts : array PrimString.string)
-    (ks : array uint) : array sint :=
+Definition kth_occurrences_impl (x : PrimString.string) (ts : array (PrimString.string * uint)) : array sint :=
   let n := PrimString.length x in
   let sa := build_sa x n in
   let D := depth_loop n 0 (Zwf_well_founded 0 (gap 20 0)) in
@@ -2420,18 +2422,18 @@ Definition kth_occurrences_impl (x : PrimString.string) (ts : array PrimString.s
     build sa (PArray.make M 0) (PArray.make M 0) (PArray.make M 0) (PArray.make (n + 1) 0)
       n D 0 1 (Zwf_well_founded 0 (gap n 0)) in
   let Q := PArray.length ts in
-  qloop x n sa L R C roots D ts ks (PArray.make Q 0) 0 Q (Zwf_well_founded 0 (gap Q 0)).
+  qloop x n sa L R C roots D ts (PArray.make Q 0) 0 Q (Zwf_well_founded 0 (gap Q 0)).
 Elpi complexity kth_occurrences_impl.
 Arguments kth_occurrences_impl_cost : simpl never.
 
-Lemma qloop_spec : forall x n sa L R C roots D ts ks Q z q out H, gap Q q = z ->
+Lemma qloop_spec : forall x n sa L R C roots D ts Q z q out H, gap Q q = z ->
   PArray.length out = Q -> ((φ q) <= (φ Q))%Z ->
-  (forall y : int, ((φ y) < (φ q))%Z -> out.[y] = answer1 x n sa L R C roots D ts.[y] ks.[y]) ->
-  PArray.length (qloop x n sa L R C roots D ts ks out q Q H) = Q /\
+  (forall y : int, ((φ y) < (φ q))%Z -> out.[y] = answer1 x n sa L R C roots D (fst ts.[y]) (snd ts.[y])) ->
+  PArray.length (qloop x n sa L R C roots D ts out q Q H) = Q /\
   forall y : int, ((φ y) < (φ Q))%Z ->
-    (qloop x n sa L R C roots D ts ks out q Q H).[y] = answer1 x n sa L R C roots D ts.[y] ks.[y].
+    (qloop x n sa L R C roots D ts out q Q H).[y] = answer1 x n sa L R C roots D (fst ts.[y]) (snd ts.[y]).
 Proof.
-  intros x n sa L R C roots D ts ks Q z.
+  intros x n sa L R C roots D ts Q z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros q out H Hz Hl Hq Ha. rewrite qloop_eq.
   destruct (bdec (q <? Q)) as [Hin | Hin].
@@ -2440,7 +2442,12 @@ Proof.
     apply (IH (gap Q (q + 1))); [rewrite <- Hz; apply dec_step; exact Hin | reflexivity
           | rewrite alength_set; exact Hl | lia | ].
     intros y Hy. destruct (Z.eq_dec (φ y) (φ q)) as [E|E].
-    + apply to_Z_inj in E. subst y. apply aget_set_same. rewrite Hl. exact Hin.
+    + apply to_Z_inj in E. subst y. rewrite aget_set_same by (rewrite Hl; exact Hin).
+      assert (E : forall p : PrimString.string * uint,
+        (let '(pattern, rank) := p in answer1 x n sa L R C roots D pattern rank) =
+        answer1 x n sa L R C roots D (fst p) (snd p)).
+      { intros []; reflexivity. }
+      exact (E ts.[q]).
     + rewrite aget_set_other by (intro F; subst; lia). apply Ha. lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hin.
     split; [exact Hl|]. intros y Hy. apply Ha. lia.
@@ -2453,13 +2460,16 @@ Proof.
 Qed.
 
 Lemma kth_occurrences_impl_correct :
-  forall (s : string) (ts : list string) (ks : list N)
-         (x : PrimString.string) (y : array PrimString.string) (z : array uint),
-  valid_input s ts ks -> repr x s -> repr y ts -> repr z ks ->
-  exists o : list Z, repr (kth_occurrences_impl x y z) o /\ kth_occurrences_spec s ts ks o.
+  forall (s : string) (qs : list (string * N))
+         (x : PrimString.string) (y : array (PrimString.string * uint)),
+  valid_input s qs -> repr x s -> repr y qs ->
+  exists o : list Z, repr (kth_occurrences_impl x y) o /\ kth_occurrences_spec s qs o.
 Proof.
-  intros s ts ks x y z Hv Hx Hy Hz.
-  destruct Hv as [Vs _ Vq Vks Vt _ Vk Vsum].
+  intros s qs x y Hv Hx Hy.
+  set (ts := map fst qs) in *. set (ks := map snd qs) in *.
+  destruct Hv as [Vs _ Vq Vqueries Vsum].
+  fold ts in Vsum.
+  assert (Lts : List.length ts = List.length qs) by (unfold ts; apply length_map).
   unfold slen, len in *.
   set (o := map (fun q => answer s (nth q ts EmptyString) (nth q ks 0%N)) (seq 0 (List.length ts))).
   exists o.
@@ -2517,33 +2527,39 @@ Proof.
   assert (Hneg0 : forall y0 : int, ((φ y0) < (φ 0))%Z -> False).
   { intros y0 Hy0. change (φ 0) with 0%Z in Hy0.
     exact (Z.lt_irrefl _ (Z.le_lt_trans _ _ _ (proj1 (to_Z_bounded y0)) Hy0)). }
-  pose proof (qloop_spec x n sa L R C roots D y z Q (gap Q 0) 0 (PArray.make Q 0)
+  pose proof (qloop_spec x n sa L R C roots D y Q (gap Q 0) 0 (PArray.make Q 0)
               (Zwf_well_founded 0 (gap Q 0)) eq_refl LQ
               ltac:(change (φ 0) with 0%Z; exact (proj1 (to_Z_bounded Q)))
               (fun y0 Hy0 => False_ind _ (Hneg0 y0 Hy0)))
     as [Lo Co].
-  set (out := qloop x n sa L R C roots D y z (PArray.make Q 0) 0 Q (Zwf_well_founded 0 (gap Q 0))) in *.
-  destruct Hy as [Hyl Hyc]. destruct Hz as [Hzl Hzc].
-  assert (HQ : (φ Q) = Z.of_nat (List.length ts)) by (symmetry; exact Hyl).
+  set (out := qloop x n sa L R C roots D y (PArray.make Q 0) 0 Q (Zwf_well_founded 0 (gap Q 0))) in *.
+  destruct Hy as [Hyl Hyc].
+  assert (HQ : (φ Q) = Z.of_nat (List.length ts)) by (rewrite Lts; symmetry; exact Hyl).
   assert (Hlo : List.length o = List.length ts) by (unfold o; rewrite length_map, length_seq; reflexivity).
   (* each cell *)
   assert (Hcell : forall q : nat, (q < List.length ts)%nat ->
             Sint63.to_Z (out.[of_Z (Z.of_nat q)]) = answer s (nth q ts EmptyString) (nth q ks 0%N)).
   { intros q Hq.
-    destruct (Hyc q Hq) as (t & Et & Rt).
-    destruct (Hzc q ltac:(lia)) as (k & Ek & Rk).
+    destruct (Hyc q ltac:(rewrite <- Lts; exact Hq)) as ([t k] & E & Rt & Rk).
+    assert (Et : nth_error ts q = Some t) by
+      (unfold ts; exact (eq_trans (nth_error_map fst q qs) (f_equal (option_map fst) E))).
+    assert (Ek : nth_error ks q = Some k) by
+      (unfold ks; exact (eq_trans (nth_error_map snd q qs) (f_equal (option_map snd) E))).
     assert (Eq : (φ (of_Z (Z.of_nat q))) = Z.of_nat q) by (apply phi_of_Z; rewrite wB_val; lia).
     rewrite Co by (rewrite Eq; lia).
     rewrite (nth_error_nth _ _ _ Et), (nth_error_nth _ _ _ Ek).
-    unfold repr, repr_uint in Rk. rewrite <- Rk.
+    change (Z.to_N (φ (snd y.[of_Z (Z.of_nat q)])) = k) in Rk.
+    rewrite <- Rk.
     assert (Tin : In t ts) by (eapply nth_error_In; exact Et).
-    assert (Kin : In k ks) by (eapply nth_error_In; exact Ek).
-    rewrite Forall_forall in Vt, Vk.
-    pose proof (Vt t Tin). pose proof (Vk k Kin). pose proof (total_len_in ts t Tin).
+    rewrite Forall_forall in Vqueries.
+    specialize (Vqueries _ (nth_error_In _ _ E)).
+    change (1 <= slen t /\ lowercase t /\ 1 <= k <= slen s)%N in Vqueries.
+    destruct Vqueries as (Vt & _ & Vk).
+    pose proof (total_len_in ts t Tin).
     unfold slen in *.
     apply (answer1_spec x s n sa L R C roots D Dn (1 + (φ n) * (Z.of_nat Dn + 1)) Hx Hn Bn Hsa HD
              ltac:(lia) PD Hb); [exact Rt | lia |].
-    pose proof (to_Z_bounded (z.[of_Z (Z.of_nat q)])). lia. }
+    pose proof (to_Z_bounded (snd y.[of_Z (Z.of_nat q)])). lia. }
   split.
   - split.
     + rewrite Hlo. assert (E : (φ (PArray.length out)) = Z.of_nat (List.length ts)) by (rewrite Lo; exact HQ).
@@ -2553,26 +2569,23 @@ Proof.
       * unfold o. rewrite nth_error_map, nth_error_seq.
         destruct (Nat.ltb_spec q (List.length ts)); [reflexivity | lia].
       * unfold repr, repr_sint. exact (Hcell q Hq).
-  - split; [unfold len; rewrite Hlo; reflexivity|].
-    intros q t k Et Ek.
-    assert (Hq : (q < List.length ts)%nat) by (apply nth_error_Some; congruence).
-    unfold o. rewrite nth_error_map, nth_error_seq.
-    destruct (Nat.ltb_spec q (List.length ts)); [|lia]. simpl.
-    rewrite (nth_error_nth _ _ _ Et), (nth_error_nth _ _ _ Ek). reflexivity.
+  - unfold kth_occurrences_spec. apply nth_ext with
+      (d := 0%Z) (d' := answer s EmptyString 0%N).
+    + rewrite Hlo, length_map. exact Lts.
+    + intros q Hq. rewrite Hlo in Hq.
+      assert (Eo : nth_error o q = Some (answer s (nth q ts EmptyString) (nth q ks 0%N))).
+      { unfold o. rewrite nth_error_map, nth_error_seq.
+        destruct (Nat.ltb_spec q (List.length ts)); [reflexivity | lia]. }
+      rewrite (nth_error_nth _ _ 0%Z Eo).
+      rewrite (@map_nth (string * N) Z (fun '(pattern, rank) => answer s pattern rank)
+        qs (EmptyString, 0%N)).
+      unfold ts, ks. rewrite (map_nth fst qs (EmptyString, 0%N)), (map_nth snd qs (EmptyString, 0%N)).
+      destruct (nth q qs (EmptyString, 0%N)). reflexivity.
 Qed.
 
-Definition kth_occurrences :
-  PrimString.string -> array PrimString.string -> array uint -> array sint :=
-  kth_occurrences_impl.
+Definition kth_occurrences := kth_occurrences_impl.
 Elpi complexity kth_occurrences.
-
-Definition kth_occurrences_correct :
-  forall (s : string) (ts : list string) (ks : list N)
-         (x : PrimString.string) (y : array PrimString.string) (z : array uint),
-  valid_input s ts ks -> repr x s -> repr y ts -> repr z ks ->
-  exists o : list Z, repr (kth_occurrences x y z) o /\
-                     kth_occurrences_spec s ts ks o
-  := kth_occurrences_impl_correct.
+Definition kth_occurrences_correct := kth_occurrences_impl_correct.
 
 (* ================================================================== *)
 (* Cost                                                                *)
@@ -2796,10 +2809,10 @@ Ltac gen_answer1 := repeat match goal with |- context [@cost ?T ?X] =>
     have Hc := (answer1_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC t tC k kC); cost_align Hc;
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
-Fixpoint slen_from (ts : array PrimString.string) (q : Z) (c : nat) : nat :=
+Fixpoint slen_from (ts : array (PrimString.string * uint)) (q : Z) (c : nat) : nat :=
   match c with
   | O => 0
-  | S c' => (Z.to_nat (φ (PrimString.length ts.[of_Z q])) + slen_from ts (q + 1) c')%nat
+  | S c' => (Z.to_nat (φ (PrimString.length (fst ts.[of_Z q]))) + slen_from ts (q + 1) c')%nat
   end.
 
 Ltac head_of t := lazymatch t with ?f _ => head_of f | _ => t end.
@@ -2841,15 +2854,15 @@ Proof. apply to_Z_inj. rewrite Uint63.of_Z_spec. apply Z.mod_small, to_Z_bounded
 Definition qloop_fix := ltac:(let b := eval cbv beta delta [qloop_cost] in (qloop_cost stepsCM) in
   match b with context [?F] => is_fix F; exact F end).
 
-Lemma qloop_cost_fix x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC ks ksC out outC q qC Q QC H HC :
-  cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (qloop_cost stepsCM x xC) n nC) sa saC) L LC) R RC) C CC) roots rootsC) D DC) ts tsC) ks ksC) out outC) q qC) Q QC) H HC)
-  = cost (qloop_fix x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC ks ksC out outC q qC Q QC H HC).
+Lemma qloop_cost_fix x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC out outC q qC Q QC H HC :
+  cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (qloop_cost stepsCM x xC) n nC) sa saC) L LC) R RC) C CC) roots rootsC) D DC) ts tsC) out outC) q qC) Q QC) H HC)
+  = cost (qloop_fix x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC out outC q qC Q QC H HC).
 Proof. reflexivity. Qed.
 
-Lemma qloop_fix_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC ks ksC Q QC j :
+Lemma qloop_fix_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC Q QC j :
   (φ n < 2 ^ Z.of_nat j)%Z ->
   forall c out outC q qC H HC, Z.to_nat (gap Q q) = c ->
-  (cost (qloop_fix x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC ks ksC out outC q qC Q QC H HC)
+  (cost (qloop_fix x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC out outC q qC Q QC H HC)
     <= c * (j * 400 + Z.to_nat (φ D) * 100 + 200) + j * (slen_from ts (φ q) c * 120) + 10)%nat.
 Proof.
   intros Hj.
@@ -2859,18 +2872,30 @@ Proof.
     + exfalso. pose proof (gap_succ Q q' e). lia.
     + lia.
   - cost_unfold_fix. cbn beta iota zeta. rewrite ?cost_cast ?cost_expr_step ?cost_expr_seq. hide_bdec.
-    cost_destruct (bdec (q' <? Q)); cbn beta iota zeta; pair_rec qloop_fix; cost_simpl.
+    cost_destruct (bdec (q' <? Q)); cbn beta iota zeta; cost_simpl.
     + pose proof (gap_succ Q q' e) as Hs.
       assert (Eq1 : φ (q' + 1) = (φ q' + 1)%Z).
       { pose proof (proj1 (Uint63.ltb_spec _ _) e). zify; Z.to_euclidean_division_equations; lia. }
       assert (Hc' : Z.to_nat (gap Q (q' + 1)) = c) by (unfold gap in *; lia).
+      match goal with |- (?lhs <= ?rhs)%nat =>
+        let p := eval pattern (Uint63.of_Z (φ q')) in rhs in
+        lazymatch p with ?f _ =>
+          refine (eq_ind_r (fun bound => (lhs <= bound)%nat) _ (f_equal f (of_to q')))
+        end
+      end.
+      set (cellC := array_elems tsC q') in *. clearbody cellC.
+      set (cell := ts.[q']) in *.
+      change (prod_cost stepsCM PrimString.string (string_cost stepsCM)
+        uint (int_cost stepsCM) cell) in cellC.
+      clearbody cell. destruct cellC as [pattern patternC rank rankC].
+      pair_rec qloop_fix. cost_simpl.
       prim_simpl. zl answer1_cost 9%nat. gen_answer1. specialize (Hanswer1 j Hj).
       match type of Er with _ = ?t => lazymatch t with
-        qloop_fix _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ?o ?oC ?q ?qC _ _ ?h ?hC =>
+        qloop_fix _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ?o ?oC ?q ?qC _ _ ?h ?hC =>
         have HI := IH o oC q qC h hC Hc' end end.
       match type of Er with (?c, ?a) = _ => match type of HI with (_ <= ?B)%nat =>
         assert (HI2 : (c <= B)%nat) by (change c with (cost (c, a)); rewrite Er; exact HI) end end.
-      clear HI Er. rewrite of_to. rewrite Eq1 in HI2. nia.
+      clear HI Er. rewrite Eq1 in HI2. nia.
     + lia.
 
 Qed.
@@ -3370,9 +3395,9 @@ Proof.
   apply build_fix_time; auto.
 Qed.
 
-Lemma qloop_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC ks ksC out outC q qC Q QC H HC j :
+Lemma qloop_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC out outC q qC Q QC H HC j :
   (φ n < 2 ^ Z.of_nat j)%Z ->
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (qloop_cost stepsCM x xC) n nC) sa saC) L LC) R RC) C CC) roots rootsC) D DC) ts tsC) ks ksC) out outC) q qC) Q QC) H HC)
+  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (qloop_cost stepsCM x xC) n nC) sa saC) L LC) R RC) C CC) roots rootsC) D DC) ts tsC) out outC) q qC) Q QC) H HC)
     <= Z.to_nat (gap Q q) * (j * 400 + Z.to_nat (φ D) * 100 + 200) + j * (slen_from ts (φ q) (Z.to_nat (gap Q q)) * 120) + 10)%nat.
 Proof.
   intros Hj. rewrite qloop_cost_fix. apply qloop_fix_time; auto.
@@ -3408,14 +3433,14 @@ Ltac gen_build_sa := repeat match goal with |- context [@cost ?T ?X] =>
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
 Ltac gen_qloop := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (qloop_cost _ ?x ?xC) ?n ?nC) ?sa ?saC) ?L ?LC) ?R ?RC) ?C ?CC) ?roots ?rootsC) ?D ?DC) ?ts ?tsC) ?ks ?ksC) ?out ?outC) ?q ?qC) ?Q ?QC) ?H ?HC =>
+  lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (qloop_cost _ ?x ?xC) ?n ?nC) ?sa ?saC) ?L ?LC) ?R ?RC) ?C ?CC) ?roots ?rootsC) ?D ?DC) ?ts ?tsC) ?out ?outC) ?q ?qC) ?Q ?QC) ?H ?HC =>
     let Hc := fresh "Hqloop" in
-    have Hc := (qloop_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC ks ksC out outC q qC Q QC H HC); cost_align Hc;
+    have Hc := (qloop_time x xC n nC sa saC L LC R RC C CC roots rootsC D DC ts tsC out outC q qC Q QC H HC); cost_align Hc;
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
-Lemma kth_occurrences_impl_time x xC ts tsC ks ksC j :
+Lemma kth_occurrences_impl_time x xC ts tsC j :
   (Z.to_nat (φ (PrimString.length x)) <= 2 ^ j)%nat -> (φ (PrimString.length x) < 2 ^ Z.of_nat j)%Z ->
-  (cost (extract (extract (kth_occurrences_impl_cost stepsCM x xC) ts tsC) ks ksC)
+  (cost (extract (kth_occurrences_impl_cost stepsCM x xC) ts tsC)
     <= (j + 1) * (Z.to_nat (φ (PrimString.length x)) * (j * 400) + Z.to_nat (φ (PrimString.length x)) * 200 + 600)
        + Z.to_nat (φ (PrimString.length x)) * 3200
        + Z.to_nat (φ (PArray.length ts)) * (j * 400 + 2200)
@@ -3428,7 +3453,7 @@ Proof.
   match goal with |- context [build ?x1 ?x2 ?x3 ?x4 ?x5 ?x6 ?x7 ?x8 ?x9 ?x10] =>
     cost_destruct_witness (build x1 x2 x3 x4 x5 x6 x7 x8 x9 x10) as [lrc lrcC rt rtC] eqn:Eb end.
   destruct lrcC as [lr lrC cc ccC]. destruct lrC as [l lC r rC].
-  cost_simpl. zl qloop_cost 13%nat. gen_qloop. specialize (Hqloop j Hj').
+  cost_simpl. zl qloop_cost 12%nat. gen_qloop. specialize (Hqloop j Hj').
   pose proof (depth_loop_le _ (PrimString.length x) 0 (Zwf_well_founded 0 (gap 20 0)) eq_refl ltac:(change (φ 0) with 0%Z; lia)) as HD.
   set (D := depth_loop (PrimString.length x) 0 (Zwf_well_founded 0 (gap 20 0))) in *.
   change (Z.to_nat (gap 20 0)) with 20%nat in Hdepth_loop.
@@ -3445,18 +3470,17 @@ Proof.
   nia.
 Qed.
 
-Lemma sizes_slen (ts : array PrimString.string) : forall c a acc,
-  List.fold_left (fun (acc i : nat) => (acc + size ts.[Uint63.of_Z (Z.of_nat i)])%nat) (List.seq a c) acc
-  = (acc + slen_from ts (Z.of_nat a) c)%nat.
+Lemma sizes_slen (ts : array (PrimString.string * uint)) : forall c a,
+  pattern_sizes_from ts a c = slen_from ts a c.
 Proof.
-  induction c as [|c IH]; intros a acc; cbn [List.seq List.fold_left slen_from]; [lia|].
-  rewrite IH. rewrite Nat2Z.inj_succ. unfold Z.succ. unfold size, size_string. lia.
+  induction c as [|c IH]; intros a; cbn [pattern_sizes_from slen_from]; [reflexivity|].
+  now rewrite IH.
 Qed.
 
 Ltac gen_impl j Hj Hj' := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (kth_occurrences_impl_cost _ ?x ?xC) ?ts ?tsC) ?ks ?ksC =>
+  lazymatch X with extract (kth_occurrences_impl_cost _ ?x ?xC) ?ts ?tsC =>
     let Hc := fresh "Himpl" in
-    have Hc := (kth_occurrences_impl_time x xC ts tsC ks ksC j Hj Hj'); cost_align Hc;
+    have Hc := (kth_occurrences_impl_time x xC ts tsC j Hj Hj'); cost_align Hc;
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
 Lemma final_arith N Q S j c :
@@ -3475,10 +3499,10 @@ Proof.
 Qed.
 
 Lemma kth_occurrences_time_concrete : exists c1 c2 : nat,
-  forall (text_str : PrimString.string) (patterns_arr : array PrimString.string) (ranks_arr : array uint),
-  (cost3 kth_occurrences_cost text_str patterns_arr ranks_arr <= c1 * ((size text_str + 1) * (Nat.log2 (size text_str) + 1) * (Nat.log2 (size text_str) + 1) + (sizes patterns_arr + size patterns_arr + 1) * (Nat.log2 (size text_str) + 1)) + c2)%nat.
+  forall (text_str : PrimString.string) (patterns_arr : array (PrimString.string * uint)),
+  (cost2 kth_occurrences_cost text_str patterns_arr <= c1 * ((size text_str + 1) * (Nat.log2 (size text_str) + 1) * (Nat.log2 (size text_str) + 1) + (pattern_sizes patterns_arr + size patterns_arr + 1) * (Nat.log2 (size text_str) + 1)) + c2)%nat.
 Proof.
-  exists 5000%nat, 3000%nat. intros x ts ks.
+  exists 5000%nat, 3000%nat. intros x ts.
   match goal with |- (_ <= ?r)%nat => remember r as RHS eqn:ER end.
   set (N := size x). set (j := (Nat.log2 N + 1)%nat).
   assert (Hj : (Z.to_nat (φ (PrimString.length x)) <= 2 ^ j)%nat).
@@ -3492,10 +3516,10 @@ Proof.
     pose proof (to_Z_bounded (PrimString.length x)).
     assert (EN : φ (PrimString.length x) = Z.of_nat N) by (unfold N, size, size_string; lia).
     rewrite EN. rewrite <- pow2_nat. lia. }
-  unfold cost3, kth_occurrences_cost. cost_simpl.
-  zl kth_occurrences_impl_cost 2%nat. gen_impl j Hj Hj'.
-  pose proof (sizes_slen ts (size ts) 0 0) as ES. cbn [Z.of_nat] in ES.
-  assert (ES' : sizes ts = slen_from ts 0 (Z.to_nat (φ (PArray.length ts)))) by (unfold sizes; rewrite ES; reflexivity).
+  unfold cost2, kth_occurrences_cost. cost_simpl.
+  zl kth_occurrences_impl_cost 1%nat. gen_impl j Hj Hj'.
+  assert (ES' : pattern_sizes ts = slen_from ts 0 (Z.to_nat (φ (PArray.length ts))))
+    by (unfold pattern_sizes; apply sizes_slen).
   subst RHS. rewrite ES'.
   change (size ts) with (Z.to_nat (φ (PArray.length ts))).
   fold j.
@@ -3503,15 +3527,11 @@ Proof.
 Qed.
 
 Theorem kth_occurrences_time : exists c1 c2 : nat,
-  forall (text : string) (patterns : list string)
-  (ranks : list N)
-  (text_str : PrimString.string)
-  (patterns_arr : array PrimString.string)
-  (ranks_arr : array uint),
-  valid_input text patterns ranks ->
-  repr text_str text -> repr patterns_arr patterns
-  -> repr ranks_arr ranks ->
-  (cost3 kth_occurrences_cost text_str patterns_arr ranks_arr <= c1 * ((size text_str + 1) * (Nat.log2 (size text_str) + 1) * (Nat.log2 (size text_str) + 1) + (sizes patterns_arr + size patterns_arr + 1) * (Nat.log2 (size text_str) + 1)) + c2)%nat.
+  forall (s : string) (qs : list (string * N))
+         (x : PrimString.string) (y : array (PrimString.string * uint)),
+  valid_input s qs -> repr x s -> repr y qs ->
+  kth_occurrences_time_spec c1 c2 (size x) (pattern_sizes y) (size y)
+    (cost2 kth_occurrences_cost x y).
 Proof.
   destruct kth_occurrences_time_concrete as [c1 [c2 H]].
   exists c1, c2. intros. apply H.

@@ -160,30 +160,46 @@ pub fn hash(pre: Array<Int63>, pw: Array<Int63>, L: Int63, R: Int63) -> Int63 {
   addmod(submod(tmp, mulmod(tmp_1, k)), k)
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Hashing.hashing_implem.q_loop
 // Variant: uncurried
-pub fn q_loop_1(pre: Array<Int63>, pw: Array<Int63>, xl: Array<Int63>, xr: Array<Int63>, q: Int63, j: Int63, out: Array<Int63>) -> Array<Int63> {
-  q_loop(pre, pw, xl, xr, q, j, out, ())
+pub fn q_loop_1(pre: Array<Int63>, pw: Array<Int63>, queries: Array<(Int63, Int63)>, q: Int63, j: Int63, out: Array<Int63>) -> Array<Int63> {
+  q_loop(pre, pw, queries, q, j, out, ())
 }
 
 // Rocq: Hashing.hashing_implem.q_loop (local: q_loop)
 // Variant: uncurried, lifted
-pub fn q_loop(pre: Array<Int63>, pw: Array<Int63>, xl: Array<Int63>, xr: Array<Int63>, q: Int63, j: Int63, out: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn q_loop(pre: Array<Int63>, pw: Array<Int63>, queries: Array<(Int63, Int63)>, q: Int63, j: Int63, out: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = j < q;
   match bdec(tmp) {
     sumbool::left => {
+      let queries_ref = &queries;
+      let p = queries_ref.get_cloned(j);
       let tmp_1 = j + int63!(1);
-      let tmp_2 = xl.get_cloned(j);
-      let tmp_3 = xr.get_cloned(j);
+      let p_clone = Clone::clone(&p);
+      let tmp_2 = fst::<Int63, Int63>(p_clone);
+      let tmp_3 = snd::<Int63, Int63>(p);
       let pre_clone = Clone::clone(&pre);
       let pw_clone = Clone::clone(&pw);
-      q_loop(pre, pw, xl, xr, q, tmp_1, out.set(j, hash(pre_clone, pw_clone, tmp_2, tmp_3)), ())
+      q_loop(pre, pw, queries, q, tmp_1, out.set(j, hash(pre_clone, pw_clone, tmp_2, tmp_3)), ())
     },
     sumbool::right => {
       std::mem::drop(pre);
       std::mem::drop(pw);
-      std::mem::drop(xl);
-      std::mem::drop(xr);
+      std::mem::drop(queries);
       out
     },
   }
@@ -191,13 +207,13 @@ pub fn q_loop(pre: Array<Int63>, pw: Array<Int63>, xl: Array<Int63>, xr: Array<I
 
 // Rocq: Hashing.hashing_implem.hashes_impl
 // Variant: uncurried
-pub fn hashes_impl(r: Int63, s: rocq_string::RocqString, xl: Array<Int63>, xr: Array<Int63>) -> Array<Int63> {
+pub fn hashes_impl(r: Int63, s: rocq_string::RocqString, queries: Array<(Int63, Int63)>) -> Array<Int63> {
   let s_clone = Clone::clone(&s);
   let n = length(s_clone);
   let pre = prefix_hashes(r, s, n);
   let pw = powers(r, n);
-  let q = xl.length();
+  let q = queries.length();
   let tmp = Array::<Int63>::make(q, int63!(0));
-  q_loop_1(pre, pw, xl, xr, q, int63!(0), tmp)
+  q_loop_1(pre, pw, queries, q, int63!(0), tmp)
 }
 const __rocq_global_81: Int63 = int63!(2305843009213693951);

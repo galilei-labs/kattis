@@ -41,22 +41,18 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        closestpair
-   @signature       array sint -> array sint -> uint * uint
-   @math_signature  list Q -> list Q -> N * N
-   @summary         One test case: [closestpair x_coordinates y_coordinates]
-                    takes the n >= 2 points (x_coordinates_k, y_coordinates_k)
-                    of the case, coordinates being exact decimals with at most
-                    two fractional digits, and returns the indices i, j of two
-                    distinct points whose squared Euclidean distance is
-                    minimal among all pairs of distinct points, exactly; any
-                    such pair, in either order. The harness prints
-                    x_coordinates_i y_coordinates_i x_coordinates_j
-                    y_coordinates_j.
-                    It runs in at most c1 * (n + 1) * (log2 n + 1) + c2
-                    steps of the cost model on a valid input, n the number
+   @signature       array (sint * sint) -> uint * uint
+   @math_signature  list (Q * Q) -> N * N
+   @summary         [closestpair points] takes $n \ge 2$ points with exact decimal
+                    coordinates, each with at most two fractional digits. It
+                    returns distinct indices $i$ and $j$ minimising squared
+                    Euclidean distance. Any minimising pair in either order
+                    is valid. The harness prints the two points' coordinates.
+                    It runs in at most $c_1 (n + 1) (\log_2 n + 1) + c_2$
+                    steps of the cost model on a valid input, $n$ the number
                     of points (the presort, then the divide and conquer with
                     a linear merge and strip per level), for two constants
-                    c1, c2.
+                    $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith QArith Qabs List
@@ -81,75 +77,40 @@ Instance repr_hundredths : Repr sint Q :=
   fun coordinate_int coordinate =>
     coordinate == (Sint63.to_Z coordinate_int # 100).
 
-(* The points are two parallel lists, one per
-  column of the
-   input lines "x y". *)
-
 (** The number of elements of [l]. *)
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
-Definition get_list_Q (l : list Q) (k : N) : Q :=
-  nth (N.to_nat k) l 0.
+(** The indices identify distinct positions, even if the points coincide. *)
+Definition point_pair (points : list (Q * Q)) (i j : N) : Prop :=
+  (i < len points /\ j < len points)%N /\ i <> j.
 
-(** [i] and [j] are distinct valid input indices. Their coordinates may coincide,
-    giving distance zero. *)
-Definition point_pair (x_coordinates : list Q)
-  (i j : N) : Prop :=
-  (i < len x_coordinates)%N /\ (j < len x_coordinates)%N
-    /\ i <> j.
-
-(** The squared Euclidean distance between the points at indices [i] and [j]. *)
-Definition dist2 (x_coordinates y_coordinates : list Q)
-  (i j : N) : Q :=
-  let delta_x :=
-    get_list_Q x_coordinates i - get_list_Q x_coordinates j
-    in
-  let delta_y :=
-    get_list_Q y_coordinates i - get_list_Q y_coordinates j
-    in
-  delta_x * delta_x + delta_y * delta_y.
+(** Squared Euclidean distance between two input positions. *)
+Definition dist2 (points : list (Q * Q)) (i j : N) : Q :=
+  let p := nth (N.to_nat i) points (0, 0)%Q in
+  let q := nth (N.to_nat j) points (0, 0)%Q in
+  let dx := (fst p - fst q)%Q in
+  let dy := (snd p - snd q)%Q in
+  (dx * dx + dy * dy)%Q.
 
 (** [coordinate] is an integer multiple of one hundredth. *)
 Definition two_decimals (coordinate : Q) : Prop :=
   exists hundredths : Z, coordinate == hundredths # 100.
 
-(** [@inside closestpair_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input
-  (x_coordinates y_coordinates : list Q) : Prop := {
-  (* 2 <= n <= 10^5 *)
-  vi_n : (2 <= len x_coordinates <= 100000)%N;
-  (* n points, one per line, each of the form x y *)
-  vi_ys : len y_coordinates = len x_coordinates;
-  (* coordinates are floating point values with at most 2
-    decimals *)
-  vi_x_dec : Forall two_decimals x_coordinates;
-  vi_y_dec : Forall two_decimals y_coordinates;
-  (* ... and absolute value bounded by 10^5 *)
-  vi_x : Forall
-    (fun coordinate => Qabs coordinate <= 100000)
-    x_coordinates;
-  vi_y : Forall
-    (fun coordinate => Qabs coordinate <= 100000)
-    y_coordinates;
+(** [@inside closestpair_correct] Input constraints based on the Kattis problem bounds. *)
+Record valid_input (points : list (Q * Q)) : Prop := {
+  vi_n : (2 <= len points <= 100000)%N;
+  vi_points : Forall (fun '(x, y) => two_decimals x /\ two_decimals y /\
+    (Qabs x <= 100000)%Q /\ (Qabs y <= 100000)%Q) points;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output identifies two distinct input positions attaining the minimum Euclidean
-    distance between the exact decimal coordinates. *)
-Definition closestpair_spec
-  (x_coordinates y_coordinates : list Q)
-  (output : N * N) : Prop :=
-  match output with
-  | (first, second) =>
-      point_pair x_coordinates first second /\
-      forall i j, point_pair x_coordinates i j ->
-        dist2 x_coordinates y_coordinates first second
-        <= dist2 x_coordinates y_coordinates i j
-  end.
+(** [@requirement] The output gives distinct positions with minimum Euclidean distance. *)
+Definition closestpair_spec (points : list (Q * Q)) (output : N * N) : Prop :=
+  let '(first, second) := output in
+  point_pair points first second /\
+  forall i j, point_pair points i j -> (dist2 points first second <= dist2 points i j)%Q.
 
 (** ** Complexity *)
 
@@ -161,33 +122,28 @@ Definition closestpair_time_spec (c1 c2 n_x_coordinates steps : nat) : Prop :=
 
 (** Find two distinct points with minimum Euclidean distance, using exact decimal
     coordinates.
-    - Input [x_coordinates]: Horizontal coordinates of the input points.
-    - Input [y_coordinates]: Vertical coordinates of the corresponding points.
+    - Input [points]: Exact decimal point coordinates as [(x, y)] pairs.
     - Output [output]: The output identifies two distinct input positions attaining the minimum Euclidean distance between the exact decimal coordinates. *)
-Program closestpair : array sint -> array sint
-  -> uint * uint.
+Program closestpair : array (sint * sint) -> uint * uint.
 
 (** [@example closestpair]
     - Sample: 1
     - Case: 1
-    - Input [x_coordinates]: [1.12; 0]%Q
-    - Input [y_coordinates]: [0; 0.51]%Q
+    - Input [points]: [(1.12, 0); (0, 0.51)]%Q
     - Output [output]: (1, 0)
 *)
 
 (** [@example closestpair]
     - Sample: 1
     - Case: 2
-    - Input [x_coordinates]: [158; 123; 1859]%Q
-    - Input [y_coordinates]: [12; 15; -1489]%Q
+    - Input [points]: [(158, 12); (123, 15); (1859, -1489)]%Q
     - Output [output]: (1, 0)
 *)
 
 (** [@example closestpair]
     - Sample: 1
     - Case: 3
-    - Input [x_coordinates]: [21.12; 18.18; 21.12]%Q
-    - Input [y_coordinates]: [-884.2; 43.34; -884.2]%Q
+    - Input [points]: [(21.12, -884.2); (18.18, 43.34); (21.12, -884.2)]%Q
     - Output [output]: (0, 2)
 *)
 
@@ -198,15 +154,12 @@ Program closestpair : array sint -> array sint
     the program returns a represented output satisfying
     [closestpair_spec]. *)
 Specification closestpair_correct :
-  forall (x_coordinates y_coordinates : list Q)
-         (x_coordinates_arr y_coordinates_arr : array sint),
-    valid_input x_coordinates y_coordinates ->
-    repr x_coordinates_arr x_coordinates ->
-    repr y_coordinates_arr y_coordinates ->
-    exists output : N * N,
-      repr (closestpair x_coordinates_arr y_coordinates_arr)
-        output /\
-      closestpair_spec x_coordinates y_coordinates output.
+  forall (points : list (Q * Q)) (points_arr : array (sint * sint)),
+  valid_input points ->
+  repr points_arr points ->
+  exists output : N * N,
+    repr (closestpair points_arr) output /\
+    closestpair_spec points output.
 
 (** ** Complexity *)
 
@@ -214,15 +167,12 @@ Specification closestpair_correct :
     recomputes it and compares) ... *)
 Complexity closestpair_cost for closestpair.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + 1) + c2 steps of the cost model on a valid input, n the number of points (the presort, then the divide and conquer with a linear merge and strip per level), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + 1) (\log_2 n + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of points (the presort, then the divide and conquer with a linear merge and strip per level), for two constants
     quantified before the inputs, on every valid input. [@requirement closestpair_time_spec] *)
 Specification closestpair_time : exists c1 c2 : nat,
-  forall (x_coordinates y_coordinates : list Q)
-  (x_coordinates_arr y_coordinates_arr : array sint),
-  valid_input x_coordinates y_coordinates ->
-  repr x_coordinates_arr x_coordinates ->
-  repr y_coordinates_arr y_coordinates ->
-  closestpair_time_spec c1 c2 (size x_coordinates_arr) (cost2 closestpair_cost x_coordinates_arr y_coordinates_arr).
+  forall (points : list (Q * Q)) (points_arr : array (sint * sint)),
+    valid_input points -> repr points_arr points ->
+    closestpair_time_spec c1 c2 (size points_arr) (cost1 closestpair_cost points_arr).
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

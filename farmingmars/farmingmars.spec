@@ -45,21 +45,18 @@ usable
 
 (** ** [@hide] Environment *)
 (* @function        farmingmars
-   @signature       array float -> array uint -> array uint -> array bool
-   @math_signature  list R -> list N -> list N -> list bool
-   @summary         [farmingmars ph_values left_ends right_ends] answers the
-                    m queries [left_ends_j, right_ends_j] (acres numbered
-                    from 1, both ends included) on the strip whose acre i
-                    has pH ph_values_i: answer j is true ("usable") exactly
-                    when some pH value is shared by a strict majority,
-                    floor((r-l+1)/2) + 1, of the acres l..r, and false
-                    ("unusable") otherwise. pH values are compared exactly,
-                    as the reals they denote.
-                    It runs in at most c1 * (n + m + 1) * (sqrt n + log2 (n
-                    + m) + 1) + c2 steps of the cost model on a valid input,
-                    n the number of acres and m of queries (the sorts, then
-                    Mo's order: the window ends travel (n + m) sqrt n cells
-                    in all), for two constants c1, c2.
+   @signature       array float -> array (uint * uint) -> array bool
+   @math_signature  list R -> list (N * N) -> list bool
+   @summary         [farmingmars ph_values queries] answers inclusive, one-based
+                    interval queries. For an interval $[l,r]$, the answer is
+                    [true] ("usable") exactly when at least
+                    $\lfloor(r-l+1)/2\rfloor+1$ acres share a pH value, and
+                    [false] ("unusable") otherwise. The comparison uses the
+                    exact real values represented by the input floats.
+                    It runs in at most $c_1 (n + m + 1) (\sqrt{n} + \log_2 (n + m) + 1) + c_2$ steps of the cost model on a valid input,
+                    $n$ the number of acres and $m$ of queries (the sorts, then
+                    Mo's order: the window ends travel $(n+m)\sqrt{n}$ cells
+                    in all), for two constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray
@@ -75,10 +72,6 @@ Open Scope N_scope.
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry at zero-based index [k] in [values], or zero beyond the end. *)
-Definition get_list_N (values : list N) (k : N) : N :=
-  nth (N.to_nat k) values 0.
-
 (** The pH values from one-based acre [first_acre] through [last_acre], inclusive. *)
 Definition acres (ph_values : list R)
   (first_acre last_acre : N) : list R :=
@@ -88,8 +81,7 @@ Definition acres (ph_values : list R)
 (** The number of listed acres whose pH equals [target]. *)
 Definition count_ph (target : R) (acre_phs : list R) : N :=
   len (filter (fun acre_ph => if Req_EM_T acre_ph target
-    then true else false)
-         acre_phs).
+    then true else false) acre_phs).
 
 (** Some pH value occurs in strictly more than half of the acres from [first_acre]
     through [last_acre], inclusive. *)
@@ -97,65 +89,43 @@ Definition usable (ph_values : list R)
   (first_acre last_acre : N) : Prop :=
   exists shared_ph : R,
     (last_acre - first_acre + 1) / 2 + 1 <=
-    count_ph shared_ph (acres ph_values first_acre
-      last_acre).
+    count_ph shared_ph (acres ph_values first_acre last_acre).
 
 (** [@inside farmingmars_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (ph_values : list R)
-  (left_ends right_ends : list N)
-    : Prop := {
-  (* 1 <= n <= 10^4: the size of the strip of land *)
+Record valid_input (ph_values : list R) (queries : list (N * N)) : Prop := {
   vi_n : 1 <= len ph_values <= 10000;
-  (* 1 <= m <= 10^4: the number of queries *)
-  vi_m : 1 <= len left_ends <= 10000;
-  (* m lines containing two space-separated integers each *)
-  vi_rs : len right_ends = len left_ends;
-  (* Each pH value lies between 0.000000 and 14.000000,
-     inclusive *)
+  vi_m : 1 <= len queries <= 10000;
   vi_ph : Forall (fun ph => (0 <= ph <= 14)%R) ph_values;
-  (* 1 <= l_j <= r_j <= n *)
-  vi_lr : forall j, j < len left_ends ->
-    1 <= get_list_N left_ends j <= get_list_N right_ends j
-      /\
-    get_list_N right_ends j <= len ph_values;
+  vi_lr : Forall (fun '(lo, hi) => 1 <= lo <= hi /\ hi <= len ph_values) queries;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    Each output entry is true exactly when strictly more than half the acres
-    in the corresponding inclusive interval share the same pH. *)
-Definition farmingmars_spec (ph_values : list R)
-  (left_ends right_ends
-    : list N) (output : list bool) : Prop :=
-  len output = len left_ends /\
-  forall j, j < len left_ends ->
-    (nth (N.to_nat j) output false = true <->
-     usable ph_values (get_list_N left_ends j) (get_list_N
-       right_ends j)).
+(** [@requirement] Each output is [true] exactly when a strict majority of acres
+    in the corresponding query interval share the same pH. *)
+Definition farmingmars_spec (ph_values : list R) (queries : list (N * N))
+    (output : list bool) : Prop :=
+  Forall2 (fun '(lo, hi) result => result = true <-> usable ph_values lo hi) queries output.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O((n+q+1)(\sqrt{n}+\log(n+q+2)))$ steps, where $n$ is the number of pH values and $q$ the number of interval queries. *)
-Definition farmingmars_time_spec (c1 c2 n_ph_values n_left_ends steps : nat) : Prop :=
-  (steps <= c1 * ((n_ph_values + n_left_ends + 1) * (Nat.sqrt (n_ph_values) + Nat.log2 (n_ph_values + n_left_ends) + 1)) + c2)%nat.
+Definition farmingmars_time_spec (c1 c2 n_ph_values n_queries steps : nat) : Prop :=
+  (steps <= c1 * ((n_ph_values + n_queries + 1) * (Nat.sqrt (n_ph_values) + Nat.log2 (n_ph_values + n_queries) + 1)) + c2)%nat.
 
 (** ** Interface *)
 
 (** Decide whether each proposed planting interval has a pH shared by
     strictly more than half its acres.
     - Input [ph_values]: Soil pH measurements in acre order along the strip.
-    - Input [left_ends]: Inclusive one-based first acre of each query.
-    - Input [right_ends]: Inclusive one-based last acre of each query.
-    - Output [output]: One Boolean per query, true exactly when a strict majority of its acres have the same pH. *)
-Program farmingmars : array float -> array uint -> array
-  uint -> array bool.
+    - Input [queries]: Inclusive one-based [(first_acre, last_acre)] pairs.
+    - Output [output]: One Boolean per query, [true] exactly when a strict majority of its acres have the same pH. *)
+Program farmingmars : array float -> array (uint * uint) -> array bool.
 
 (** [@example farmingmars]
     - Sample: 1
     - Input [ph_values]: [7; fval 8.314634%float; fval 7.000001%float; 7; fval 2.581236%float; 7; fval 2.581236%float; 7]%R
-    - Input [left_ends]: [1; 1; 4; 5]
-    - Input [right_ends]: [8; 3; 8; 7]
+    - Input [queries]: [(1,8); (1,3); (4,8); (5,7)]%N
     - Output [output]: [false; false; true; true]
 *)
 
@@ -165,20 +135,14 @@ Program farmingmars : array float -> array uint -> array
     On valid represented inputs, [farmingmars] returns a represented
     output satisfying [farmingmars_spec]. *)
 Specification farmingmars_correct :
-  forall (ph_values : list R) (left_ends right_ends : list
-    N)
-         (ph_values_arr : array float)
-         (left_ends_arr right_ends_arr : array uint),
-    valid_input ph_values left_ends right_ends ->
-    repr ph_values_arr ph_values ->
-      repr left_ends_arr left_ends ->
-    repr right_ends_arr right_ends ->
-    exists output : list bool,
-      repr (farmingmars ph_values_arr left_ends_arr
-        right_ends_arr)
-        output /\
-      farmingmars_spec ph_values left_ends right_ends
-        output.
+  forall (ph_values : list R) (queries : list (N * N))
+         (ph_values_arr : array float) (queries_arr : array (uint * uint)),
+  valid_input ph_values queries ->
+  repr ph_values_arr ph_values ->
+  repr queries_arr queries ->
+  exists output : list bool,
+    repr (farmingmars ph_values_arr queries_arr) output /\
+    farmingmars_spec ph_values queries output.
 
 (** ** Complexity *)
 
@@ -186,18 +150,15 @@ Specification farmingmars_correct :
     recomputes it and compares) ... *)
 Complexity farmingmars_cost for farmingmars.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + m + 1) * (sqrt n + log2 (n + m) + 1) + c2 steps of the cost model on a valid input, n the number of acres and m of queries (the sorts, then Mo's order: the window ends travel (n + m) sqrt n cells in all), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + m + 1) (\sqrt{n} + \log_2 (n + m) + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of acres and $m$ of queries (the sorts, then Mo's order: the window ends travel $(n+m)\sqrt{n}$ cells in all), for two constants
     quantified before the inputs, on every valid input. [@requirement farmingmars_time_spec] *)
 Specification farmingmars_time : exists c1 c2 : nat,
-  forall (ph_values : list R) (left_ends right_ends : list
-  N)
-  (ph_values_arr : array float)
-  (left_ends_arr right_ends_arr : array uint),
-  valid_input ph_values left_ends right_ends ->
+  forall (ph_values : list R) (queries : list (N * N))
+         (ph_values_arr : array float) (queries_arr : array (uint * uint)),
+  valid_input ph_values queries ->
   repr ph_values_arr ph_values ->
-  repr left_ends_arr left_ends ->
-  repr right_ends_arr right_ends ->
-  farmingmars_time_spec c1 c2 (size ph_values_arr) (size left_ends_arr) (cost3 farmingmars_cost ph_values_arr left_ends_arr right_ends_arr).
+  repr queries_arr queries ->
+  farmingmars_time_spec c1 c2 (size ph_values_arr) (size queries_arr) (cost2 farmingmars_cost ph_values_arr queries_arr).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

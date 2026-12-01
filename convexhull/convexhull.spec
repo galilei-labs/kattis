@@ -49,19 +49,18 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        convex_hull
-   @signature       array sint -> array sint -> array uint
-   @math_signature  list Z -> list Z -> list N
-   @summary         [convex_hull x_coordinates y_coordinates] returns the
+   @signature       array (sint * sint) -> array uint
+   @math_signature  list (Z * Z) -> list N
+   @summary         [convex_hull points] returns the
                     indices, in counterclockwise order, of the vertices of
-                    the convex hull of the points (x_coordinates[i],
-                    y_coordinates[i]), no three consecutive vertices
+                    the convex hull of the points $(x_i,y_i)$, no three consecutive vertices
                     collinear ; any cyclic shift, and any index among
-                    duplicates of a vertex
-                    It runs in at most c1 * (n + 1) * (log2 n + 1) + c2
-                    steps of the cost model on a valid input, n the number
+                    duplicates of a vertex.
+                    It runs in at most $c_1 (n + 1) (\log_2 n + 1) + c_2$
+                    steps of the cost model on a valid input, $n$ the number
                     of points (the sort; the two chain scans are linear,
                     every index pushed once and popped at most once), for
-                    two constants c1, c2.
+                    two constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
@@ -76,18 +75,8 @@ Open Scope Z_scope.
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
-Definition get_list_Z (l : list Z) (k : N) : Z :=
-  nth (N.to_nat k) l 0.
-
 (** A point in the plane. *)
 Definition point : Type := Z * Z.
-
-(** The input point at zero-based index [i], using corresponding entries of the
-    coordinate lists. *)
-Definition get_point (x_coordinates y_coordinates : list Z)
-  (i : N) : point :=
-  (get_list_Z x_coordinates i, get_list_Z y_coordinates i).
 
 (** The vertex at zero-based index [k] in [polygon], or [(0, 0)] beyond the end. *)
 Definition get_pt (polygon : list point) (k : N) : point :=
@@ -115,67 +104,51 @@ Definition on_segment
     <= Z.max (snd origin) (snd target).
 
 (** Every listed index is the index of an input point. *)
-Definition indices_valid (x_coordinates : list Z)
-  (hull_indices : list N)
-  : Prop :=
-  Forall (fun i => (i < len x_coordinates)%N) hull_indices.
+Definition indices_valid (points : list point)
+  (hull_indices : list N) : Prop :=
+  Forall (fun i => (i < len points)%N) hull_indices.
 
 (** The input points selected by [hull_indices], in the listed order. *)
-Definition vertices (x_coordinates y_coordinates : list Z)
-    (hull_indices : list N) : list point :=
-  map (get_point x_coordinates y_coordinates) hull_indices.
+Definition vertices (points : list point)
+  (hull_indices : list N) : list point :=
+  map (get_pt points) hull_indices.
 
 (** Every consecutive triple of vertices makes a strict left turn, including triples
     that wrap around the polygon. *)
 Definition strictly_convex_ccw
   (polygon : list point) : Prop :=
   forall k, (k < len polygon)%N ->
-    0 < cross (get_pt polygon k) (get_pt polygon
-      (next polygon k))
-              (get_pt polygon (next polygon
-                (next polygon k))).
+    0 < cross (get_pt polygon k) (get_pt polygon (next polygon k))
+      (get_pt polygon (next polygon (next polygon k))).
 
 (** Every input point is on or to the left of every
     directed edge of the polygon. *)
 Definition left_of_edges
-  (x_coordinates y_coordinates : list Z)
-    (polygon : list point) : Prop :=
+  (points : list point) (polygon : list point) : Prop :=
   forall k i, (k < len polygon)%N ->
-    (i < len x_coordinates)%N ->
-    0 <= cross (get_pt polygon k) (get_pt polygon
-      (next polygon k))
-               (get_point x_coordinates y_coordinates i).
+    (i < len points)%N ->
+    0 <= cross (get_pt polygon k) (get_pt polygon (next polygon k))
+      (get_pt points i).
 
 (** All input points equal the sole vertex, lie on the segment between two vertices,
     or lie on or to the left of every directed polygon edge, according to the
     polygon size. *)
-Definition encloses (x_coordinates y_coordinates : list Z)
-    (polygon : list point) : Prop :=
+Definition encloses (points : list point)
+  (polygon : list point) : Prop :=
   match polygon with
-  | [vertex] => forall i, (i < len x_coordinates)%N ->
-      get_point x_coordinates y_coordinates i = vertex
+  | [vertex] => forall i, (i < len points)%N ->
+      get_pt points i = vertex
   | [vertex; vertex'] => forall i,
-    (i < len x_coordinates)%N ->
+    (i < len points)%N ->
       on_segment vertex vertex'
-        (get_point x_coordinates y_coordinates i)
-  | _ => left_of_edges x_coordinates y_coordinates polygon
+        (get_pt points i)
+  | _ => left_of_edges points polygon
   end.
 
 (** [@inside convex_hull_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input
-  (x_coordinates y_coordinates : list Z) : Prop := {
-  (* 1 <= n <= 10^4 *)
-  vi_n : (1 <= len x_coordinates <= 10000)%N;
-  (* one y per x *)
-  vi_ys_length : len y_coordinates = len x_coordinates;
-  (* coordinates are integers with absolute value bounded by
-    10^4 *)
-  vi_xs : Forall
-    (fun x_coordinate => - 10000 <= x_coordinate <= 10000)
-            x_coordinates;
-  vi_ys : Forall
-    (fun y_coordinate => - 10000 <= y_coordinate <= 10000)
-            y_coordinates;
+Record valid_input (points : list point) : Prop := {
+  vi_n : (1 <= len points <= 10000)%N;
+  vi_coordinates : Forall (fun p => -10000 <= fst p <= 10000 /\ -10000 <= snd p <= 10000) points;
 }.
 
 (** ** Correctness *)
@@ -184,53 +157,47 @@ Record valid_input
     The output lists convex-hull vertices counterclockwise, without duplicate
     coordinates or intermediate collinear vertices, and encloses every input point. *)
 Definition convex_hull_spec
-  (x_coordinates y_coordinates : list Z)
-    (output : list N) : Prop :=
+  (points : list point) (output : list N) : Prop :=
   let polygon :=
-    vertices x_coordinates y_coordinates output in
+    vertices points output in
   (1 <= len output)%N /\
-  indices_valid x_coordinates output /\
+  indices_valid points output /\
   NoDup polygon /\
   ((3 <= len polygon)%N -> strictly_convex_ccw polygon) /\
-  encloses x_coordinates y_coordinates polygon.
+  encloses points polygon.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O(n \log(n+1))$ steps, where $n$ is the number of points. *)
-Definition convex_hull_time_spec (c1 c2 n_x_coordinates steps : nat) : Prop :=
-  (steps <= c1 * ((n_x_coordinates + 1) * (Nat.log2 (n_x_coordinates) + 1)) + c2)%nat.
+Definition convex_hull_time_spec (c1 c2 n_points steps : nat) : Prop :=
+  (steps <= c1 * ((n_points + 1) * (Nat.log2 (n_points) + 1)) + c2)%nat.
 
 (** ** Interface *)
 
 (** Return the vertices of a point set's convex hull in counterclockwise order, omitting
     collinear intermediate vertices.
-    - Input [x_coordinates]: Horizontal coordinates of the input points.
-    - Input [y_coordinates]: Vertical coordinates of the corresponding points.
+    - Input [points]: Input points as [(x, y)] pairs.
     - Output [output]: The output lists convex-hull vertices counterclockwise, without duplicate coordinates or intermediate collinear vertices, and encloses every input point. *)
-Program convex_hull : array sint -> array sint
-  -> array uint.
+Program convex_hull : array (sint * sint) -> array uint.
 
 (** [@example convex_hull]
     - Sample: 1
     - Case: 1
-    - Input [x_coordinates]: [0; 10; 0]%Z
-    - Input [y_coordinates]: [0; 0; 10]%Z
+    - Input [points]: [(0, 0); (10, 0); (0, 10)]%Z
     - Output [output]: [0; 1; 2]
 *)
 
 (** [@example convex_hull]
     - Sample: 1
     - Case: 2
-    - Input [x_coordinates]: [41; -24; -51; 73; -30]%Z
-    - Input [y_coordinates]: [-6; -74; -6; 17; -34]%Z
+    - Input [points]: [(41, -6); (-24, -74); (-51, -6); (73, 17); (-30, -34)]%Z
     - Output [output]: [1; 3; 2]
 *)
 
 (** [@example convex_hull]
     - Sample: 1
     - Case: 3
-    - Input [x_coordinates]: [50; 50]%Z
-    - Input [y_coordinates]: [50; 50]%Z
+    - Input [points]: [(50, 50); (50, 50)]%Z
     - Output [output]: [0]
 *)
 
@@ -241,15 +208,9 @@ Program convex_hull : array sint -> array sint
     the program returns a represented output satisfying
     [convex_hull_spec]. *)
 Specification convex_hull_correct :
-  forall (x_coordinates y_coordinates : list Z)
-         (x_coordinates_arr y_coordinates_arr : array sint),
-  valid_input x_coordinates y_coordinates ->
-  repr x_coordinates_arr x_coordinates ->
-  repr y_coordinates_arr y_coordinates ->
-  exists output : list N,
-    repr (convex_hull x_coordinates_arr y_coordinates_arr)
-      output /\
-    convex_hull_spec x_coordinates y_coordinates output.
+  forall (points : list point) (points_arr : array (sint * sint)),
+    valid_input points -> repr points_arr points ->
+    exists output : list N, repr (convex_hull points_arr) output /\ convex_hull_spec points output.
 
 (** ** Complexity *)
 
@@ -257,15 +218,13 @@ Specification convex_hull_correct :
     recomputes it and compares) ... *)
 Complexity convex_hull_cost for convex_hull.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + 1) + c2 steps of the cost model on a valid input, n the number of points (the sort; the two chain scans are linear, every index pushed once and popped at most once), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + 1) (\log_2 n + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of points (the sort; the two chain scans are linear, every index pushed once and popped at most once), for two constants
     quantified before the inputs, on every valid input. [@requirement convex_hull_time_spec] *)
 Specification convex_hull_time : exists c1 c2 : nat,
-  forall (x_coordinates y_coordinates : list Z)
-  (x_coordinates_arr y_coordinates_arr : array sint),
-  valid_input x_coordinates y_coordinates ->
-  repr x_coordinates_arr x_coordinates ->
-  repr y_coordinates_arr y_coordinates ->
-  convex_hull_time_spec c1 c2 (size x_coordinates_arr) (cost2 convex_hull_cost x_coordinates_arr y_coordinates_arr).
+  forall (points : list point)
+         (points_arr : array (sint * sint)),
+    valid_input points -> repr points_arr points ->
+    convex_hull_time_spec c1 c2 (size points_arr) (cost1 convex_hull_cost points_arr).
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

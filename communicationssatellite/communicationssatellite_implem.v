@@ -18,14 +18,14 @@
      [run_exists] : a run exists for any weight.
    - Parts 2-3 : plane geometry ([dist_tri], its equality case [tri_eq]);
      the exact weight w i j = |c_i c_j| - r_i - r_j ; the segment of the
-     centre line between two dishes ([seg_pts]).  [occl] : the beam of a
+     column_centre line between two dishes ([seg_pts]).  [occl] : the beam of a
      Prim step enters no dish ; [apart_core] : beams of two Prim steps share
      no point (a common point forces a collinear configuration in which a
-     centre lies on a beam).
-   - Part 4 : the exact run's tree, beams along the centre lines of its
-     positive-weight edges ([design]), is compliant and costs the run's
-     weight ; every compliant design yields a connecting edge list (touching
-     pairs, and for each beam the dishes it meets sorted along it) of
+     column_centre lies on a beam).
+   - Part 4 : the exact run's tree, beams along the column_centre lines of its
+     positive-weight edges ([design]), is column_compliant and costs the run's
+     weight ; every column_compliant design yields a connecting edge list (touching
+     pairs, and for each beam the dishes it column_meets sorted along it) of
      weight at most its length ([lower_bound]).  Hence [exact_min] : the
      exact Prim weight m is the minimum cost.
    - Part 6 : the program performs a Prim run on the float weights Wh
@@ -34,7 +34,7 @@
      float sum of the n - 1 chosen keys has relative error <= 2000 u
      ([acc_err]) : the output is within 10^-6 of m, absolutely when m <= 1,
      relatively otherwise.  Nothing is computed exactly in reals at run
-     time; the only exact values are the int squared distance and radius sum. *)
+     time; the only exact values are the int squared distance and column_radius sum. *)
 
 From Communicationssatellite.spec Require Import Prelude.
 From Stdlib Require Import ZArith NArith List Uint63 PArray Floats Reals Lra Lia ZifyUint63 Zwf.
@@ -50,6 +50,99 @@ Import ListNotations.
 (* ================================================================== *)
 
 Open Scope R_scope.
+
+Section Dishes.
+
+Variables (x_coordinates y_coordinates : list Z)
+  (radii : list N).
+
+(** The index names an input dish. *)
+Definition column_is_dish (i : N) : Prop :=
+  (i < len x_coordinates)%N.
+
+(** The column_centre of dish [i]. *)
+Definition column_centre (i : N) : point :=
+  (IZR (nth (N.to_nat i) x_coordinates 0%Z),
+   IZR (nth (N.to_nat i) y_coordinates 0%Z)).
+(** The column_radius of dish [i]. *)
+Definition column_radius (i : N) : R :=
+  IZR (Z.of_N (nth (N.to_nat i) radii 0%N)).
+
+(** The point lies on the circumference of dish [i]. *)
+Definition column_on_circle (i : N) (location : point) : Prop :=
+  sqdist location (column_centre i) = column_radius i ^ 2.
+(** The point lies strictly inside dish [i]. *)
+Definition column_in_interior (i : N) (location : point) : Prop :=
+  sqdist location (column_centre i) < column_radius i ^ 2.
+
+(** Two different dishes may column_touch but not overlap. *)
+Definition column_no_overlap : Prop :=
+  forall i j, column_is_dish i -> column_is_dish j -> i <> j ->
+    (column_radius i + column_radius j) ^ 2 <= sqdist (column_centre i)
+      (column_centre j).
+
+(** The beam endpoints lie on two different dishes. *)
+Definition column_joins_two_dishes (segment : beam) : Prop :=
+  exists i j, column_is_dish i /\ column_is_dish j /\ i <> j /\
+    column_on_circle i (fst segment) /\ column_on_circle j (snd segment).
+
+(** The two closed beam segments have no common point: they neither cross nor meet
+    at an endpoint. *)
+Definition column_apart (segment segment' : beam) : Prop :=
+  forall location, on_beam segment location
+    -> ~ on_beam segment' location.
+
+(** The beam does not pass through any dish interior. *)
+Definition column_occludes_no_dish (segment : beam) : Prop :=
+  forall i location, column_is_dish i -> on_beam segment location
+    ->
+    ~ column_in_interior i location.
+
+(** The two distinct dishes column_touch externally. *)
+Definition column_touch (i j : N) : Prop :=
+  i <> j /\ sqdist (column_centre i) (column_centre j) =
+    (column_radius i + column_radius j) ^ 2.
+
+(** The beam intersects the closed disk of dish [i]. *)
+Definition column_meets (segment : beam) (i : N) : Prop :=
+  exists location, on_beam segment location /\
+    sqdist location (column_centre i) <= column_radius i ^ 2.
+
+(** Dishes [i] and [j] are directly column_connected: they column_touch, or a single beam column_meets
+    both. *)
+Definition column_linked (design : list beam) (i j : N) : Prop :=
+  column_is_dish i /\ column_is_dish j /\
+  (column_touch i j \/
+   exists segment, In segment design /\ column_meets segment i
+     /\ column_meets segment j).
+
+(** As beams never meet one another, dishes and beams
+    form one column_connected structure exactly when every two
+    dishes are related through [column_linked]. *)
+Definition column_connected (design : list beam) : Prop :=
+  forall i j, column_is_dish i -> column_is_dish j -> clos_refl_trans N
+    (column_linked design) i j.
+
+(** The beams join dishes without crossing or occlusion,
+    and connect all dishes. *)
+Definition column_compliant (design : list beam) : Prop :=
+  Forall column_joins_two_dishes design
+    /\ ForallOrdPairs column_apart design /\
+  Forall column_occludes_no_dish design /\ column_connected design.
+
+(** [best_cost] is the least total beam length of a column_compliant design, and is
+    reached. *)
+Definition column_minimum_cost (best_cost : R) : Prop :=
+  (exists design, column_compliant design
+    /\ total_length design = best_cost) /\
+  (forall design, column_compliant design
+    -> best_cost <= total_length design).
+
+End Dishes.
+
+(** Each input record contains a dish column_centre and column_radius. *)
+
+
 
 Section Graph.
 Variable W : N -> N -> R.
@@ -443,26 +536,28 @@ Proof.
 Qed.
 
 (* ================================================================== *)
-(* Part 3. Dishes: the weights, segments of centre lines, and the     *)
+(* Part 3. Dishes: the weights, segments of column_centre lines, and the     *)
 (* geometry of Prim's tree                                             *)
 (* ================================================================== *)
 
 Section Dish.
 Variables (xs ys : list Z) (rs : list N).
-Hypothesis Hv : valid_input xs ys rs.
+Hypothesis RLength : len rs = len xs.
+Hypothesis RBounds : Forall (fun r => (1 <= r <= 100)%N) rs.
+Hypothesis Disjoint : column_no_overlap xs ys rs.
 
 Local Notation n := (len xs).
-Local Notation c := (centre xs ys).
-Local Notation r := (radius rs).
+Local Notation c := (column_centre xs ys).
+Local Notation r := (column_radius rs).
 
 Definition w (i j : N) : R := dist (c i) (c j) - r i - r j.
 Definition ex (i : N) (z : point) : R := dist (c i) z - r i.
 
 Lemma r_bounds : forall i, (i < n)%N -> 1 <= r i <= 100.
 Proof.
-  intros i Hi. unfold radius. pose proof (vi_rs _ _ _ Hv) as H. rewrite Forall_forall in H.
+  intros i Hi. unfold column_radius. pose proof (RBounds) as H. rewrite Forall_forall in H.
   assert (Hin : In (nth (N.to_nat i) rs 0%N) rs).
-  { apply nth_In. pose proof (vi_len_rs _ _ _ Hv) as E. unfold len in *. lia. }
+  { apply nth_In. pose proof (RLength) as E. unfold len in *. lia. }
   specialize (H _ Hin). split.
   - replace 1 with (IZR (Z.of_N 1)) by reflexivity. apply IZR_le. lia.
   - replace 100 with (IZR (Z.of_N 100)) by reflexivity. apply IZR_le. lia.
@@ -470,7 +565,7 @@ Qed.
 
 Lemma nov : forall i j, (i < n)%N -> (j < n)%N -> i <> j -> r i + r j <= dist (c i) (c j).
 Proof.
-  intros i j Hi Hj Hij. pose proof (vi_no_overlap _ _ _ Hv i j Hi Hj Hij) as H.
+  intros i j Hi Hj Hij. pose proof (Disjoint i j Hi Hj Hij) as H.
   pose proof (r_bounds i Hi). pose proof (r_bounds j Hj).
   unfold dist. rewrite <- (sqrt_square (r i + r j)) by lra. apply sqrt_le_1_alt.
   replace ((r i + r j) * (r i + r j)) with ((r i + r j) ^ 2) by ring. exact H.
@@ -491,7 +586,7 @@ Proof.
   rewrite (dist_sym z (c j)) in H. lra.
 Qed.
 
-(* z lies on the centre line of i and j, outside both dishes *)
+(* z lies on the column_centre line of i and j, outside both dishes *)
 Definition seg_pts (i j : N) (z : point) : Prop :=
   exists s, z = pt (c i) (c j) s /\ r i <= s * dist (c i) (c j) /\
     s * dist (c i) (c j) <= dist (c i) (c j) - r j.
@@ -528,9 +623,9 @@ Proof.
   destruct (c i) as [a b]. destruct (c j) as [a' b']. unfold pt; cbn [fst snd]. f_equal; ring.
 Qed.
 
-Lemma in_int_dist : forall k z, (k < n)%N -> in_interior xs ys rs k z -> dist (c k) z < r k.
+Lemma in_int_dist : forall k z, (k < n)%N -> column_in_interior xs ys rs k z -> dist (c k) z < r k.
 Proof.
-  intros k z Hk H. unfold in_interior in H. pose proof (r_bounds k Hk).
+  intros k z Hk H. unfold column_in_interior in H. pose proof (r_bounds k Hk).
   unfold dist. rewrite sqdist_sym. rewrite <- (sqrt_square (r k)) by lra.
   apply sqrt_lt_1_alt. split; [apply sqdist_nonneg |].
   replace (r k * r k) with (r k ^ 2) by ring. exact H.
@@ -564,7 +659,7 @@ Qed.
 
 (* the beam of a Prim step enters no dish *)
 Lemma occl : forall S p v, In p S -> (v < n)%N -> ~ In v S -> (p < n)%N -> minp w n S p v ->
-  forall k z, (k < n)%N -> seg_pts p v z -> in_interior xs ys rs k z -> False.
+  forall k z, (k < n)%N -> seg_pts p v z -> column_in_interior xs ys rs k z -> False.
 Proof.
   intros S p v Hp Hvn HvS Hpn Hmin k z Hk Hz Hint.
   destruct (seg_facts p v z Hpn Hvn Hz) as (Ep & Ev & Ew & _).
@@ -574,10 +669,10 @@ Proof.
   - pose proof (Hmin p k Hp Hk HkS). pose proof (ex_tri p k z). unfold ex in *. lra.
 Qed.
 
-Lemma in_int_self : forall k, (k < n)%N -> in_interior xs ys rs k (c k).
+Lemma in_int_self : forall k, (k < n)%N -> column_in_interior xs ys rs k (c k).
 Proof.
-  intros k Hk. unfold in_interior. pose proof (r_bounds k Hk).
-  rewrite sqdist_eq. replace (radius rs k ^ 2) with (r k * r k) by ring. nra.
+  intros k Hk. unfold column_in_interior. pose proof (r_bounds k Hk).
+  rewrite sqdist_eq. replace (column_radius rs k ^ 2) with (r k * r k) by ring. nra.
 Qed.
 
 Lemma apart_core : forall S T a b c' d,
@@ -659,7 +754,7 @@ Qed.
 End Dish.
 
 (* ================================================================== *)
-(* Part 4. Prim's tree is a compliant design; every compliant design  *)
+(* Part 4. Prim's tree is a column_compliant design; every column_compliant design  *)
 (* costs at least as much                                              *)
 (* ================================================================== *)
 
@@ -744,11 +839,14 @@ Qed.
 
 Section Design.
 Variables (xs ys : list Z) (rs : list N).
-Hypothesis Hv : valid_input xs ys rs.
+Hypothesis Count : (1 <= len xs <= 2000)%N.
+Hypothesis RLength : len rs = len xs.
+Hypothesis RBounds : Forall (fun r => (1 <= r <= 100)%N) rs.
+Hypothesis Disjoint : column_no_overlap xs ys rs.
 
 Local Notation n := (len xs).
-Local Notation c := (centre xs ys).
-Local Notation r := (radius rs).
+Local Notation c := (column_centre xs ys).
+Local Notation r := (column_radius rs).
 Local Notation w := (w xs ys rs).
 
 Definition beam_of (i j : N) : beam :=
@@ -762,7 +860,7 @@ Fixpoint design (steps : list (N * N)) : list beam :=
 
 Lemma D_pos : forall i j, (i < n)%N -> (j < n)%N -> 0 < w i j -> 0 < dist (c i) (c j).
 Proof.
-  intros i j Hi Hj H. pose proof (r_bounds xs ys rs Hv i Hi). pose proof (r_bounds xs ys rs Hv j Hj).
+  intros i j Hi Hj H. pose proof (r_bounds xs rs RLength RBounds i Hi). pose proof (r_bounds xs rs RLength RBounds j Hj).
   rewrite (w_def xs ys rs) in H. lra.
 Qed.
 
@@ -806,11 +904,11 @@ Proof.
 Qed.
 
 Lemma ends_on : forall i j, (i < n)%N -> (j < n)%N -> 0 < w i j ->
-  on_circle xs ys rs i (fst (beam_of i j)) /\ on_circle xs ys rs j (snd (beam_of i j)).
+  column_on_circle xs ys rs i (fst (beam_of i j)) /\ column_on_circle xs ys rs j (snd (beam_of i j)).
 Proof.
   intros i j Hi Hj Hw. pose proof (D_pos i j Hi Hj Hw) as D0.
-  pose proof (r_bounds xs ys rs Hv i Hi). pose proof (r_bounds xs ys rs Hv j Hj).
-  rewrite (w_def xs ys rs) in Hw. unfold on_circle, beam_of. cbn [fst snd]. split.
+  pose proof (r_bounds xs rs RLength RBounds i Hi). pose proof (r_bounds xs rs RLength RBounds j Hj).
+  rewrite (w_def xs ys rs) in Hw. unfold column_on_circle, beam_of. cbn [fst snd]. split.
   - apply sqdist_from_dist; [lra |]. rewrite dist_end.
     + field. lra.
     + apply Rle_mult_inv_pos; lra.
@@ -823,12 +921,12 @@ Proof.
 Qed.
 
 Lemma meets_ends : forall i j, (i < n)%N -> (j < n)%N -> 0 < w i j ->
-  meets xs ys rs (beam_of i j) i /\ meets xs ys rs (beam_of i j) j.
+  column_meets xs ys rs (beam_of i j) i /\ column_meets xs ys rs (beam_of i j) j.
 Proof.
   intros i j Hi Hj Hw. destruct (ends_on i j Hi Hj Hw) as [E1 E2]. split.
-  - exists (fst (beam_of i j)). split; [| unfold on_circle in E1; lra].
+  - exists (fst (beam_of i j)). split; [| unfold column_on_circle in E1; lra].
     exists 0. split; [lra |]. destruct (beam_of i j) as [[a b] q]. cbn [fst snd]. f_equal; ring.
-  - exists (snd (beam_of i j)). split; [| unfold on_circle in E2; lra].
+  - exists (snd (beam_of i j)). split; [| unfold column_on_circle in E2; lra].
     exists 1. split; [lra |]. destruct (beam_of i j) as [[a b] [a' b']]. cbn [fst snd]. f_equal; ring.
 Qed.
 
@@ -864,7 +962,7 @@ Proof.
   inversion H as [| e l He Hl]; subst. destruct He as (H1 & H2 & H3); cbn [fst snd] in *.
   destruct (Rlt_dec 0 (w p v)) as [L | L].
   - simpl. rewrite beam_length_of by assumption. rewrite IH by assumption. reflexivity.
-  - pose proof (w_nonneg xs ys rs Hv p v H1 H2 H3). rewrite IH by assumption. lra.
+  - pose proof (w_nonneg xs ys rs RLength RBounds Disjoint p v H1 H2 H3). rewrite IH by assumption. lra.
 Qed.
 
 Lemma run_later_range : forall W S steps S', run W n S steps S' -> (forall s, In s S -> (s < n)%N) ->
@@ -881,9 +979,9 @@ Qed.
 
 Lemma design_compliant_parts : forall S steps S', run w n S steps S' ->
   (forall s, In s S -> (s < n)%N) ->
-  Forall (joins_two_dishes xs ys rs) (design steps) /\
-  ForallOrdPairs apart (design steps) /\
-  Forall (occludes_no_dish xs ys rs) (design steps).
+  Forall (column_joins_two_dishes xs ys rs) (design steps) /\
+  ForallOrdPairs column_apart (design steps) /\
+  Forall (column_occludes_no_dish xs ys rs) (design steps).
 Proof.
   intros S steps S' R; induction R as [S | S p v steps S' Hp Hvn HvS Hmin R IH]; intros HS.
   - simpl. repeat split; constructor.
@@ -899,16 +997,16 @@ Proof.
         as (T & HT & HTr & HcT & HdT & Hdn & Hm).
       assert (Hcn : (c' < n)%N) by auto.
       intros z Z1 Z2.
-      apply (apart_core xs ys rs Hv S T p v c' d HTr (fun x Hx => HT x (or_intror Hx)) Hp HvS Hvn Hmin
+      apply (apart_core xs ys rs RLength RBounds Disjoint S T p v c' d HTr (fun x Hx => HT x (or_intror Hx)) Hp HvS Hvn Hmin
                (HT v (or_introl eq_refl)) HcT HdT Hdn Hm z).
       * apply on_beam_seg; auto.
       * apply on_beam_seg; auto.
     + constructor; [| exact O]. intros k z Hk Hz Hint.
-      apply (occl xs ys rs Hv S p v Hp Hvn HvS Hpn Hmin k z Hk); [| exact Hint].
+      apply (occl xs ys rs RLength RBounds S p v Hp Hvn HvS Hpn Hmin k z Hk); [| exact Hint].
       apply on_beam_seg; auto.
 Qed.
 
-Lemma linked_sym : forall d i j, linked xs ys rs d i j -> linked xs ys rs d j i.
+Lemma linked_sym : forall d i j, column_linked xs ys rs d i j -> column_linked xs ys rs d j i.
 Proof.
   intros d i j (Hi & Hj & [(N1 & T) | (b & Hb & M1 & M2)]); split; auto; split; auto.
   - left. split; [auto |]. rewrite sqdist_sym, T. ring.
@@ -916,28 +1014,28 @@ Proof.
 Qed.
 
 Lemma step_linked : forall steps p v, In (p, v) steps -> okedge n (p, v) ->
-  linked xs ys rs (design steps) p v.
+  column_linked xs ys rs (design steps) p v.
 Proof.
   intros steps p v Hin (Hp & Hvn & Npv). cbn [fst snd] in *.
   split; [exact Hp |]. split; [exact Hvn |].
   destruct (Rlt_dec 0 (w p v)) as [Hw | Hw].
   - right. exists (beam_of p v). split; [apply design_In; auto |]. apply meets_ends; auto.
-  - left. split; [exact Npv |]. pose proof (w_nonneg xs ys rs Hv p v Hp Hvn Npv).
+  - left. split; [exact Npv |]. pose proof (w_nonneg xs ys rs RLength RBounds Disjoint p v Hp Hvn Npv).
     rewrite ?(w_def xs ys rs) in *. apply sqdist_from_dist.
-    + pose proof (r_bounds xs ys rs Hv p Hp). pose proof (r_bounds xs ys rs Hv v Hvn). lra.
+    + pose proof (r_bounds xs rs RLength RBounds p Hp). pose proof (r_bounds xs rs RLength RBounds v Hvn). lra.
     + rewrite dist_sym. lra.
 Qed.
 
 Lemma design_connected : forall steps S', run w n [0%N] steps S' -> (0 < n)%N ->
-  (forall x, (x < n)%N -> In x S') -> connected xs ys rs (design steps).
+  (forall x, (x < n)%N -> In x S') -> column_connected xs ys rs (design steps).
 Proof.
   intros steps S' R H0 All.
   destruct (run_ok w n _ _ _ R ltac:(intros s [<- | []]; exact H0)) as [Ok _].
-  assert (L : forall a b, edge steps a b -> linked xs ys rs (design steps) a b).
+  assert (L : forall a b, edge steps a b -> column_linked xs ys rs (design steps) a b).
   { intros a b [H | H].
     - apply step_linked; auto. rewrite Forall_forall in Ok. auto.
     - apply linked_sym, step_linked; auto. rewrite Forall_forall in Ok. auto. }
-  assert (C0 : forall x, (x < n)%N -> clos_refl_trans N (linked xs ys rs (design steps)) x 0%N).
+  assert (C0 : forall x, (x < n)%N -> clos_refl_trans N (column_linked xs ys rs (design steps)) x 0%N).
   { intros x Hx. destruct (run_conn w n _ _ _ R x (All x Hx)) as (s & [<- | []] & C).
     eapply crt_mono; [exact L | exact C]. }
   intros i j Hi Hj. eapply rt_trans; [apply C0; exact Hi |].
@@ -950,7 +1048,7 @@ Lemma w_le_points : forall i j zi zj, (i < n)%N -> (j < n)%N ->
   sqdist zi (c i) <= r i ^ 2 -> sqdist zj (c j) <= r j ^ 2 -> w i j <= dist zi zj.
 Proof.
   intros i j zi zj Hi Hj H1 H2.
-  pose proof (r_bounds xs ys rs Hv i Hi). pose proof (r_bounds xs ys rs Hv j Hj).
+  pose proof (r_bounds xs rs RLength RBounds i Hi). pose proof (r_bounds xs rs RLength RBounds j Hj).
   assert (D1 : dist (c i) zi <= r i).
   { unfold dist. rewrite sqdist_sym. apply sqrt_le_bound; [lra |]. replace (r i * r i) with (r i ^ 2) by ring. exact H1. }
   assert (D2 : dist zj (c j) <= r j).
@@ -1015,12 +1113,12 @@ Qed.
 
 Lemma beam_list : forall b (L : list N), (forall i, In i L -> (i < n)%N) ->
   exists l, Forall (good_t b) l /\
-    forall i, In i L -> meets xs ys rs b i -> exists t, In (t, i) l.
+    forall i, In i L -> column_meets xs ys rs b i -> exists t, In (t, i) l.
 Proof.
   intros b L; induction L as [| i L IH]; intros HL.
   - exists []. split; [constructor | intros i []].
   - destruct (IH (fun j Hj => HL j (or_intror Hj))) as (l & G & M).
-    destruct (classic (meets xs ys rs b i)) as [Mi | Mi].
+    destruct (classic (column_meets xs ys rs b i)) as [Mi | Mi].
     + destruct Mi as (z & (t & Ht & Ez) & Hz).
       exists ((t, i) :: l). split.
       * constructor; [| exact G]. split; [exact Ht |]. split; [apply HL; left; auto |].
@@ -1031,7 +1129,7 @@ Proof.
 Qed.
 
 Lemma beams_edges : forall d, exists E, Forall (okedge n) E /\ costE w E <= total_length d /\
-  forall b i j, In b d -> (i < n)%N -> (j < n)%N -> meets xs ys rs b i -> meets xs ys rs b j ->
+  forall b i j, In b d -> (i < n)%N -> (j < n)%N -> column_meets xs ys rs b i -> column_meets xs ys rs b j ->
     clos_refl_trans N (edge E) i j.
 Proof.
   intros d; induction d as [| b d (E & Ok & Co & Cn)].
@@ -1061,16 +1159,16 @@ Proof.
 Qed.
 
 Lemma touch_edges : exists E, Forall (okedge n) E /\ costE w E = 0 /\
-  forall i j, (i < n)%N -> (j < n)%N -> touch xs ys rs i j -> In (i, j) E.
+  forall i j, (i < n)%N -> (j < n)%N -> column_touch xs ys rs i j -> In (i, j) E.
 Proof.
-  destruct (cfilter (fun e => touch xs ys rs (fst e) (snd e)) (list_prod (verts n) (verts n)))
+  destruct (cfilter (fun e => column_touch xs ys rs (fst e) (snd e)) (list_prod (verts n) (verts n)))
     as (E & HE).
   exists E. split; [| split].
   - apply Forall_forall. intros [i j] H. apply HE in H as [H (N1 & _)].
     apply in_prod_iff in H as [H1 H2]. apply verts_In in H1, H2. repeat split; auto.
   - apply costE_zero. intros [i j] H. apply HE in H as [H (N1 & T)].
     apply in_prod_iff in H as [H1 H2]. apply verts_In in H1, H2. cbn [fst snd] in *.
-    pose proof (r_bounds xs ys rs Hv i H1). pose proof (r_bounds xs ys rs Hv j H2).
+    pose proof (r_bounds xs rs RLength RBounds i H1). pose proof (r_bounds xs rs RLength RBounds j H2).
     rewrite (w_def xs ys rs). unfold dist. rewrite T. rewrite sqrt_pow2 by lra. ring.
   - intros i j Hi Hj T. apply HE. split; [apply in_prod; apply verts_In; auto | exact T].
 Qed.
@@ -1078,20 +1176,20 @@ Qed.
 Lemma lower_bound : forall W' steps S', run W' n [0%N] steps S' ->
   (forall i j, W' i j = W' j i) -> (forall i j, (i < n)%N -> (j < n)%N -> i <> j -> 0 <= W' i j) ->
   (forall i j, (i < n)%N -> (j < n)%N -> i <> j -> W' i j <= w i j) ->
-  forall d, compliant xs ys rs d -> costE W' steps <= total_length d.
+  forall d, column_compliant xs ys rs d -> costE W' steps <= total_length d.
 Proof.
   intros W' steps S' R Ws Wn Wle d (_ & _ & _ & Conn).
   destruct touch_edges as (E1 & Ok1 & Co1 & T1).
   destruct (beams_edges d) as (E2 & Ok2 & Co2 & B2).
   assert (Ok : Forall (okedge n) (E1 ++ E2)) by (apply Forall_app; auto).
-  assert (Lk : forall i j, linked xs ys rs d i j -> clos_refl_trans N (edge (E1 ++ E2)) i j).
+  assert (Lk : forall i j, column_linked xs ys rs d i j -> clos_refl_trans N (edge (E1 ++ E2)) i j).
   { intros i j (Hi & Hj & [T | (b & Hb & Mi & Mj)]).
     - apply rt_step. left. apply in_or_app. left. apply T1; auto.
     - apply (crt_edge_incl E2); [intros e He; apply in_or_app; right; exact He |]. eauto. }
-  pose proof (vi_n _ _ _ Hv) as Hn.
+  pose proof (Count) as Hn.
   assert (Cn : forall x, (x < n)%N -> exists s, In s [0%N] /\ clos_refl_trans N (edge (E1 ++ E2)) x s).
   { intros x Hx. exists 0%N. split; [left; reflexivity |].
-    eapply crt_flat; [exact Lk |]. apply Conn; unfold is_dish; lia. }
+    eapply crt_flat; [exact Lk |]. apply Conn; unfold column_is_dish; lia. }
   pose proof (prim_lower W' n Ws Wn _ _ _ R _ Ok Cn) as L.
   assert (L2 : costE W' (E1 ++ E2) <= costE w (E1 ++ E2)).
   { clear - Ok Wle. induction (E1 ++ E2) as [| e E IH]; simpl; [lra |].
@@ -1103,12 +1201,16 @@ Qed.
 End Design.
 
 (* the exact optimum : Prim's tree on the exact weights *)
-Lemma exact_min : forall xs ys rs, valid_input xs ys rs ->
+Lemma exact_min : forall (xs ys : list Z) (rs : list N),
+  (1 <= len xs <= 2000)%N ->
+  len rs = len xs ->
+  Forall (fun r => (1 <= r <= 100)%N) rs ->
+  column_no_overlap xs ys rs ->
   exists steps S', run (w xs ys rs) (len xs) [0%N] steps S' /\
     (forall x, (x < len xs)%N -> In x S') /\
-    minimum_cost xs ys rs (costE (w xs ys rs) steps).
+    column_minimum_cost xs ys rs (costE (w xs ys rs) steps).
 Proof.
-  intros xs ys rs Hv. pose proof (vi_n _ _ _ Hv) as Hn.
+  intros xs ys rs Count RLength RBounds Disjoint. pose proof Count as Hn.
   destruct (run_exists (w xs ys rs) (len xs) [0%N]) as (steps & S' & R & All).
   - intros s [<- | []]. lia.
   - discriminate.
@@ -1117,13 +1219,13 @@ Proof.
     destruct (run_ok _ _ _ _ _ R ltac:(intros s [<- | []]; lia)) as [Ok _].
     split.
     + exists (design xs ys rs steps).
-      destruct (design_compliant_parts xs ys rs Hv _ _ _ R ltac:(intros s [<- | []]; lia))
+      destruct (design_compliant_parts xs ys rs Count RLength RBounds Disjoint _ _ _ R ltac:(intros s [<- | []]; lia))
         as (J & A & O).
       split; [| apply total_design; auto].
-      repeat split; auto. apply (design_connected xs ys rs Hv steps S'); auto. lia.
-    + intros d Hd. apply (lower_bound xs ys rs Hv (w xs ys rs) steps S' R).
+      repeat split; auto. apply (design_connected xs ys rs Count RLength RBounds Disjoint steps S'); auto. lia.
+    + intros d Hd. apply (lower_bound xs ys rs Count RLength RBounds (w xs ys rs) steps S' R).
       * apply w_sym.
-      * apply (w_nonneg xs ys rs Hv).
+      * apply (w_nonneg xs ys rs RLength RBounds Disjoint).
       * intros; lra.
       * exact Hd.
 Qed.
@@ -1145,6 +1247,8 @@ Definition bdec (b : bool) : {b = true} + {b = false} :=
   end.
 Elpi complexity sumbool.
 Elpi complexity bdec.
+Elpi complexity fst.
+Elpi complexity snd.
 Arguments bdec_cost : simpl never.
 
 Definition gap (m j : int) : Z := (to_Z m - to_Z j)%Z.
@@ -1176,21 +1280,23 @@ Elpi complexity loop.
 Arguments loop_cost : simpl never.
 
 (* the squared distance of the centres of dishes i and j, exact in int *)
-Definition dsq (x y : array sint) (i j : int) : int :=
-  let dx := x.[i] - x.[j] in
-  let dy := y.[i] - y.[j] in
+Definition dsq (x : array (sint * sint * uint)) (i j : int) : int :=
+  let a := fst x.[i] in
+  let b := fst x.[j] in
+  let dx := fst a - fst b in
+  let dy := snd a - snd b in
   dx * dx + dy * dy.
 Elpi complexity dsq.
 Arguments dsq_cost : simpl never.
 
 (* the weight of the edge i j : the gap between the two dishes *)
-Definition wt (x y : array sint) (r : array uint) (i j : int) : float :=
-  (PrimFloat.sqrt (of_uint63 (dsq x y i j)) - of_uint63 (r.[i] + r.[j]))%float.
+Definition wt (x : array (sint * sint * uint)) (i j : int) : float :=
+  (PrimFloat.sqrt (of_uint63 (dsq x i j)) - of_uint63 ((snd x.[i]) + (snd x.[j])))%float.
 Elpi complexity wt.
 Arguments wt_cost : simpl never.
 
-Definition init_step (x y : array sint) (r : array uint) (v : int) (key : array float) : array float :=
-  key.[v <- wt x y r 0 v].
+Definition init_step (x : array (sint * sint * uint)) (v : int) (key : array float) : array float :=
+  key.[v <- wt x 0 v].
 Elpi complexity init_step.
 Arguments init_step_cost : simpl never.
 
@@ -1205,32 +1311,32 @@ Elpi complexity amin_step.
 Arguments amin_step_cost : simpl never.
 
 (* dish b joined the tree : update the keys of the others *)
-Definition upd_step (x y : array sint) (r : array uint) (inT : array bool) (b : int)
+Definition upd_step (x : array (sint * sint * uint)) (inT : array bool) (b : int)
     (v : int) (key : array float) : array float :=
   if inT.[v] then key
   else
-    let wv := wt x y r b v in
+    let wv := wt x b v in
     if (wv <? key.[v])%float then key.[v <- wv] else key.
 Elpi complexity upd_step.
 Arguments upd_step_cost : simpl never.
 Elpi complexity PrimFloat.zero.
 
-Definition prim_step (x y : array sint) (r : array uint) (n : int) (k : int)
+Definition prim_step (x : array (sint * sint * uint)) (n : int) (k : int)
     (st : array bool * array float * float) : array bool * array float * float :=
   let '(inT, key, tot) := st in
   let '(b, _) := loop n (amin_step n inT key) 0 (n, PrimFloat.zero) in
   let tot := (tot + key.[b])%float in
   let inT := inT.[b <- true] in
-  let key := loop n (upd_step x y r inT b) 0 key in
+  let key := loop n (upd_step x inT b) 0 key in
   (inT, key, tot).
 Elpi complexity prim_step.
 Arguments prim_step_cost : simpl never.
 
-Definition comsat (x y : array sint) (r : array uint) : float :=
+Definition comsat (x : array (sint * sint * uint)) : float :=
   let n := PArray.length x in
   let inT := (PArray.make n false).[0 <- true] in
-  let key := loop n (init_step x y r) 0 (PArray.make n PrimFloat.zero) in
-  let '(_, _, tot) := loop n (prim_step x y r n) 1 (inT, key, PrimFloat.zero) in
+  let key := loop n (init_step x) 0 (PArray.make n PrimFloat.zero) in
+  let '(_, _, tot) := loop n (prim_step x n) 1 (inT, key, PrimFloat.zero) in
   tot.
 Elpi complexity comsat.
 Arguments comsat_cost : simpl never.
@@ -1358,12 +1464,84 @@ Proof.
   lra.
 Qed.
 
+Section DishFields.
+Variable dishes : list (Z * Z * N).
+Local Notation xs := (map (fun d : Z * Z * N => fst (fst d)) dishes).
+Local Notation ys := (map (fun d : Z * Z * N => snd (fst d)) dishes).
+Local Notation rs := (map snd dishes).
+
+Lemma dish_index i : column_is_dish xs i <-> is_dish dishes i.
+Proof. unfold column_is_dish, is_dish, len. now rewrite length_map. Qed.
+
+Lemma dish_centre i : column_centre xs ys i = centre dishes i.
+Proof.
+  unfold column_centre, centre, dish_at.
+  rewrite (map_nth (fun d : Z * Z * N => fst (fst d)) dishes (0%Z,0%Z,0%N)),
+    (map_nth (fun d : Z * Z * N => snd (fst d)) dishes (0%Z,0%Z,0%N)).
+  destruct (nth (N.to_nat i) dishes (0%Z,0%Z,0%N)) as [[x y] r] eqn:E.
+  try setoid_rewrite E. reflexivity.
+Qed.
+
+Lemma dish_radius i : column_radius rs i = radius dishes i.
+Proof. unfold column_radius, radius, dish_at. now rewrite (map_nth (@snd _ N) dishes (0%Z,0%Z,0%N)). Qed.
+
+Lemma dish_linked design i j : column_linked xs ys rs design i j <-> linked dishes design i j.
+Proof. unfold column_linked, linked, column_touch, touch, column_meets, meets.
+  setoid_rewrite dish_index. setoid_rewrite dish_centre. setoid_rewrite dish_radius. reflexivity. Qed.
+
+Lemma dish_connected design : column_connected xs ys rs design <-> connected dishes design.
+Proof.
+  assert (H : forall i j, clos_refl_trans N (column_linked xs ys rs design) i j <->
+    clos_refl_trans N (linked dishes design) i j).
+  { intros i j. split; intro C; induction C;
+      try (apply rt_step; now apply dish_linked); try apply rt_refl;
+      eapply rt_trans; eassumption. }
+  unfold connected, column_connected. setoid_rewrite dish_index. setoid_rewrite H. reflexivity.
+Qed.
+
+Lemma dish_design design : column_compliant xs ys rs design <-> compliant dishes design.
+Proof.
+  assert (J : forall segment, column_joins_two_dishes xs ys rs segment <-> joins_two_dishes dishes segment).
+  { intros. unfold column_joins_two_dishes, joins_two_dishes, column_on_circle, on_circle.
+    setoid_rewrite dish_index. setoid_rewrite dish_centre. setoid_rewrite dish_radius. reflexivity. }
+  assert (O : forall segment, column_occludes_no_dish xs ys rs segment <-> occludes_no_dish dishes segment).
+  { intros. unfold column_occludes_no_dish, occludes_no_dish, column_in_interior, in_interior.
+    setoid_rewrite dish_index. setoid_rewrite dish_centre. setoid_rewrite dish_radius. reflexivity. }
+  unfold column_compliant, compliant, column_apart, apart. rewrite dish_connected.
+  assert (HJ : Forall (column_joins_two_dishes xs ys rs) design <-> Forall (joins_two_dishes dishes) design).
+  { split; intro H; eapply Forall_impl; [|exact H| |exact H].
+    - intro segment. exact (proj1 (J segment)).
+    - intro segment. exact (proj2 (J segment)). }
+  assert (HO : Forall (column_occludes_no_dish xs ys rs) design <-> Forall (occludes_no_dish dishes) design).
+  { split; intro H; eapply Forall_impl; [|exact H| |exact H].
+    - intro segment. exact (proj1 (O segment)).
+    - intro segment. exact (proj2 (O segment)). }
+  now rewrite HJ, HO.
+Qed.
+
+Lemma dish_minimum cost : column_minimum_cost xs ys rs cost <-> minimum_cost dishes cost.
+Proof. unfold column_minimum_cost, minimum_cost. setoid_rewrite dish_design. reflexivity. Qed.
+
+Lemma dish_nonoverlap : no_overlap dishes -> column_no_overlap xs ys rs.
+Proof.
+  intro H. unfold column_no_overlap, no_overlap in *.
+  setoid_rewrite dish_index. setoid_rewrite dish_centre. setoid_rewrite dish_radius. exact H.
+Qed.
+End DishFields.
+
 Section Mach.
-Variables (xs ys : list Z) (rs : list N) (x y : array sint) (r : array uint).
-Hypothesis Hv : valid_input xs ys rs.
-Hypothesis Hx : repr x xs.
-Hypothesis Hy : repr y ys.
-Hypothesis Hr : repr r rs.
+Variables (dishes : list (Z * Z * N)) (x : array (sint * sint * uint)).
+Local Notation xs := (map (fun d : Z * Z * N => fst (fst d)) dishes).
+Local Notation ys := (map (fun d : Z * Z * N => snd (fst d)) dishes).
+Local Notation rs := (map snd dishes).
+Hypothesis Count : (1 <= len xs <= 2000)%N.
+Hypothesis YLength : len ys = len xs.
+Hypothesis RLength : len rs = len xs.
+Hypothesis XBounds : Forall (fun x => (-1000 <= x <= 1000)%Z) xs.
+Hypothesis YBounds : Forall (fun y => (-1000 <= y <= 1000)%Z) ys.
+Hypothesis RBounds : Forall (fun r => (1 <= r <= 100)%N) rs.
+Hypothesis Disjoint : column_no_overlap xs ys rs.
+Hypothesis Hx : repr x dishes.
 
 Local Notation nI := (PArray.length x).
 Local Notation nN := (len xs).
@@ -1378,19 +1556,19 @@ Definition D2 (i j : N) : Z := ((XX i - XX j) * (XX i - XX j) + (YY i - YY j) * 
 Definition Wh (i j : N) : R := rnd (rnd (sqrt (IZR (D2 i j))) - IZR (Z.of_N (RR i + RR j))).
 
 Lemma lenx : Z.of_nat (List.length xs) = to_Z nI.
-Proof. exact (proj1 Hx). Qed.
+Proof. rewrite length_map. exact (proj1 Hx). Qed.
 
 Lemma nI_eq : to_Z nI = Z.of_N nN.
 Proof. rewrite <- lenx. unfold len. lia. Qed.
 
 Lemma n_bounds : (1 <= to_Z nI <= 2000)%Z.
-Proof. rewrite nI_eq. pose proof (vi_n _ _ _ Hv). lia. Qed.
+Proof. rewrite nI_eq. pose proof (Count). lia. Qed.
 
 Lemma len_ys : List.length ys = List.length xs.
-Proof. pose proof (vi_len_ys _ _ _ Hv) as E. unfold len in E. lia. Qed.
+Proof. pose proof (YLength) as E. unfold len in E. lia. Qed.
 
 Lemma len_rs : List.length rs = List.length xs.
-Proof. pose proof (vi_len_rs _ _ _ Hv) as E. unfold len in E. lia. Qed.
+Proof. pose proof (RLength) as E. unfold len in E. lia. Qed.
 
 Lemma toN_lt : forall a, (to_Z a < to_Z nI)%Z -> (toN a < nN)%N.
 Proof. intros a H. unfold toN. rewrite nI_eq in H. pose proof (to_Z_bounded a). lia. Qed.
@@ -1411,46 +1589,55 @@ Proof.
   split; [exact E | unfold toN; rewrite E; lia].
 Qed.
 
-Lemma XX_get : forall a, (to_Z a < to_Z nI)%Z -> Sint63.to_Z x.[a] = XX (toN a).
+Lemma dish_get a : (to_Z a < to_Z nI)%Z ->
+  exists d, nth_error dishes (Z.to_nat (to_Z a)) = Some d /\ repr x.[a] d.
 Proof.
-  intros a Ha. unfold XX, toN. rewrite Z_N_nat. pose proof lenx. destruct Hx as [L0 HH].
-  destruct (HH (Z.to_nat (to_Z a)) ltac:(lia)) as (m & E & R).
-  rewrite (nth_error_nth _ _ _ E). rewrite Z2Nat.id in R by (pose proof (to_Z_bounded a); lia).
-  rewrite of_to_Z in R. exact R.
+  intros Ha. pose proof lenx as L. rewrite length_map in L.
+  pose proof (to_Z_bounded a).
+  destruct (proj2 Hx (Z.to_nat (to_Z a)) ltac:(lia)) as (d & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia. eauto.
 Qed.
 
-Lemma YY_get : forall a, (to_Z a < to_Z nI)%Z -> Sint63.to_Z y.[a] = YY (toN a).
+Lemma XX_get : forall a, (to_Z a < to_Z nI)%Z -> Sint63.to_Z (fst (fst x.[a])) = XX (toN a).
 Proof.
-  intros a Ha. unfold YY, toN. rewrite Z_N_nat. pose proof len_ys. pose proof lenx. destruct Hy as [L0 HH].
-  destruct (HH (Z.to_nat (to_Z a)) ltac:(lia)) as (m & E & R).
-  rewrite (nth_error_nth _ _ _ E). rewrite Z2Nat.id in R by (pose proof (to_Z_bounded a); lia).
-  rewrite of_to_Z in R. exact R.
+  intros a Ha. unfold XX, toN. rewrite Z_N_nat.
+  destruct (dish_get a Ha) as [d [E R]].
+  rewrite (nth_error_nth _ _ _ (eq_trans (nth_error_map _ _ _) (f_equal (option_map (fun d : Z * Z * N => fst (fst d))) E))).
+  exact (proj1 (proj1 R)).
 Qed.
 
-Lemma RR_get : forall a, (to_Z a < to_Z nI)%Z -> to_Z r.[a] = Z.of_N (RR (toN a)).
+Lemma YY_get : forall a, (to_Z a < to_Z nI)%Z -> Sint63.to_Z (snd (fst x.[a])) = YY (toN a).
 Proof.
-  intros a Ha. unfold RR, toN. rewrite Z_N_nat. pose proof len_rs. pose proof lenx. destruct Hr as [L0 HH].
-  destruct (HH (Z.to_nat (to_Z a)) ltac:(lia)) as (m & E & R).
-  rewrite (nth_error_nth _ _ _ E). rewrite Z2Nat.id in R by (pose proof (to_Z_bounded a); lia).
-  rewrite of_to_Z in R. unfold repr, repr_uint in R. rewrite <- R.
-  rewrite Z2N.id; [reflexivity | apply (proj1 (to_Z_bounded _))].
+  intros a Ha. unfold YY, toN. rewrite Z_N_nat.
+  destruct (dish_get a Ha) as [d [E R]].
+  rewrite (nth_error_nth _ _ _ (eq_trans (nth_error_map _ _ _) (f_equal (option_map (fun d : Z * Z * N => snd (fst d))) E))).
+  exact (proj2 (proj1 R)).
+Qed.
+
+Lemma RR_get : forall a, (to_Z a < to_Z nI)%Z -> to_Z (snd x.[a]) = Z.of_N (RR (toN a)).
+Proof.
+  intros a Ha. unfold RR, toN. rewrite Z_N_nat.
+  destruct (dish_get a Ha) as [d [E R]].
+  rewrite (nth_error_nth _ _ _ (eq_trans (nth_error_map _ _ _) (f_equal (option_map (@snd (Z * Z) N)) E))).
+  pose proof (proj2 R) as F. change (Z.to_N (to_Z (snd x.[a])) = snd d) in F.
+  rewrite <- F, Z2N.id by (pose proof (to_Z_bounded (snd x.[a])); lia). reflexivity.
 Qed.
 
 Lemma XX_b : forall i, (i < nN)%N -> (-1000 <= XX i <= 1000)%Z.
 Proof.
-  intros i Hi. pose proof (vi_xs _ _ _ Hv) as H. rewrite Forall_forall in H. apply H.
+  intros i Hi. pose proof (XBounds) as H. rewrite Forall_forall in H. apply H.
   unfold XX. apply nth_In. unfold len in Hi. lia.
 Qed.
 
 Lemma YY_b : forall i, (i < nN)%N -> (-1000 <= YY i <= 1000)%Z.
 Proof.
-  intros i Hi. pose proof (vi_ys _ _ _ Hv) as H. rewrite Forall_forall in H. apply H.
+  intros i Hi. pose proof (YBounds) as H. rewrite Forall_forall in H. apply H.
   unfold YY. apply nth_In. pose proof len_ys. unfold len in Hi. lia.
 Qed.
 
 Lemma RR_b : forall i, (i < nN)%N -> (1 <= RR i <= 100)%N.
 Proof.
-  intros i Hi. pose proof (vi_rs _ _ _ Hv) as H. rewrite Forall_forall in H. apply H.
+  intros i Hi. pose proof (RBounds) as H. rewrite Forall_forall in H. apply H.
   unfold RR. apply nth_In. pose proof len_rs. unfold len in Hi. lia.
 Qed.
 
@@ -1463,12 +1650,12 @@ Proof.
 Qed.
 
 Lemma dsq_spec : forall a b, (to_Z a < to_Z nI)%Z -> (to_Z b < to_Z nI)%Z ->
-  to_Z (dsq x y a b) = D2 (toN a) (toN b).
+  to_Z (dsq x a b) = D2 (toN a) (toN b).
 Proof.
   intros a b Ha Hb. unfold dsq. cbv zeta.
   rewrite Uint63.add_spec, !Uint63.mul_spec, !Uint63.sub_spec.
-  rewrite <- (Sint63.to_Z_mod_Uint63to_Z x.[a]), <- (Sint63.to_Z_mod_Uint63to_Z x.[b]).
-  rewrite <- (Sint63.to_Z_mod_Uint63to_Z y.[a]), <- (Sint63.to_Z_mod_Uint63to_Z y.[b]).
+  rewrite <- (Sint63.to_Z_mod_Uint63to_Z (fst (fst x.[a]))), <- (Sint63.to_Z_mod_Uint63to_Z (fst (fst x.[b]))).
+  rewrite <- (Sint63.to_Z_mod_Uint63to_Z (snd (fst x.[a]))), <- (Sint63.to_Z_mod_Uint63to_Z (snd (fst x.[b]))).
   rewrite (XX_get a Ha), (XX_get b Hb), (YY_get a Ha), (YY_get b Hb).
   repeat rewrite ?Zplus_mod_idemp_l, ?Zplus_mod_idemp_r, ?Zmult_mod_idemp_l, ?Zmult_mod_idemp_r,
     ?Zminus_mod_idemp_l, ?Zminus_mod_idemp_r.
@@ -1492,15 +1679,15 @@ Proof.
 Qed.
 
 Lemma repr_wt : forall a b, (to_Z a < to_Z nI)%Z -> (to_Z b < to_Z nI)%Z ->
-  repr (wt x y r a b) (Wh (toN a) (toN b)).
+  repr (wt x a b) (Wh (toN a) (toN b)).
 Proof.
   intros a b Ha Hb. unfold wt, Wh.
   pose proof (toN_lt a Ha) as Ia. pose proof (toN_lt b Hb) as Ib.
   pose proof (D2_b _ _ Ia Ib). pose proof (RR_b _ Ia). pose proof (RR_b _ Ib).
-  assert (R1 : repr (of_uint63 (dsq x y a b)) (IZR (D2 (toN a) (toN b)))).
+  assert (R1 : repr (of_uint63 (dsq x a b)) (IZR (D2 (toN a) (toN b)))).
   { rewrite <- dsq_spec by assumption. apply repr_of_uint63_exact. rewrite dsq_spec by assumption. lia. }
-  assert (R2 : repr (of_uint63 (r.[a] + r.[b])%uint63) (IZR (Z.of_N (RR (toN a) + RR (toN b))))).
-  { assert (E : to_Z (r.[a] + r.[b])%uint63 = Z.of_N (RR (toN a) + RR (toN b))).
+  assert (R2 : repr (of_uint63 ((snd x.[a]) + (snd x.[b]))%uint63) (IZR (Z.of_N (RR (toN a) + RR (toN b))))).
+  { assert (E : to_Z ((snd x.[a]) + (snd x.[b]))%uint63 = Z.of_N (RR (toN a) + RR (toN b))).
     { rewrite Uint63.add_spec, (RR_get a Ha), (RR_get b Hb), <- N2Z.inj_add. apply Z.mod_small. change wB with (2 ^ 63)%Z. lia. }
     rewrite <- E. apply repr_of_uint63_exact. rewrite E. lia. }
   pose proof (repr_sqrt _ _ R1 ltac:(apply IZR_le; lia)) as R3.
@@ -1514,9 +1701,9 @@ Qed.
 Lemma w_eq : forall i j, w xs ys rs i j = sqrt (IZR (D2 i j)) - IZR (Z.of_N (RR i + RR j)).
 Proof.
   intros i j. rewrite w_def. unfold dist.
-  replace (sqdist (centre xs ys i) (centre xs ys j)) with (IZR (D2 i j)).
-  - rewrite N2Z.inj_add, plus_IZR. unfold radius, RR. ring.
-  - rewrite sqdist_eq. unfold centre. cbn [fst snd]. unfold D2, XX, YY.
+  replace (sqdist (column_centre xs ys i) (column_centre xs ys j)) with (IZR (D2 i j)).
+  - rewrite N2Z.inj_add, plus_IZR. unfold column_radius, RR. ring.
+  - rewrite sqdist_eq. unfold column_centre. cbn [fst snd]. unfold D2, XX, YY.
     rewrite plus_IZR, !mult_IZR, !minus_IZR. reflexivity.
 Qed.
 
@@ -1548,7 +1735,7 @@ Qed.
 
 Lemma Wh_nonneg : forall i j, (i < nN)%N -> (j < nN)%N -> i <> j -> 0 <= Wh i j.
 Proof.
-  intros i j Hi Hj Hij. pose proof (w_nonneg xs ys rs Hv i j Hi Hj Hij) as H. rewrite w_eq in H.
+  intros i j Hi Hj Hij. pose proof (w_nonneg xs ys rs RLength RBounds Disjoint i j Hi Hj Hij) as H. rewrite w_eq in H.
   unfold Wh. pose proof (RR_b i Hi). pose proof (RR_b j Hj).
   assert (E : rnd (IZR (Z.of_N (RR i + RR j))) = IZR (Z.of_N (RR i + RR j))) by (apply rnd_IZR; lia).
   rewrite <- rnd_0. apply rnd_le.
@@ -1630,7 +1817,7 @@ Proof.
 Qed.
 
 Lemma upd_spec : forall S inT key b, inv_state S inT key -> (to_Z b < to_Z nI)%Z -> inT.[b] = false ->
-  inv_state (toN b :: S) inT.[b <- true] (loop nI (upd_step x y r inT.[b <- true] b) 0%uint63 key).
+  inv_state (toN b :: S) inT.[b <- true] (loop nI (upd_step x inT.[b <- true] b) 0%uint63 key).
 Proof.
   intros S inT key b (Li & Lk & Hin & Hk) Hb Fb.
   set (inT' := inT.[b <- true]).
@@ -1643,7 +1830,7 @@ Proof.
          fval k'.[v] <= Wh (toN b) (toN v) /\
          (fval k'.[v] = fval key.[v] \/ fval k'.[v] = Wh (toN b) (toN v))) /\
       ((to_Z j <= to_Z v)%Z -> k'.[v] = key.[v])).
-  assert (HU : U nI (loop nI (upd_step x y r inT' b) 0%uint63 key)).
+  assert (HU : U nI (loop nI (upd_step x inT' b) 0%uint63 key)).
   { apply for_inv; [apply n_pos | split; [exact Lk |] |].
     - intros v Hvv Fv. split; [intros H; exfalso; exact (lt0 v H) | reflexivity].
     - intros j k' Hj (Lk' & Hu). assert (Hjn : (to_Z j < to_Z nI)%Z) by lia.
@@ -1657,7 +1844,7 @@ Proof.
         destruct (Hk j Hjn Fj) as (Rkj & _).
         assert (Ekj : k'.[j] = key.[j]) by (apply (proj2 (Hu j Hjn Tj)); lia).
         pose proof (repr_wt b j Hb Hjn) as Rw.
-        rewrite Ekj. destruct (wt x y r b j <? key.[j])%float eqn:C.
+        rewrite Ekj. destruct (wt x b j <? key.[j])%float eqn:C.
         * apply (repr_ltb_iff _ _ _ _ Rw Rkj) in C.
           split; [rewrite flength_set; exact Lk' |].
           intros v Hvv Fv. destruct (Uint63.eqs v j) as [-> | Nvj].
@@ -1710,7 +1897,7 @@ Proof.
 Qed.
 
 Lemma step_spec : forall k st, (1 <= to_Z k < to_Z nI)%Z -> Pinv k st ->
-  Pinv (k + 1)%uint63 (prim_step x y r nI k st).
+  Pinv (k + 1)%uint63 (prim_step x nI k st).
 Proof.
   intros k [[inT key] tot] Hk (S & steps & R & ND & LS & HS & Inv & Rt & Et).
   pose proof Inv as (Li & Lk & Hin & Hkey).
@@ -1778,16 +1965,16 @@ Qed.
 
 Lemma init_spec : Pinv 1%uint63
   ((PArray.make nI false).[0%uint63 <- true],
-   loop nI (init_step x y r) 0%uint63 (PArray.make nI PrimFloat.zero), PrimFloat.zero).
+   loop nI (init_step x) 0%uint63 (PArray.make nI PrimFloat.zero), PrimFloat.zero).
 Proof.
   pose proof n_bounds as Nb. pose proof nI_eq as NE.
   assert (Lmax : (nI <=? max_length)%uint63 = true).
   { apply Uint63.leb_spec. change (to_Z max_length) with 4194303%Z. lia. }
-  set (key0 := loop nI (init_step x y r) 0%uint63 (PArray.make nI PrimFloat.zero)).
+  set (key0 := loop nI (init_step x) 0%uint63 (PArray.make nI PrimFloat.zero)).
   assert (HK : PArray.length key0 = nI /\
-     forall v, (to_Z v < to_Z nI)%Z -> key0.[v] = wt x y r 0%uint63 v).
+     forall v, (to_Z v < to_Z nI)%Z -> key0.[v] = wt x 0%uint63 v).
   { set (I := fun (j : int) (k : array float) => PArray.length k = nI /\
-        forall v, (to_Z v < to_Z j)%Z -> k.[v] = wt x y r 0%uint63 v).
+        forall v, (to_Z v < to_Z j)%Z -> k.[v] = wt x 0%uint63 v).
     assert (I nI key0); [| destruct H as [H1 H2]; split; [exact H1 | exact H2]].
     apply for_inv; [apply n_pos | split |].
     - rewrite flength_make, Lmax. reflexivity.
@@ -1824,20 +2011,20 @@ Proof.
     rewrite Rminus_0_r, Rabs_R0. lra.
 Qed.
 
-Lemma comsat_main : exists v, repr (comsat x y r) v /\ communicationssatellite_spec xs ys rs v.
+Lemma comsat_main : exists v, repr (comsat x) v /\ communicationssatellite_spec dishes v.
 Proof.
   pose proof n_bounds as Nb. pose proof nI_eq as NE.
   unfold comsat.
-  assert (HP : Pinv nI (loop nI (prim_step x y r nI) 1%uint63
+  assert (HP : Pinv nI (loop nI (prim_step x nI) 1%uint63
      ((PArray.make nI false).[0%uint63 <- true],
-      loop nI (init_step x y r) 0%uint63 (PArray.make nI PrimFloat.zero), PrimFloat.zero))).
+      loop nI (init_step x) 0%uint63 (PArray.make nI PrimFloat.zero), PrimFloat.zero))).
   { apply for_inv; [change (to_Z 1%uint63) with 1%Z; lia | exact init_spec |].
     intros j st Hj P. apply step_spec; [change (to_Z 1%uint63) with 1%Z in Hj; lia | exact P]. }
-  destruct (loop nI (prim_step x y r nI) 1%uint63 _) as [[inT key] tot].
+  destruct (loop nI (prim_step x nI) 1%uint63 _) as [[inT key] tot].
   destruct HP as (S & steps & R & ND & LS & HS & _ & Rt & Et).
   exists (fval tot). split; [exact Rt |].
-  destruct (exact_min xs ys rs Hv) as (st2 & S2 & R2 & All2 & Hmin).
-  exists (costE (w xs ys rs) st2). split; [exact Hmin |].
+  destruct (exact_min xs ys rs Count RLength RBounds Disjoint) as (st2 & S2 & R2 & All2 & Hmin).
+  exists (costE (w xs ys rs) st2). split; [exact (proj1 (dish_minimum dishes _) Hmin) |].
   assert (All : forall t, (t < nN)%N -> In t S) by (apply all_in; auto; lia).
   assert (R0 : forall s, In s [0%N] -> (s < nN)%N) by (intros s [<- | []]; lia).
   destruct (run_ok _ _ _ _ _ R R0) as [Ok _].
@@ -1857,7 +2044,7 @@ Proof.
      forall t, (t < nN)%N -> exists s, In s [0%N] /\ clos_refl_trans N (edge st) t s).
   { intros st S' [Rr | Rr] Al t Ht; eapply run_conn; eauto. }
   (* m <= cost_w (Prim's tree on Wh) and cost_Wh <= cost_Wh (exact tree) *)
-  pose proof (prim_lower (w xs ys rs) nN (w_sym xs ys rs) (w_nonneg xs ys rs Hv) _ _ _ R2 steps Ok
+  pose proof (prim_lower (w xs ys rs) nN (w_sym xs ys rs) (w_nonneg xs ys rs RLength RBounds Disjoint) _ _ _ R2 steps Ok
      (Conn steps S (or_introl R) All)) as P1.
   pose proof (prim_lower Wh nN Wh_sym Wh_nonneg _ _ _ R st2 Ok2 (Conn st2 S2 (or_intror R2) All2)) as P2.
   assert (D : forall E, Forall (okedge nN) E ->
@@ -1868,7 +2055,7 @@ Proof.
   pose proof u_small as U.
   set (m := costE (w xs ys rs) st2) in *. set (cc := costE Wh steps) in *.
   pose proof (cost_Wh_b steps Ok) as Cb. fold cc in Cb.
-  assert (M0 : 0 <= m) by (apply (costE_nonneg (w xs ys rs) nN (w_nonneg xs ys rs Hv)); exact Ok2).
+  assert (M0 : 0 <= m) by (apply (costE_nonneg (w xs ys rs) nN (w_nonneg xs ys rs RLength RBounds Disjoint)); exact Ok2).
   apply Raux.Rabs_le_inv in D1. apply Raux.Rabs_le_inv in D2.
   assert (E1 : INR (List.length steps) * (4000 * u) <= 2000 * (4000 * u)) by (apply Rmult_le_compat_r; lra).
   assert (E2 : INR (List.length st2) * (4000 * u) <= 2000 * (4000 * u)) by (apply Rmult_le_compat_r; lra).
@@ -1887,15 +2074,21 @@ Qed.
 
 End Mach.
 
-Definition communicationssatellite : array sint -> array sint -> array uint -> float := comsat.
+Definition communicationssatellite : array (sint * sint * uint) -> float := comsat.
 Elpi complexity communicationssatellite.
 
 Lemma communicationssatellite_correct :
-  forall (xs ys : list Z) (rs : list N) (x y : array sint) (r : array uint),
-    valid_input xs ys rs -> repr x xs -> repr y ys -> repr r rs ->
-    exists v : R, repr (communicationssatellite x y r) v /\
-      communicationssatellite_spec xs ys rs v.
-Proof. intros xs ys rs x y r Hv Hx Hy Hr. exact (comsat_main xs ys rs x y r Hv Hx Hy Hr). Qed.
+  forall (dishes : list (Z * Z * N)) (x : array (sint * sint * uint)),
+    valid_input dishes -> repr x dishes ->
+    exists v : R, repr (communicationssatellite x) v /\ communicationssatellite_spec dishes v.
+Proof.
+  intros dishes x [C D O] R.
+  eapply (comsat_main dishes x); try exact R; try (unfold len in *; now rewrite !length_map).
+  - rewrite Forall_map. eapply Forall_impl; [|exact D]. intros [[a b] r] H. exact (proj1 H).
+  - rewrite Forall_map. eapply Forall_impl; [|exact D]. intros [[a b] r] H. exact (proj1 (proj2 H)).
+  - rewrite Forall_map. eapply Forall_impl; [|exact D]. intros [[a b] r] H. exact (proj2 (proj2 H)).
+  - now apply dish_nonoverlap.
+Qed.
 
 (* ================================================================== *)
 (* Part 7. Cost                                                        *)
@@ -1976,11 +2169,22 @@ Ltac zero_layers := repeat match goal with |- context [@cost ?T ?X] => change (@
 Ltac const_costs := repeat match goal with |- context [@cost ?T ?X] =>
   first [ change (@cost T X) with 0%nat | change (@cost T X) with 1%nat ] end.
 
-Lemma init_step_time x xC y yC r rC v vC key keyC :
-  (cost (extract (extract (extract (init_step_cost stepsCM x xC) y yC) r rC) v vC) +
-   cost (extract (extract (extract (extract (init_step_cost stepsCM x xC) y yC) r rC) v vC) key keyC) <= 100)%nat.
+Ltac dish_cost x xC i j :=
+  unfold fst_cost, snd_cost; cost_simpl;
+  let a := fresh "dish" in let b := fresh "dish" in
+  let aC := fresh "dishC" in let bC := fresh "dishC" in
+  set (aC := array_elems xC i) in *;
+  set (bC := array_elems xC j) in *;
+  set (a := x.[i]) in *; set (b := x.[j]) in *;
+  clearbody aC bC a b;
+  destruct aC as [? aC ? ?], bC as [? bC ? ?];
+  destruct aC, bC; cost_simpl.
+
+Lemma init_step_time x xC v vC key keyC :
+  (cost (extract (init_step_cost stepsCM x xC) v vC) +
+   cost (extract (extract (init_step_cost stepsCM x xC) v vC) key keyC) <= 100)%nat.
 Proof.
-  unfold init_step_cost, wt_cost, dsq_cost. cost_simpl. const_costs. lia.
+  unfold init_step_cost, wt_cost, dsq_cost. dish_cost x xC 0%uint63 v. const_costs. lia.
 Qed.
 
 Lemma amin_step_time n nC inT inTC key keyC v vC st stC :
@@ -1994,12 +2198,13 @@ Proof.
   cost_destruct ((key.[v] <? bv)%float); cost_simpl; lia.
 Qed.
 
-Lemma upd_step_time x xC y yC r rC inT inTC b bC v vC key keyC :
-  (cost (extract (extract (extract (extract (extract (upd_step_cost stepsCM x xC) y yC) r rC) inT inTC) b bC) v vC) +
-   cost (extract (extract (extract (extract (extract (extract (upd_step_cost stepsCM x xC) y yC) r rC) inT inTC) b bC) v vC) key keyC) <= 100)%nat.
+Lemma upd_step_time x xC inT inTC b bC v vC key keyC :
+  (cost (extract (extract (extract (upd_step_cost stepsCM x xC) inT inTC) b bC) v vC) +
+   cost (extract (extract (extract (extract (upd_step_cost stepsCM x xC) inT inTC) b bC) v vC) key keyC) <= 100)%nat.
 Proof.
   unfold upd_step_cost, wt_cost, dsq_cost. cost_simpl.
   generalize (array_elems inTC v). destruct (inT.[v]); intros; cost_simpl; [lia|].
+  dish_cost x xC b v.
   const_costs.
   match goal with |- context [bool_w ?c] => cost_destruct c end; cost_simpl; const_costs; lia.
 Qed.
@@ -2015,9 +2220,9 @@ Ltac gen_loop K := match goal with |- context [@cost ?T ?X] =>
 Lemma gap0 n : Z.to_nat (gap n 0) = Z.to_nat (φ n).
 Proof. unfold gap. change (φ 0) with 0%Z. rewrite Z.sub_0_r. reflexivity. Qed.
 
-Lemma prim_step_time x xC y yC r rC n nC k kC st stC :
-  (cost (extract (extract (extract (extract (prim_step_cost stepsCM x xC) y yC) r rC) n nC) k kC) +
-   cost (extract (extract (extract (extract (extract (prim_step_cost stepsCM x xC) y yC) r rC) n nC) k kC) st stC)
+Lemma prim_step_time x xC n nC k kC st stC :
+  (cost (extract (extract (prim_step_cost stepsCM x xC) n nC) k kC) +
+   cost (extract (extract (extract (prim_step_cost stepsCM x xC) n nC) k kC) st stC)
      <= Z.to_nat (φ n) * 300 + 100)%nat.
 Proof.
   destruct stC as [p pC tot totC]. destruct pC as [inT inTC key keyC].
@@ -2029,9 +2234,8 @@ Proof.
   rewrite !gap0 in Hloop, Hloop0. const_costs. lia.
 Qed.
 
-Lemma comsat_time x xC y yC r rC :
-  (cost (comsat_cost stepsCM x xC) + cost (extract (comsat_cost stepsCM x xC) y yC) +
-   cost (extract (extract (comsat_cost stepsCM x xC) y yC) r rC)
+Lemma comsat_time x xC :
+  (cost (comsat_cost stepsCM x xC)
      <= Z.to_nat (φ (PArray.length x)) * Z.to_nat (φ (PArray.length x)) * 300
         + Z.to_nat (φ (PArray.length x)) * 300 + 300)%nat.
 Proof.
@@ -2048,22 +2252,13 @@ Proof.
 Qed.
 
 Theorem communicationssatellite_time : exists c1 c2 : nat,
-  forall (x_coordinates y_coordinates : list Z)
-  (radii : list N)
-  (x_coordinates_arr y_coordinates_arr : array sint)
-  (radii_arr : array uint),
-  valid_input x_coordinates y_coordinates radii ->
-  repr x_coordinates_arr x_coordinates ->
-  repr y_coordinates_arr y_coordinates
-  -> repr radii_arr radii ->
-  (cost3 communicationssatellite_cost x_coordinates_arr y_coordinates_arr radii_arr <= c1 * ((size x_coordinates_arr + 1) * (size x_coordinates_arr + 1)) + c2)%nat.
+  forall (dishes : list (Z * Z * N)) (x : array (sint * sint * uint)),
+    valid_input dishes -> repr x dishes ->
+    communicationssatellite_time_spec c1 c2 (size x) (cost1 communicationssatellite_cost x).
 Proof.
-  exists 300%nat, 0%nat. intros xs ys rs x y r _ _ _ _.
-  remember (300 * ((size x + 1) * (size x + 1)) + 0)%nat as RHS eqn:ER.
-  unfold cost3. rewrite call_cost3_eq. unfold communicationssatellite_cost. cost_simpl.
-  match goal with |- context [extract (extract (comsat_cost stepsCM x ?wx) y ?wy) r ?wr] =>
-    pose proof (comsat_time x wx y wy r wr) as HC end.
-  assert (ES : Z.to_nat (φ (PArray.length x)) = size x) by reflexivity. rewrite ES in HC.
-  subst RHS. revert HC. generalize (size x). intros N HC. rewrite Nat.add_assoc. eapply Nat.le_trans; [exact HC|]. nia.
+  exists 300%nat, 0%nat. intros dishes x _ _.
+  unfold communicationssatellite_time_spec, cost1, communicationssatellite_cost. cost_simpl.
+  pose proof (comsat_time x (witness x)) as HC.
+  change (Z.to_nat (φ (PArray.length x))) with (size x) in HC.
+  revert HC. generalize (size x). intros N HC. eapply Nat.le_trans; [exact HC|]. nia.
 Qed.
-

@@ -88,29 +88,26 @@ Definition colouring := N -> N.
 Definition white : N := 0.
 
 (** [place] assigns each canvas a distinct position on the belt. *)
-Definition belt_order (canvas_count : N) (place : N
-  -> N) : Prop :=
-  forall i j, i < canvas_count -> j < canvas_count
-    -> place i = place j ->
+Definition belt_order (canvas_count : N) (place : N -> N) : Prop :=
+  forall i j, i < canvas_count -> j < canvas_count ->
+    place i = place j ->
     i = j.
 
 (** Every canvas has a different colour. *)
 Definition all_distinct (canvas_count : N)
   (colours : colouring) : Prop :=
-  forall i j, i < canvas_count -> j < canvas_count
-    -> i <> j ->
+  forall i j, i < canvas_count -> j < canvas_count ->
+    i <> j ->
     colours i <> colours j.
 
 (** The number of canvases assigned [colour]. *)
 Definition count_colour (canvas_count : N)
-  (colours : colouring)
-  (colour : N) : N :=
+  (colours : colouring) (colour : N) : N :=
   count_below (fun i => colours i =? colour) canvas_count.
 
 (** The number of canvases of [colour] preceding canvas [i] in belt order. *)
 Definition left_of (canvas_count : N) (place : N -> N)
-  (colours : colouring)
-  (colour i : N) : N :=
+  (colours : colouring) (colour i : N) : N :=
   count_below (fun j => andb (colours j =? colour)
     (place j <? place i))
     canvas_count.
@@ -119,22 +116,19 @@ Definition left_of (canvas_count : N) (place : N -> N)
     [first_colour] and the rest with [rest_colour]. Leave all other colours
     unchanged. *)
 Definition repaint (canvas_count : N) (place : N -> N)
-  (colours : colouring)
-    (colour first_count first_colour rest_colour : N) :
-      colouring :=
+  (colours : colouring) (colour first_count first_colour rest_colour : N) :
+  colouring :=
   fun i => if colours i =? colour
-           then (if left_of canvas_count place colours
-             colour i <? first_count
-                 then first_colour else rest_colour)
-           else colours i.
+    then (if left_of canvas_count place colours colour i <? first_count
+      then first_colour else rest_colour)
+    else colours i.
 
 (** The ink consumed by this step: the sum of the sizes of all canvases currently of
     [colour]. *)
 Definition step_ink (sizes : list N) (colours : colouring)
   (colour : N) : N :=
   sum_below
-    (fun i => if colours i =? colour then size sizes i else
-    0)
+    (fun i => if colours i =? colour then size sizes i else 0)
     (List.length sizes).
 
 (** [paints sizes place used colours ink] means that a valid repainting run from
@@ -145,23 +139,21 @@ Definition step_ink (sizes : list N) (colours : colouring)
     two distinct fresh colours. The prefix may be empty but is smaller than the
     selected group. *)
 Inductive paints (sizes : list N) (place : N -> N)
-    : (N -> Prop) -> colouring -> N -> Prop :=
+  : (N -> Prop) -> colouring -> N -> Prop :=
 | paints_done : forall used colours,
-    all_distinct (len sizes) colours
-      -> paints sizes place used colours 0
+    all_distinct (len sizes) colours ->
+      paints sizes place used colours 0
 | paints_step :
-  forall used colours colour first_count first_colour
-                       rest_colour ink,
+  forall used colours colour first_count first_colour rest_colour ink,
     ~ all_distinct (len sizes) colours ->
     first_count < count_colour (len sizes) colours colour ->
-    first_colour <> rest_colour -> ~ used first_colour
-      -> ~ used rest_colour ->
+    first_colour <> rest_colour -> ~ used first_colour ->
+      ~ used rest_colour ->
     paints sizes place
       (fun seen => used seen \/ seen = first_colour
         \/ seen = rest_colour)
-      (repaint (len sizes) place colours colour first_count
-        first_colour
-         rest_colour)
+      (repaint (len sizes) place colours colour first_count first_colour
+        rest_colour)
       ink ->
     paints sizes place used colours
       (step_ink sizes colours colour + ink).
@@ -231,10 +223,11 @@ Program canvas : array uint -> uint.
     [canvas_spec]. *)
 Specification canvas_correct :
   forall (sizes : list N) (sizes_arr : array uint),
-  valid_input sizes -> repr sizes_arr sizes ->
+  valid_input sizes ->
+  repr sizes_arr sizes ->
   exists output : N,
-    repr (canvas sizes_arr) output
-      /\ canvas_spec sizes output.
+    repr (canvas sizes_arr) output /\
+    canvas_spec sizes output.
 
 (** ** Complexity *)
 
@@ -246,7 +239,8 @@ Complexity canvas_cost for canvas.
     quantified before the inputs, on every valid input. [@requirement canvas_time_spec] *)
 Specification canvas_time : exists c1 c2 : nat,
   forall (sizes : list N) (sizes_arr : array uint),
-  valid_input sizes -> repr sizes_arr sizes ->
+  valid_input sizes ->
+  repr sizes_arr sizes ->
   canvas_time_spec c1 c2 (Cost.size sizes_arr) (cost1 canvas_cost sizes_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

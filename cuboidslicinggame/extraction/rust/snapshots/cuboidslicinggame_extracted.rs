@@ -77,6 +77,27 @@ pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
   p_0_clone
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
+// Rocq: Cuboidslicinggame.cuboidslicinggame_implem.max_side_step
+// Variant: borrowed, uncurried
+pub fn max_side_step(a_1: &Array<((Int63, Int63), Int63)>, i: Int63, m: Int63) -> Int63 {
+  let i_1 = i;
+  let m_1 = m;
+  let c = a_1.get_cloned(i_1);
+  let c_clone = Clone::clone(&c);
+  let tmp = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(c_clone));
+  let c_clone_1 = Clone::clone(&c);
+  let tmp_1 = imax(snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(c_clone_1)), snd::<(Int63, Int63), Int63>(c));
+  let tmp_2 = imax(tmp, tmp_1);
+  imax(m_1, tmp_2)
+}
+
 // Rocq: Cuboidslicinggame.cuboidslicinggame_implem.cidx
 // Variant: uncurried
 pub fn cidx(D: Int63, x: Int63, y: Int63, z: Int63) -> Int63 {
@@ -274,6 +295,19 @@ pub fn table(D: Int63, L: Int63) -> (Array<Int63>, Array<Int63>) {
   for_::<(Array<Int63>, Array<Int63>)>(callback, int63!(1), D, (Array::<Int63>::make(L, int63!(0)), Array::<Int63>::make(L, int63!(0))))
 }
 
+// Rocq: Cuboidslicinggame.cuboidslicinggame_implem.xor_side_step
+// Variant: borrowed, uncurried
+pub fn xor_side_step(a_1: &Array<((Int63, Int63), Int63)>, T: &Array<Int63>, D: Int63, i: Int63, acc: Int63) -> Int63 {
+  let D_1 = D;
+  let i_1 = i;
+  let acc_1 = acc;
+  let c = a_1.get_cloned(i_1);
+  let c_clone = Clone::clone(&c);
+  let tmp = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(c_clone));
+  let c_clone_1 = Clone::clone(&c);
+  acc_1 ^ look(T, D_1, tmp, snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(c_clone_1)), snd::<(Int63, Int63), Int63>(c))
+}
+
 // Rocq: Cuboidslicinggame.spec.Prelude.opponent
 pub fn opponent(who: player) -> player {
   match who {
@@ -288,59 +322,37 @@ pub fn opponent(who: player) -> player {
 
 // Rocq: Cuboidslicinggame.cuboidslicinggame_implem.winner_impl
 // Variant: uncurried
-pub fn winner_impl(s: player, xs: Array<Int63>, ys: Array<Int63>, zs: Array<Int63>) -> player {
-  let n = xs.length();
-  let xs_clone = Clone::clone(&xs);
-  let ys_clone = Clone::clone(&ys);
-  let zs_clone = Clone::clone(&zs);
+pub fn winner_impl(s: player, a_1: Array<((Int63, Int63), Int63)>) -> player {
+  let n = a_1.length();
+  let a_clone = Clone::clone(&a_1);
   let callback: Rc<dyn Fn(Int63, Int63) -> Int63> = Rc::new({
-    move |i: Int63, m: Int63| -> Int63 {
-      let xs = &xs_clone;
-      let ys = &ys_clone;
-      let zs = &zs_clone;
-      let tmp = xs.get_cloned(i);
-      let tmp_1 = ys.get_cloned(i);
-      let tmp_2 = zs.get_cloned(i);
-      let tmp_3 = imax(tmp_1, tmp_2);
-      let tmp_4 = imax(tmp, tmp_3);
-      imax(m, tmp_4)
+    move |v11: Int63, v12: Int63| -> Int63 {
+      max_side_step(&a_clone, v11, v12)
     }
   });
   let M = for_::<Int63>(callback, int63!(0), n, int63!(0));
   let D = M + int63!(1);
   let L = D * D * D;
   let T = fst::<Array<Int63>, Array<Int63>>(table(D, L));
-  let xs_clone_1 = Clone::clone(&xs);
-  let ys_clone_1 = Clone::clone(&ys);
-  let zs_clone_1 = Clone::clone(&zs);
+  let a_clone_1 = Clone::clone(&a_1);
   let T_clone = Clone::clone(&T);
   let callback_1: Rc<dyn Fn(Int63, Int63) -> Int63> = Rc::new({
-    let __anf_capture_123 = D;
-    move |i: Int63, acc: Int63| -> Int63 {
-      let xs = &xs_clone_1;
-      let ys = &ys_clone_1;
-      let zs = &zs_clone_1;
+    let __anf_capture_81 = D;
+    move |v83: Int63, v84: Int63| -> Int63 {
+      let a_1 = &a_clone_1;
       let T = &T_clone;
-      let D = &__anf_capture_123;
-      let tmp_5 = xs.get_cloned(i);
-      let tmp_6 = ys.get_cloned(i);
-      let tmp_7 = zs.get_cloned(i);
-      let tmp_8 = look(T, Clone::clone(D), tmp_5, tmp_6, tmp_7);
-      acc ^ tmp_8
+      let tmp = Clone::clone(&__anf_capture_81);
+      xor_side_step(a_1, T, tmp, v83, v84)
     }
   });
   let gx = for_::<Int63>(callback_1, int63!(0), n, int63!(0));
   if gx == int63!(0) {
     std::mem::drop(T);
-    std::mem::drop(xs);
-    std::mem::drop(ys);
-    std::mem::drop(zs);
+    std::mem::drop(a_1);
     opponent(s)
   } else {
     std::mem::drop(T);
-    std::mem::drop(xs);
-    std::mem::drop(ys);
-    std::mem::drop(zs);
+    std::mem::drop(a_1);
     s
   }
 }

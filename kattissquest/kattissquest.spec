@@ -96,8 +96,7 @@ Instance repr_command : Repr command op :=
     match machine_command, math_command with
     | Add energy_int gold_int, add energy gold =>
         repr energy_int energy /\ repr gold_int gold
-    | Query energy_int, query energy => repr energy_int
-      energy
+    | Query energy_int, query energy => repr energy_int energy
     | _, _ => False
     end.
 
@@ -106,9 +105,9 @@ Instance repr_command : Repr command op :=
 Elpi complexity command.
 Instance witness_command : Witness command (fun CM c => command_cost CM c) :=
   fun c => match c with
-           | Add e g => Add_cost stepsCM e (witness e) g (witness g)
-           | Query e => Query_cost stepsCM e (witness e)
-           end.
+  | Add e g => Add_cost stepsCM e (witness e) g (witness g)
+  | Query e => Query_cost stepsCM e (witness e)
+  end.
 Instance witness_array_command :
   Witness (array command) (fun CM t => array_cost CM command (command_cost CM) t) :=
   @witness_array command (fun CM => command_cost CM) witness_command.
@@ -122,16 +121,16 @@ Definition len {A} (l : list A) : N :=
 (** The energy-cost and gold-reward pairs of the add commands, in command order. *)
 Definition adds (commands : list op) : list (N * N) :=
   flat_map (fun instruction => match instruction with
-            | add energy gold =>
-            [(energy, gold)]
-            | query _ => []
-            end) commands.
+    | add energy gold =>
+        [(energy, gold)]
+    | query _ => []
+    end) commands.
 (** The energy budgets of the query commands, in command order. *)
 Definition queries (commands : list op) : list N :=
   flat_map (fun instruction => match instruction with
-            | query energy => [energy]
-            | add _ _ => []
-            end) commands.
+    | query energy => [energy]
+    | add _ _ => []
+    end) commands.
 
 (** [chosen pool energy quest] means that [quest] is the next quest to complete
     from [pool] with budget [energy]. Among affordable quests, choose the one
@@ -167,8 +166,7 @@ Inductive runs : list
 | runs_add : forall pool energy gold commands answers,
     runs ((energy, gold) :: pool) commands answers ->
     runs pool (add energy gold :: commands) answers
-| runs_query : forall pool energy commands gold pool'
-  answers,
+| runs_query : forall pool energy commands gold pool' answers,
     session pool energy gold pool' ->
     runs pool' commands answers ->
     runs pool (query energy :: commands) (gold :: answers).
@@ -193,8 +191,7 @@ Record valid_input (commands : list op) : Prop := {
     The output gives the total reward for each budget query under the specified greedy
     quest-selection rule, starting with an empty quest collection. *)
 Definition kattissquest_spec (commands : list op)
-  (output : list N)
-    : Prop :=
+  (output : list N) : Prop :=
   runs [] commands output.
 
 (** ** Complexity *)
@@ -224,9 +221,9 @@ Program kattissquest : array command -> array uint.
     On valid represented inputs, [kattissquest] returns a
     represented output satisfying [kattissquest_spec]. *)
 Specification kattissquest_correct :
-  forall (commands : list op) (commands_arr : array
-    command),
-  valid_input commands -> repr commands_arr commands ->
+  forall (commands : list op) (commands_arr : array command),
+  valid_input commands ->
+  repr commands_arr commands ->
   exists output : list N,
     repr (kattissquest commands_arr) output /\
     kattissquest_spec commands output.
@@ -240,9 +237,9 @@ Complexity kattissquest_cost for kattissquest.
 (** [@fold complexity bound] ... and runs in at most c1 * (U + (N + 1) * (log2 N + log2 log2 U + 1)) + c2 steps of the cost model on a valid input, N the number of commands and U the largest value they carry ([max_size], an upper bound of the energy universe): the van Emde Boas tree costs U to build and log log U per operation, the gold heaps log N per operation, and the quests cleared over a call are at most the quests added, for two constants
     quantified before the inputs, on every valid input. [@requirement kattissquest_time_spec] *)
 Specification kattissquest_time : exists c1 c2 : nat,
-  forall (commands : list op) (commands_arr : array
-  command),
-  valid_input commands -> repr commands_arr commands ->
+  forall (commands : list op) (commands_arr : array command),
+  valid_input commands ->
+  repr commands_arr commands ->
   kattissquest_time_spec c1 c2 (max_size commands_arr) (size commands_arr) (cost1 kattissquest_cost commands_arr).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their

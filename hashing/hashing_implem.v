@@ -645,24 +645,28 @@ Definition hash (pre pw : array int) (L R : int) : int :=
 Elpi complexity hash.
 #[global] Arguments hash_cost : simpl never.
 
-Fixpoint q_loop (pre pw xl xr : array int) (q j : int) (out : array int)
+Elpi complexity fst.
+Elpi complexity snd.
+
+Fixpoint q_loop (pre pw : array int) (queries : array (uint * uint)) (q j : int) (out : array int)
     (H : Acc (Zwf 0) (gap q j)) {struct H} : array int :=
   match bdec (j <? q) with
   | left Hj =>
-      q_loop pre pw xl xr q (j + 1) out.[j <- hash pre pw xl.[j] xr.[j]]
+      let p := queries.[j] in
+      q_loop pre pw queries q (j + 1) out.[j <- hash pre pw (fst p) (snd p)]
         (Acc_inv H (dec_step q j Hj))
   | right _ => out
   end.
 Elpi complexity q_loop.
 #[global] Arguments q_loop_cost : simpl never.
 
-Definition hashes_impl (r : uint) (s : PrimString.string) (xl xr : array uint)
+Definition hashes_impl (r : uint) (s : PrimString.string) (queries : array (uint * uint))
     : array uint :=
   let n := PrimString.length s in
   let pre := prefix_hashes r s n in
   let pw := powers r n in
-  let q := PArray.length xl in
-  q_loop pre pw xl xr q 0 (PArray.make q 0) (Zwf_well_founded 0 (gap q 0)).
+  let q := PArray.length queries in
+  q_loop pre pw queries q 0 (PArray.make q 0) (Zwf_well_founded 0 (gap q 0)).
 Elpi complexity hashes_impl.
 #[global] Arguments hashes_impl_cost : simpl never.
 
@@ -692,11 +696,11 @@ Lemma pow_loop_eq : forall r n i t acc H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma q_loop_eq : forall pre pw xl xr q j out H,
-  q_loop pre pw xl xr q j out H =
+Lemma q_loop_eq : forall pre pw queries q j out H,
+  q_loop pre pw queries q j out H =
   match bdec (j <? q)%uint63 with
   | left Hj =>
-      q_loop pre pw xl xr q (j + 1)%uint63 out.[j <- hash pre pw xl.[j] xr.[j]]
+      q_loop pre pw queries q (j + 1)%uint63 out.[j <- hash pre pw (fst queries.[j]) (snd queries.[j])]
         (Acc_inv H (dec_step q j Hj))
   | right _ => out
   end.
@@ -979,12 +983,12 @@ Proof.
     assert (E : (φ j') = 0) by lia. rewrite aget_make, E, Z.pow_0_r. reflexivity.
 Qed.
 
-Lemma q_loop_spec (pre pw xl xr : array int) (q : int) (F : Z -> Z) :
-  (forall j : int, (φ j) < (φ q) -> (φ (hash pre pw xl.[j] xr.[j])) = F (φ j)) ->
+Lemma q_loop_spec (pre pw : array int) (queries : array (uint * uint)) (q : int) (F : Z -> Z) :
+  (forall j : int, (φ j) < (φ q) -> (φ (hash pre pw (fst queries.[j]) (snd queries.[j]))) = F (φ j)) ->
   forall z j (out : array int) H, gap q j = z -> (φ j) <= (φ q) -> PArray.length out = q ->
   (forall j' : int, (φ j') < (φ j) -> (φ (out.[j'])) = F (φ j')) ->
-  PArray.length (q_loop pre pw xl xr q j out H) = q /\
-  forall j' : int, (φ j') < (φ q) -> (φ ((q_loop pre pw xl xr q j out H).[j'])) = F (φ j').
+  PArray.length (q_loop pre pw queries q j out H) = q /\
+  forall j' : int, (φ j') < (φ q) -> (φ ((q_loop pre pw queries q j out H).[j'])) = F (φ j').
 Proof.
   intros Hh z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
@@ -1075,6 +1079,9 @@ Qed.
 
 (* ---- reading the inputs through repr ---- *)
 
+Local Definition get_list_N (l : list N) (i : N) : N :=
+  nth (N.to_nat i) l 0%N.
+
 Lemma repr_get_u (x : array uint) (a : list N) : repr x a ->
   forall i : int, (φ i) < Z.of_nat (List.length a) ->
   (φ (x.[i])) = Z.of_N (get_list_N a (Z.to_N (φ i))).
@@ -1116,7 +1123,7 @@ Lemma out_correct (r : N) (s : string) (ls rs : list N) (o : array@{Set} uint) (
   (forall j : int, (φ j) < (φ q) ->
      (φ (PArray.get@{Set} o j))
      = Hz (Z.of_N r) (window s (get_list_N ls (Z.to_N (φ j))) (get_list_N rs (Z.to_N (φ j))))) ->
-  repr o (out_list r s ls rs) /\ hashes_spec Hf r s ls rs (out_list r s ls rs).
+  repr o (out_list r s ls rs).
 Proof.
   intros Hol0 Hq Hoc0.
   assert (Hol : PArray.length@{repr_array.u0} o = q) by exact Hol0.
@@ -1133,32 +1140,45 @@ Proof.
   { intros k Hk. unfold out_list. rewrite nth_error_map, nth_error_seq.
     destruct (Nat.ltb_spec k (List.length ls)); [reflexivity | lia]. }
   split.
-  - split.
-    + rewrite Hlen, Hol, Hq. reflexivity.
-    + intros k Hk. rewrite Hlen in Hk.
+  - rewrite Hlen, Hol, Hq. reflexivity.
+  - intros k Hk. rewrite Hlen in Hk.
       eexists. split; [apply Hnth; exact Hk|].
       unfold repr, repr_uint.
       assert (Hk' : (φ (of_Z (Z.of_nat k))) = Z.of_nat k).
       { rewrite of_Z_spec. apply Z.mod_small. rewrite wB_val. pose proof (to_Z_bounded q). lia. }
       rewrite Hoc by (rewrite Hk', Hq; lia). rewrite Hk'.
       unfold Hf. replace (Z.to_N (Z.of_nat k)) with (N.of_nat k) by lia. reflexivity.
-  - split; [exact Hf_separating|]. split.
-    + unfold len. rewrite Hlen. reflexivity.
-    + intros i Hi. unfold len in Hi. unfold get_list_N at 1.
-      rewrite (nth_error_nth _ _ _ (Hnth (N.to_nat i) ltac:(lia))).
-      rewrite N2Nat.id. reflexivity.
+Qed.
+
+Lemma query_field (qs : array (uint * uint)) (queries : list (N * N))
+  (f : N * N -> N) (g : uint * uint -> uint) :
+  (forall p m, repr p m -> repr (g p) (f m)) -> repr qs queries ->
+  forall i, (φ i) < Z.of_nat (List.length queries) ->
+  (φ (g qs.[i])) = Z.of_N (get_list_N (map f queries) (Z.to_N (φ i))).
+Proof.
+  intros F [_ H] i Hi. pose proof (to_Z_bounded i) as Bi.
+  assert (K : (Z.to_nat (φ i) < List.length queries)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by lia; exact Hi).
+  destruct (H _ K) as (m & E & R).
+  rewrite Z2Nat.id in R by lia. rewrite of_to_Z in R.
+  pose proof (F qs.[i] m R) as V. unfold repr, repr_uint in V.
+  unfold get_list_N. rewrite Z_N_nat.
+  pose proof (eq_trans (nth_error_map f (Z.to_nat (φ i)) queries)
+    (f_equal (option_map f) E)) as Em.
+  rewrite (nth_error_nth _ _ _ Em).
+  rewrite <- V. apply (eq_sym (Z2N.id _ (proj1 (to_Z_bounded (g qs.[i]))))).
 Qed.
 
 Lemma hashes_impl_correct :
-  forall (r : N) (s : string) (ls rs : list N)
-         (xr : uint) (xs : PrimString.string) (xl xr' : array uint),
-  valid_input r s ls rs ->
-  repr xr r -> repr xs s -> repr xl ls -> repr xr' rs ->
-  exists h : list N, repr (hashes_impl xr xs xl xr') h /\ hashes_spec Hf r s ls rs h.
+  forall (r : N) (s : string) (queries : list (N * N))
+         (xr : uint) (xs : PrimString.string) (qs : array (uint * uint)),
+  valid_input r s queries -> repr xr r -> repr xs s -> repr qs queries ->
+  exists h : list N, repr (hashes_impl xr xs qs) h /\ hashes_spec Hf r s queries h.
 Proof.
-  intros r s ls rs xr xs xl xr' Hv Hr Hs Hl Hrr.
-  destruct Hv as [Hkey [Hs1 Hs2] _ Hq Hrl Hwin].
-  unfold key, key_count in Hkey. unfold slen in Hs1, Hs2. unfold len in Hq, Hrl, Hwin.
+  intros r s queries xr xs qs Hv Hr Hs Hqs.
+  set (ls := map fst queries) in *. set (rs := map snd queries) in *.
+  destruct Hv as [Hkey [Hs1 Hs2] _ Hq Hwin].
+  unfold key, key_count in Hkey. unfold slen in Hs1, Hs2. unfold len in Hq. rewrite <- (length_map fst queries) in Hq. fold ls in Hq.
   assert (Hrz : (φ xr) = Z.of_N r).
   { unfold repr, repr_uint in Hr. rewrite <- Hr. rewrite Z2N.id; [reflexivity | apply to_Z_bounded]. }
   assert (Hrzp : 0 <= (φ xr) < pZ) by (rewrite Hrz; unfold pZ; lia).
@@ -1173,55 +1193,77 @@ Proof.
   assert (Hpw : forall j : int, (φ j) <= Z.of_nat (String.length s) ->
      (φ ((powers xr (PrimString.length xs)).[j])) = (φ xr) ^ (φ j) mod pZ).
   { intros j Hj. apply powers_spec; lia. }
-  pose proof (repr_length_u xl ls Hl) as Hq'.
-  assert (Hh : forall j : int, (φ j) < (φ (PArray.length xl)) ->
+  assert (Lls : List.length ls = List.length queries) by (unfold ls; apply length_map).
+  assert (Hq' : (φ (PArray.length qs)) = Z.of_nat (List.length ls))
+    by (rewrite Lls; symmetry; exact (proj1 Hqs)).
+  assert (Hh : forall j : int, (φ j) < (φ (PArray.length qs)) ->
      (φ (hash (prefix_hashes xr xs (PrimString.length xs)) (powers xr (PrimString.length xs))
-             (xl.[j]) (xr'.[j])))
+              (fst qs.[j]) (snd qs.[j])))
      = Hz (Z.of_N r) (window s (get_list_N ls (Z.to_N (φ j))) (get_list_N rs (Z.to_N (φ j))))).
   { intros j Hj.
     pose proof (to_Z_bounded j) as Bj.
-    pose proof (Hwin (Z.to_N (φ j)) ltac:(lia)) as [W1 W2].
+    assert (W : (get_list_N ls (Z.to_N (φ j)) < get_list_N rs (Z.to_N (φ j)) <= slen s)%N).
+    { rewrite Forall_forall in Hwin. unfold get_list_N, ls, rs.
+      rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)).
+      pose proof (Hwin _ (nth_In queries (0%N, 0%N) (n := N.to_nat (Z.to_N (φ j))) ltac:(lia))) as H.
+      destruct (nth (N.to_nat (Z.to_N (φ j))) queries (0%N, 0%N)). exact H. }
+    destruct W as [W1 W2].
     unfold slen in W2.
-    pose proof (repr_get_u xl ls Hl j ltac:(lia)) as GL.
-    pose proof (repr_get_u xr' rs Hrr j ltac:(lia)) as GR.
+     pose proof (query_field qs queries fst fst (fun _ _ H => proj1 H) Hqs j ltac:(rewrite <- Lls, <- Hq'; exact Hj)) as GL.
+     pose proof (query_field qs queries snd snd (fun _ _ H => proj2 H) Hqs j ltac:(rewrite <- Lls, <- Hq'; exact Hj)) as GR.
+     fold ls in GL. fold rs in GR.
     rewrite <- Hrz.
     rewrite hash_spec with (rz := (φ xr)) (w := s); [ | lia | exact Hpre | exact Hpw | | ].
     - rewrite GL, GR, !N2Z.id. reflexivity.
     - rewrite GL, GR. lia.
     - rewrite GR. lia. }
   unfold hashes_impl. cbv zeta.
-  assert (Hmk : PArray.length (PArray.make (PArray.length xl) 0%uint63) = PArray.length xl)
+  assert (Hmk : PArray.length (PArray.make (PArray.length qs) 0%uint63) = PArray.length qs)
     by (apply alength_make_small; lia).
-  destruct (q_loop_spec _ _ xl xr' (PArray.length xl)
+  destruct (q_loop_spec _ _ qs (PArray.length qs)
               (fun jz => Hz (Z.of_N r) (window s (get_list_N ls (Z.to_N jz))
                                                  (get_list_N rs (Z.to_N jz))))
               Hh _ 0%uint63
-              (PArray.make (PArray.length xl) 0%uint63)
-              (Zwf_well_founded 0 (gap (PArray.length xl) 0%uint63)) eq_refl
-              ltac:(change ((φ 0)%uint63) with 0; pose proof (to_Z_bounded (PArray.length xl)); lia)
+               (PArray.make (PArray.length qs) 0%uint63)
+               (Zwf_well_founded 0 (gap (PArray.length qs) 0%uint63)) eq_refl
+               ltac:(change ((φ 0)%uint63) with 0; pose proof (to_Z_bounded (PArray.length qs)); lia)
               Hmk
               ltac:(intros j' Hj'; change ((φ 0)%uint63) with 0 in Hj';
                     pose proof (to_Z_bounded j'); lia))
     as [Hol Hoc].
   exists (out_list r s ls rs).
-  exact (out_correct r s ls rs _ _ Hol Hq' Hoc).
+  split; [exact (out_correct r s ls rs _ _ Hol Hq' Hoc)|].
+  split; [exact Hf_separating|].
+  unfold out_list. apply nth_ext with
+     (d := Hf r (window s (get_list_N ls (N.of_nat 0)) (get_list_N rs (N.of_nat 0))))
+     (d' := Hf r (window s 0%N 0%N)).
+  - rewrite !length_map, length_seq. exact Lls.
+  - rewrite length_map, length_seq. intros k Hk.
+    rewrite (@map_nth nat N
+      (fun j => Hf r (window s (get_list_N ls (N.of_nat j)) (get_list_N rs (N.of_nat j))))
+      (seq 0 (List.length ls)) 0%nat).
+    rewrite seq_nth by exact Hk.
+    change (0 + k)%nat with k.
+    rewrite (@map_nth (N * N) N (fun '(lo, hi) => Hf r (window s lo hi)) queries (0%N, 0%N)).
+    unfold get_list_N, ls, rs. rewrite Nat2N.id.
+    rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)).
+    destruct (nth k queries (0%N, 0%N)). reflexivity.
 Qed.
 
 (* ================================================================== *)
 (* The spec's items, at top level                                     *)
 (* ================================================================== *)
 
-Definition hashes : uint -> PrimString.string -> array uint -> array uint ->
+Definition hashes : uint -> PrimString.string -> array (uint * uint) ->
                     array uint := hashes_impl.
 Elpi complexity hashes.
 
 Lemma hashes_correct :
   exists H : N -> string -> N,
-  forall (r : N) (s : string) (ls rs : list N)
-         (xr : uint) (xs : PrimString.string) (xl xr' : array uint),
-  valid_input r s ls rs ->
-  repr xr r -> repr xs s -> repr xl ls -> repr xr' rs ->
-  exists h : list N, repr (hashes xr xs xl xr') h /\ hashes_spec H r s ls rs h.
+  forall (r : N) (s : string) (queries : list (N * N))
+         (xr : uint) (xs : PrimString.string) (qs : array (uint * uint)),
+  valid_input r s queries -> repr xr r -> repr xs s -> repr qs queries ->
+  exists h : list N, repr (hashes xr xs qs) h /\ hashes_spec H r s queries h.
 Proof. exists Hf. exact hashes_impl_correct. Qed.
 
 (* ================================================================== *)
@@ -1345,21 +1387,25 @@ Proof.
   eapply HG; apply le_n.
 Qed.
 
-Lemma q_loop_time pre preC pw pwC xl xlC xr xrC q qC j jC out outC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM pre preC) pw pwC) xl xlC) xr xrC) q qC) j jC) out outC) H HC)
+Lemma q_loop_time pre preC pw pwC qs qsC q qC j jC out outC H HC :
+  (cost (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM pre preC) pw pwC) qs qsC) q qC) j jC) out outC) H HC)
     <= Z.to_nat (gap q j) * 200 + 10)%nat.
 Proof.
   unfold q_loop_cost. cbn.
-  match goal with |- (@cost ?T (?G pre preC pw pwC xl xlC xr xrC q qC j jC out outC H HC) <= _)%nat =>
+  match goal with |- (@cost ?T (?G pre preC pw pwC qs qsC q qC j jC out outC H HC) <= _)%nat =>
     assert (HG : forall k j jC out outC H HC, (Z.to_nat (gap q j) <= k)%nat ->
-       (cost (G pre preC pw pwC xl xlC xr xrC q qC j jC out outC H HC) <= k * 200 + 10)%nat) end.
+       (cost (G pre preC pw pwC qs qsC q qC j jC out outC H HC) <= k * 200 + 10)%nat) end.
   { clear j jC out outC H HC.
     induction k as [|k IH]; intros j jC out outC H HC Hk; destruct H as [g];
     cost_simpl;
     match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; cost_destruct (bdec b) end; cost_simpl;
     [ exfalso; pose proof (gap_succ _ _ e); lia
     | lia
-    | pose proof (gap_succ _ _ e); loop_body; use_IH IH; lia
+    | pose proof (gap_succ _ _ e);
+      unfold fst_cost, snd_cost;
+      set (pC := array_elems qsC j) in *;
+      set (p := qs.[j]) in *; clearbody pC p;
+      destruct pC; cost_simpl; loop_body; use_IH IH; lia
     | lia ].
   }
   eapply HG; apply le_n.
@@ -1388,36 +1434,34 @@ Qed.
 
 #[local] Arguments prefix_hashes : simpl never.
 #[local] Arguments powers : simpl never.
-Lemma hashes_impl_time r rC s sC xl xlC xr xrC :
-  (cost (extract (extract (extract (hashes_impl_cost stepsCM r rC) s sC) xl xlC) xr xrC)
-    <= Z.to_nat (φ (PrimString.length s)) * 200 + Z.to_nat (φ (PArray.length xl)) * 200 + 100)%nat.
+Lemma hashes_impl_time r rC s sC qs qsC :
+  (cost (extract (extract (hashes_impl_cost stepsCM r rC) s sC) qs qsC)
+    <= Z.to_nat (φ (PrimString.length s)) * 200 + Z.to_nat (φ (PArray.length qs)) * 200 + 100)%nat.
 Proof.
   remember (Z.to_nat (φ (PrimString.length s))) as N eqn:EN.
-  remember (Z.to_nat (φ (PArray.length xl))) as Q eqn:EQ.
+  remember (Z.to_nat (φ (PArray.length qs))) as Q eqn:EQ.
   unfold hashes_impl_cost. cost_simpl. prim_simpl.
-  zero_partial prefix_hashes_cost 2%nat. zero_partial powers_cost 1%nat. zero_partial q_loop_cost 7%nat.
+  zero_partial prefix_hashes_cost 2%nat. zero_partial powers_cost 1%nat. zero_partial q_loop_cost 6%nat.
   gen_call prefix_hashes_time. gen_call powers_time. gen_call q_loop_time.
   rewrite gap0 in Hcall1. rewrite <- EN in Hcall, Hcall0. rewrite <- EQ in Hcall1.
   lia.
 Qed.
 
 Theorem hashes_time : exists c1 c2 : nat,
-  forall (hash_key : N) (text : string) (query_lefts
-  query_rights : list N)
-  (hash_key_int : uint) (text_str :
-  PrimString.string)
-  (query_lefts_arr query_rights_arr : array uint),
-  valid_input hash_key text query_lefts query_rights ->
+  forall (hash_key : N) (text : string) (queries : list (N * N))
+  (hash_key_int : uint) (text_str : PrimString.string)
+  (queries_arr : array (uint * uint)),
+  valid_input hash_key text queries ->
   repr hash_key_int hash_key -> repr text_str text ->
-  repr query_lefts_arr query_lefts ->
-  repr query_rights_arr query_rights ->
-  (cost4 hashes_cost hash_key_int text_str query_lefts_arr query_rights_arr <= c1 * (size text_str + size query_lefts_arr + 1) + c2)%nat.
+  repr queries_arr queries ->
+  hashes_time_spec c1 c2 (size text_str) (size queries_arr) (cost3 hashes_cost hash_key_int text_str queries_arr).
 Proof.
   exists 200%nat, 100%nat.
-  intros hk tx ql qr hki ts qla qra _ _ _ _ _.
+  intros hk tx queries hki ts qla _ _ _ _.
+  unfold hashes_time_spec.
   remember (200 * (size ts + size qla + 1) + 100)%nat as R eqn:ER.
-  unfold cost4, hashes_cost. cost_simpl.
-  zero_partial hashes_impl_cost 3%nat.
+  unfold cost3. rewrite call_cost3_eq. unfold hashes_cost. cost_simpl.
+  zero_partial hashes_impl_cost 2%nat.
   gen_call hashes_impl_time.
   subst R. unfold size, size_string, size_array.
   match goal with |- (_ <= 200 * (?a + ?b + 1) + 100)%nat =>

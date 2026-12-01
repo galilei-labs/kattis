@@ -35,8 +35,8 @@ none
 (** ** [@hide] Environment *)
 
 (* @function        intersect
-   @signature       sint -> sint -> sint -> sint -> sint -> sint -> sint -> sint
-                    -> inter sint
+   @signature       sint -> sint -> sint -> sint -> sint -> sint -> sint -> sint ->
+                    inter sint
    @math_signature  Z -> Z -> Z -> Z -> Z -> Z -> Z -> Z -> inter Z
    @summary         [intersect x1 y1 x2 y2 x3 y3 x4 y4] computes, exactly, the
                     intersection of the closed segment (x1,y1)-(x2,y2) with the
@@ -75,8 +75,7 @@ Instance repr_inter A M `{Repr A M} : Repr (inter A)
   fun machine math => match machine, math with
     | Empty, Empty => True
     | Point x y denominator, Point x' y' denominator' =>
-        repr x x' /\ repr y y' /\ repr denominator
-          denominator'
+        repr x x' /\ repr y y' /\ repr denominator denominator'
     | Segment start_x start_y end_x end_y,
       Segment start_x' start_y' end_x' end_y' =>
         repr start_x start_x' /\ repr start_y start_y' /\
@@ -94,8 +93,7 @@ Elpi complexity inter.
     [(end_x, end_y)]. Denominator positivity is a precondition, not part of this
     predicate. *)
 Definition on_seg (start_x start_y end_x end_y point_x
-  point_y denominator : Z)
-    : Prop :=
+    point_y denominator : Z) : Prop :=
   (end_x - start_x) * (point_y - start_y * denominator) =
     (end_y - start_y) * (point_x - start_x * denominator) /\
   Z.min start_x end_x * denominator <= point_x
@@ -106,16 +104,14 @@ Definition on_seg (start_x start_y end_x end_y point_x
 (** For positive [denominator], the rational point with numerators [point_x] and
     [point_y] belongs to the represented intersection. *)
 Definition denotes (answer : inter Z)
-  (point_x point_y denominator : Z)
-    : Prop :=
+  (point_x point_y denominator : Z) : Prop :=
   match answer with
   | Empty => False
   | Point other_x other_y other_denominator =>
       point_x * other_denominator = other_x * denominator /\
       point_y * other_denominator = other_y * denominator
   | Segment start_x start_y end_x end_y =>
-      on_seg start_x start_y end_x end_y point_x point_y
-        denominator
+      on_seg start_x start_y end_x end_y point_x point_y denominator
   end.
 
 (** The well-formedness of an answer: a point has a
@@ -135,8 +131,8 @@ Definition well_formed (answer : inter Z) : Prop :=
 Record valid_input (x1 y1 x2 y2 x3 y3 x4 y4 : Z) : Prop := {
   (* Coordinates have absolute value at most 10^4. *)
   vi_coords : Forall
-    (fun coordinate => Z.abs coordinate <= 10000)
-                [x1; y1; x2; y2; x3; y3; x4; y4];
+    (fun coordinate => Z.abs coordinate <= 10000) [x1; y1; x2; y2; x3; y3; x4;
+      y4];
 }.
 
 (** ** Correctness *)
@@ -145,9 +141,7 @@ Record valid_input (x1 y1 x2 y2 x3 y3 x4 y4 : Z) : Prop := {
     The output is a well-formed exact representation of the shared points of the two
     closed segments: empty, a point or a segment. *)
 Definition intersect_spec
-  (x1 y1 x2 y2 x3 y3 x4 y4 : Z)
-  (output : inter Z)
-  : Prop :=
+  (x1 y1 x2 y2 x3 y3 x4 y4 : Z) (output : inter Z) : Prop :=
   well_formed output /\
   forall point_x point_y denominator, 0 < denominator ->
     (denotes output point_x point_y denominator <->
@@ -174,8 +168,7 @@ Definition intersect_time_spec (c steps : nat) : Prop :=
     - Input [y4]: Vertical coordinate of the second endpoint of the second segment.
     - Output [output]: The output is a well-formed exact representation of the shared points of the two closed segments: empty, a point or a segment. *)
 Program intersect :
-  sint -> sint -> sint -> sint -> sint -> sint -> sint ->
-    sint -> inter sint.
+  sint -> sint -> sint -> sint -> sint -> sint -> sint -> sint -> inter sint.
 
 (** [@example intersect]
     - Sample: 1
@@ -255,16 +248,18 @@ Program intersect :
     [intersect_spec]. *)
 Specification intersect_correct :
   forall (x1 y1 x2 y2 x3 y3 x4 y4 : Z)
-         (x1_int y1_int x2_int y2_int x3_int y3_int x4_int
-           y4_int : sint),
+         (x1_int y1_int x2_int y2_int x3_int y3_int x4_int y4_int : sint),
   valid_input x1 y1 x2 y2 x3 y3 x4 y4 ->
-  repr x1_int x1 -> repr y1_int y1 -> repr x2_int x2 -> repr
-    y2_int y2 ->
-  repr x3_int x3 -> repr y3_int y3 -> repr x4_int x4 -> repr
-    y4_int y4 ->
+  repr x1_int x1 ->
+  repr y1_int y1 ->
+  repr x2_int x2 ->
+  repr y2_int y2 ->
+  repr x3_int x3 ->
+  repr y3_int y3 ->
+  repr x4_int x4 ->
+  repr y4_int y4 ->
   exists output : inter Z,
-    repr (intersect x1_int y1_int x2_int y2_int x3_int
-      y3_int x4_int y4_int)
+    repr (intersect x1_int y1_int x2_int y2_int x3_int y3_int x4_int y4_int)
       output /\
     intersect_spec x1 y1 x2 y2 x3 y3 x4 y4 output.
 

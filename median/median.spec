@@ -57,10 +57,9 @@ Definition elem (l : list N) (k : N) : R :=
     of the two middle entries for an even length. *)
 Definition median_of_sorted (sorted_values : list N) : R :=
   let value_count := len sorted_values in
-  if N.odd value_count then elem sorted_values (value_count
-    / 2)
+  if N.odd value_count then elem sorted_values (value_count / 2)
   else ((elem sorted_values (value_count / 2 - 1)
-         + elem sorted_values (value_count / 2)) / 2)%R.
+    + elem sorted_values (value_count / 2)) / 2)%R.
 
 (** [@inside median_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (values : list N) : Prop := {
@@ -102,10 +101,11 @@ Program median : array uint -> float.
     satisfying [median_spec]. *)
 Specification median_correct :
   forall (values : list N) (values_arr : array uint),
-  valid_input values -> repr values_arr values ->
+  valid_input values ->
+  repr values_arr values ->
   exists output : R,
-    repr (median values_arr) output /\ median_spec values
-      output.
+    repr (median values_arr) output /\
+    median_spec values output.
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

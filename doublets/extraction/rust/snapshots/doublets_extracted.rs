@@ -748,23 +748,38 @@ pub fn answer1(xd: Array<rocq_string::RocqString>, n: Int63, N16: Int63, cls: Ar
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Doublets.doublets_implem.qloop
 // Variant: uncurried
-pub fn qloop_1(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::RocqString>, xt: Array<rocq_string::RocqString>, n: Int63, N16: Int63, cls: Array<Int63>, hd: Array<Int63>, cn: Array<Int63>, wl: Array<Int63>, wb: Array<Int63>, wn: Array<Int63>, nq: Int63, q: Int63, out: Array<Rc<option<Array<rocq_string::RocqString>>>>) -> Array<Rc<option<Array<rocq_string::RocqString>>>> {
-  qloop(xd, xs, xt, n, N16, cls, hd, cn, wl, wb, wn, nq, q, out, ())
+pub fn qloop_1(xd: Array<rocq_string::RocqString>, qs: Array<(rocq_string::RocqString, rocq_string::RocqString)>, n: Int63, N16: Int63, cls: Array<Int63>, hd: Array<Int63>, cn: Array<Int63>, wl: Array<Int63>, wb: Array<Int63>, wn: Array<Int63>, nq: Int63, q: Int63, out: Array<Rc<option<Array<rocq_string::RocqString>>>>) -> Array<Rc<option<Array<rocq_string::RocqString>>>> {
+  qloop(xd, qs, n, N16, cls, hd, cn, wl, wb, wn, nq, q, out, ())
 }
 
 // Rocq: Doublets.doublets_implem.qloop (local: qloop)
 // Variant: uncurried, lifted
-pub fn qloop(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::RocqString>, xt: Array<rocq_string::RocqString>, n: Int63, N16: Int63, cls: Array<Int63>, hd: Array<Int63>, cn: Array<Int63>, wl: Array<Int63>, wb: Array<Int63>, wn: Array<Int63>, nq: Int63, q: Int63, out: Array<Rc<option<Array<rocq_string::RocqString>>>>, _H: ()) -> Array<Rc<option<Array<rocq_string::RocqString>>>> {
+pub fn qloop(xd: Array<rocq_string::RocqString>, qs: Array<(rocq_string::RocqString, rocq_string::RocqString)>, n: Int63, N16: Int63, cls: Array<Int63>, hd: Array<Int63>, cn: Array<Int63>, wl: Array<Int63>, wb: Array<Int63>, wn: Array<Int63>, nq: Int63, q: Int63, out: Array<Rc<option<Array<rocq_string::RocqString>>>>, _H: ()) -> Array<Rc<option<Array<rocq_string::RocqString>>>> {
   let tmp = q < nq;
   match bdec(tmp) {
     sumbool::left => {
+      let qs_ref = &qs;
+      let p = qs_ref.get_cloned(q);
       let tmp_1 = q + int63!(1);
-      let xs_ref = &xs;
-      let tmp_2 = xs_ref.get_cloned(q);
-      let xt_ref = &xt;
-      let tmp_3 = xt_ref.get_cloned(q);
+      let p_clone = Clone::clone(&p);
+      let tmp_2 = fst::<rocq_string::RocqString, rocq_string::RocqString>(p_clone);
+      let tmp_3 = snd::<rocq_string::RocqString, rocq_string::RocqString>(p);
       let xd_clone = Clone::clone(&xd);
       let cls_clone = Clone::clone(&cls);
       let hd_clone = Clone::clone(&hd);
@@ -773,12 +788,11 @@ pub fn qloop(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::RocqStri
       let wb_clone = Clone::clone(&wb);
       let wn_clone = Clone::clone(&wn);
       let tmp_4 = answer1(xd_clone, n, N16, cls_clone, hd_clone, cn_clone, wl_clone, wb_clone, wn_clone, tmp_2, tmp_3);
-      qloop(xd, xs, xt, n, N16, cls, hd, cn, wl, wb, wn, nq, tmp_1, out.set(q, tmp_4), ())
+      qloop(xd, qs, n, N16, cls, hd, cn, wl, wb, wn, nq, tmp_1, out.set(q, tmp_4), ())
     },
     sumbool::right => {
       std::mem::drop(xd);
-      std::mem::drop(xs);
-      std::mem::drop(xt);
+      std::mem::drop(qs);
       std::mem::drop(cls);
       std::mem::drop(hd);
       std::mem::drop(cn);
@@ -792,7 +806,7 @@ pub fn qloop(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::RocqStri
 
 // Rocq: Doublets.doublets_implem.doublets_impl
 // Variant: uncurried
-pub fn doublets_impl(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::RocqString>, xt: Array<rocq_string::RocqString>) -> Array<Rc<option<Array<rocq_string::RocqString>>>> {
+pub fn doublets_impl(xd: Array<rocq_string::RocqString>, qs: Array<(rocq_string::RocqString, rocq_string::RocqString)>) -> Array<Rc<option<Array<rocq_string::RocqString>>>> {
   let n = xd.length();
   let N16 = n * int63!(16);
   let tmp = Array::<Int63>::make(n, int63!(0));
@@ -801,9 +815,9 @@ pub fn doublets_impl(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::
   let xd_clone = Clone::clone(&xd);
   let tmp_3 = wbuild_1(xd_clone, n, int63!(0), tmp, tmp_1, tmp_2);
   match tmp_3 {
-    (v53, v55) => {
-      match v53 {
-        (v58, v60) => {
+    (v52, v54) => {
+      match v52 {
+        (v57, v59) => {
           let tmp_4 = Array::<Int63>::make(N16, int63!(0));
           let tmp_5 = Array::<Int63>::make(__rocq_global_276, int63!(0));
           let tmp_6 = Array::<Int63>::make(N16, int63!(0));
@@ -812,12 +826,12 @@ pub fn doublets_impl(xd: Array<rocq_string::RocqString>, xs: Array<rocq_string::
           let xd_clone_1 = Clone::clone(&xd);
           let tmp_9 = build_1(xd_clone_1, N16, int63!(0), tmp_4, tmp_5, tmp_6, tmp_7, tmp_8);
           match tmp_9 {
-            (v120, v122) => {
-              match v120 {
-                (v125, v127) => {
-                  let nq = xs.length();
+            (v119, v121) => {
+              match v119 {
+                (v124, v126) => {
+                  let nq = qs.length();
                   let tmp_10 = Array::<Rc<option<Array<rocq_string::RocqString>>>>::make(nq, Rc::new(option::<Array<rocq_string::RocqString>>::None));
-                  qloop_1(xd, xs, xt, n, N16, v125, v127, v122, v58, v60, v55, nq, int63!(0), tmp_10)
+                  qloop_1(xd, qs, n, N16, v124, v126, v121, v57, v59, v54, nq, int63!(0), tmp_10)
                 },
               }
             },

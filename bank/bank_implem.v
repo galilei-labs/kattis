@@ -135,12 +135,12 @@ Fixpoint init_loop (m k : int) (a : array int)
 
 (* Whether the merge takes the next element of the left run src.[i..mid)
    rather than that of the right run src.[j..hi): the larger cash first. *)
-Definition take_left (cash src : array int) (mid hi i j : int) : bool :=
-  if i <? mid then (if j <? hi then cash.[src.[j]] <=? cash.[src.[i]] else true)
+Definition take_left (cash : array (uint * uint)) (src : array int) (mid hi i j : int) : bool :=
+  if i <? mid then (if j <? hi then (fst cash.[src.[j]]) <=? (fst cash.[src.[i]]) else true)
   else false.
 
 (* Merge src.[i..mid) and src.[j..hi) into dst.[k..hi). *)
-Fixpoint merge_loop (cash src : array int) (mid hi i j k : int) (dst : array int)
+Fixpoint merge_loop (cash : array (uint * uint)) (src : array int) (mid hi i j k : int) (dst : array int)
     (H : Acc (Zwf 0) (gap hi k)) {struct H} : array int :=
   match bdec (k <? hi) with
   | left Hk =>
@@ -162,7 +162,7 @@ Fixpoint copy_loop (src : array int) (hi k : int) (dst : array int)
   end.
 
 (* Sort a.[lo..lo+len) by cash, decreasing; b is the scratch buffer. *)
-Fixpoint msort (cash a b : array int) (lo len : int)
+Fixpoint msort (cash : array (uint * uint)) (a b : array int) (lo len : int)
     (H : Acc (Zwf 0) (φ len)) {struct H} : array int * array int :=
   match bdec (1 <? len) with
   | left Hl =>
@@ -191,30 +191,31 @@ Fixpoint find (a : array int) (x : int)
   end.
 
 (* Persons perm.[j], perm.[j+1], ..., perm.[n-1], in decreasing cash. *)
-Fixpoint greedy_loop (cash dl perm : array int) (n L j : int) (uf : array int)
+Fixpoint greedy_loop (cash : array (uint * uint)) (perm : array int) (n L j : int) (uf : array int)
     (tot : int) (H : Acc (Zwf 0) (gap n j)) {struct H} : int :=
   match bdec (j <? n) with
   | left Hj =>
       let i := perm.[j] in
-      let d := dl.[i] in
+      let customer := cash.[i] in
+      let d := snd customer in
       let c := if d <? L then d + 1 else L in
       let (uf1, r) := find uf c (Zwf_well_founded 0 (φ c)) in
       if r =? 0
-      then greedy_loop cash dl perm n L (j + 1) uf1 tot
+      then greedy_loop cash perm n L (j + 1) uf1 tot
              (Acc_inv H (dec_step n j Hj))
-      else greedy_loop cash dl perm n L (j + 1) uf1.[r <- r - 1] (tot + cash.[i])
+      else greedy_loop cash perm n L (j + 1) uf1.[r <- r - 1] (tot + fst customer)
              (Acc_inv H (dec_step n j Hj))
   | right _ => tot
   end.
 
-Definition bank_impl (t : uint) (cash dl : array uint) : uint :=
+Definition bank_impl (t : uint) (cash : array (uint * uint)) : uint :=
   let n := PArray.length cash in
   let p0 := init_loop n 0 (PArray.make n 0) (Zwf_well_founded 0 (gap n 0)) in
   let p := fst (msort cash p0 (PArray.make n 0) 0 n (Zwf_well_founded 0 (φ n))) in
   let L := if t <? n then t else n in
   let uf := init_loop (L + 1) 0 (PArray.make (L + 1) 0)
               (Zwf_well_founded 0 (gap (L + 1) 0)) in
-  greedy_loop cash dl p n L 0 uf 0 (Zwf_well_founded 0 (gap n 0)).
+  greedy_loop cash p n L 0 uf 0 (Zwf_well_founded 0 (gap n 0)).
 
 (* Unfolding equations. *)
 
@@ -277,18 +278,19 @@ Lemma find_eq : forall a x H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma greedy_loop_eq : forall cash dl perm n L j uf tot H,
-  greedy_loop cash dl perm n L j uf tot H =
+Lemma greedy_loop_eq : forall cash perm n L j uf tot H,
+  greedy_loop cash perm n L j uf tot H =
   match bdec (j <? n) with
   | left Hj =>
       let i := perm.[j] in
-      let d := dl.[i] in
+      let customer := cash.[i] in
+      let d := snd customer in
       let c := if d <? L then d + 1 else L in
       let (uf1, r) := find uf c (Zwf_well_founded 0 (φ c)) in
       if r =? 0
-      then greedy_loop cash dl perm n L (j + 1) uf1 tot
+      then greedy_loop cash perm n L (j + 1) uf1 tot
              (Acc_inv H (dec_step n j Hj))
-      else greedy_loop cash dl perm n L (j + 1) uf1.[r <- r - 1] (tot + cash.[i])
+      else greedy_loop cash perm n L (j + 1) uf1.[r <- r - 1] (tot + fst customer)
              (Acc_inv H (dec_step n j Hj))
   | right _ => tot
   end.
@@ -361,9 +363,9 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 (* a.[lo .. hi) is sorted by cash, decreasing *)
-Definition sorted_on (cash a : array int) (lo hi : Z) : Prop :=
+Definition sorted_on (cash : array (uint * uint)) (a : array int) (lo hi : Z) : Prop :=
   forall x y : int, (lo <= (φ x))%Z -> ((φ x) <= (φ y))%Z -> ((φ y) < hi)%Z ->
-    ((φ (cash.[a.[y]])) <= (φ (cash.[a.[x]])))%Z.
+    ((φ ((fst cash.[a.[y]]))) <= (φ ((fst cash.[a.[x]]))))%Z.
 
 Lemma sorted_on_ext : forall cash a b lo hi,
   (forall x : int, (lo <= (φ x) < hi)%Z -> a.[x] = b.[x]) ->
@@ -385,7 +387,7 @@ Lemma merge_spec : forall cash src mid hi lo,
   sorted_on cash dst (φ lo) (φ k) ->
   (forall x y : int, ((φ lo) <= (φ x) < (φ k))%Z ->
      (((φ i) <= (φ y) < (φ mid))%Z \/ ((φ j) <= (φ y) < (φ hi))%Z) ->
-     ((φ (cash.[src.[y]])) <= (φ (cash.[dst.[x]])))%Z) ->
+     ((φ ((fst cash.[src.[y]]))) <= (φ ((fst cash.[dst.[x]]))))%Z) ->
   let res := merge_loop cash src mid hi i j k dst H in
   PArray.length res = PArray.length dst /\
   Permutation (seg res (φ lo) (Z.to_nat ((φ hi) - (φ lo))))
@@ -405,7 +407,7 @@ Proof.
     destruct (take_left cash src mid hi i j) eqn:TL.
     + (* take src.[i] *)
       assert (Hi' : ((φ i) < (φ mid))%Z /\
-                    (((φ j) < (φ hi))%Z -> ((φ (cash.[src.[j]])) <= (φ (cash.[src.[i]])))%Z)).
+                    (((φ j) < (φ hi))%Z -> ((φ ((fst cash.[src.[j]]))) <= (φ ((fst cash.[src.[i]]))))%Z)).
       { unfold take_left in TL.
         destruct (i <? mid) eqn:E1; [|discriminate]. rewrite ltb_spec in E1.
         split; [exact E1|]. intros Ej.
@@ -441,7 +443,7 @@ Proof.
         -- apply int_eq in Ex. subst x. rewrite aget_set_same by exact Hkl.
            destruct Hy as [Hy | Hy].
            ++ apply Hs1; lia.
-           ++ apply (Z.le_trans _ (φ (cash.[src.[j]]))); [apply Hs2; lia | apply Hcmp; lia].
+           ++ apply (Z.le_trans _ (φ ((fst cash.[src.[j]])))); [apply Hs2; lia | apply Hcmp; lia].
         -- rewrite aget_set_other by (apply int_neq; lia).
            apply Hdom; lia.
       * split; [rewrite R1; apply alength_set|].
@@ -450,7 +452,7 @@ Proof.
         apply aget_set_other. apply int_neq. lia.
     + (* take src.[j] *)
       assert (Hj' : ((φ j) < (φ hi))%Z /\
-                    (((φ i) < (φ mid))%Z -> ((φ (cash.[src.[i]])) < (φ (cash.[src.[j]])))%Z)).
+                    (((φ i) < (φ mid))%Z -> ((φ ((fst cash.[src.[i]]))) < (φ ((fst cash.[src.[j]]))))%Z)).
       { unfold take_left in TL.
         destruct (i <? mid) eqn:E1.
         - rewrite ltb_spec in E1.
@@ -488,7 +490,7 @@ Proof.
         -- apply int_eq in Ex. subst x. rewrite aget_set_same by exact Hkl.
            destruct Hy as [Hy | Hy].
            ++ assert (Hc := Hcmp ltac:(lia)).
-              assert (Hc2 : ((φ (cash.[src.[y]])) <= (φ (cash.[src.[i]])))%Z) by (apply Hs1; lia).
+              assert (Hc2 : ((φ ((fst cash.[src.[y]]))) <= (φ ((fst cash.[src.[i]]))))%Z) by (apply Hs1; lia).
               lia.
            ++ apply Hs2; lia.
         -- rewrite aget_set_other by (apply int_neq; lia).
@@ -787,8 +789,38 @@ Definition cntb (l : list bool) : nat := List.length (filter (fun b => b) l).
 
 Definition sumN (l : list N) : N := fold_right N.add 0%N l.
 
+(** The entry at zero-based index [i] in [l], or zero beyond the end. *)
+Local Definition get (l : list N) (i : N) : N :=
+  nth (N.to_nat i) l 0%N.
+
+(** [plan] finishes by [closing_time], serves only valid queue entries, serves each
+    person at most once, and serves each person no later than their departure
+    deadline. *)
+Local Definition column_schedule (closing_time : N)
+  (cash_amounts deadlines : list N)
+    (plan : schedule) : Prop :=
+  (
+  len plan <= closing_time /\
+  NoDup (served plan) /\
+  (forall (minute : nat) (person : N),
+     nth_error plan minute = Some (Some person) ->
+     person < len cash_amounts
+       /\ N.of_nat minute <= get deadlines person))%N.
+
+(** The total cash deposited by the listed customers. *)
+Local Fixpoint customer_cash (cash_amounts customers : list N) : N :=
+  match customers with
+  | [] => 0%N
+  | person :: rest => (get cash_amounts person + customer_cash cash_amounts rest)%N
+  end.
+
+(** The cash a schedule collects. *)
+Local Definition column_value (cash_amounts : list N)
+  (plan : schedule) : N :=
+  customer_cash cash_amounts (served plan).
+
 Lemma customer_cash_sum : forall c customers,
-  customer_cash c customers = sumN (map (Prelude.get c) customers).
+  customer_cash c customers = sumN (map (get c) customers).
 Proof.
   intros c customers. induction customers as [|person rest IH];
     cbn [customer_cash map sumN fold_right]; [reflexivity|].
@@ -1045,14 +1077,14 @@ Proof.
 Qed.
 
 (* a valid schedule serves at most m persons with a deadline < m *)
-Lemma rank_bound : forall t c d s, valid_schedule t c d s ->
+Lemma rank_bound : forall t c d s, column_schedule t c d s ->
   forall (P : list N) (m : nat), NoDup P ->
   (List.length (filter (memS s) P)
-   <= m + List.length (filter (fun i => negb (Prelude.get d i <? N.of_nat m)%N) P))%nat.
+   <= m + List.length (filter (fun i => negb (get d i <? N.of_nat m)%N) P))%nat.
 Proof.
   intros t c d s Hs P m HP. destruct Hs as (Hlen & Hnd & Hk).
-  rewrite (filter_split_len (memS s) (fun i => (Prelude.get d i <? N.of_nat m)%N)).
-  assert (A : (List.length (filter (fun x => memS s x && (Prelude.get d x <? N.of_nat m)%N) P)
+  rewrite (filter_split_len (memS s) (fun i => (get d i <? N.of_nat m)%N)).
+  assert (A : (List.length (filter (fun x => memS s x && (get d x <? N.of_nat m)%N) P)
                <= m)%nat).
   { apply (Nat.le_trans _ (List.length (served (firstn m s)))).
     - apply NoDup_incl_length; [apply NoDup_filter; exact HP|].
@@ -1066,12 +1098,12 @@ Proof.
       rewrite <- (firstn_skipn m s) in Hk'. rewrite nth_error_app1 in Hk'; [exact Hk'|].
       rewrite length_firstn. lia.
     - eapply Nat.le_trans; [apply served_length|]. apply firstn_le_length. }
-  pose proof (filter_and_le (memS s) (fun i => negb (Prelude.get d i <? N.of_nat m)%N) P).
+  pose proof (filter_and_le (memS s) (fun i => negb (get d i <? N.of_nat m)%N) P).
   lia.
 Qed.
 
 (* the latest minute person i may take among the L ones *)
-Definition Dl (d : list N) (Lz : Z) (i : N) : Z := Z.min (Z.of_N (Prelude.get d i)) (Lz - 1)%Z.
+Definition Dl (d : list N) (Lz : Z) (i : N) : Z := Z.min (Z.of_N (get d i)) (Lz - 1)%Z.
 
 Lemma dichotomy : forall (o : owner_map) len a,
   (forall y, (a <= y < a + Z.of_nat len)%Z -> o y <> None) \/
@@ -1089,40 +1121,41 @@ Proof.
     + right. exists m. split; [lia|]. split; [exact H1 | exact H2].
 Qed.
 
-Lemma deadline_lt : forall t c d i, valid_input t c d -> (i < len c)%N ->
-  (Prelude.get d i < t)%N.
+Lemma deadline_lt : forall t (c d : list N) i, len d = len c -> Forall (fun deadline => (deadline < t)%N) d -> (i < len c)%N ->
+  (get d i < t)%N.
 Proof.
-  intros t c d i Hv Hi. destruct Hv as [Hcol _ _ _ Hd].
-  unfold len in Hcol, Hi. unfold Prelude.get.
+  intros t c d i Hcol Hd Hi.
+  unfold len in Hcol, Hi. unfold get.
   rewrite Forall_nth in Hd. apply Hd. lia.
 Qed.
 
 Lemma rank_state : forall t c d (Lz : Z) (o : owner_map) (P : list N) s,
-  valid_input t c d -> Lz = Z.of_N (N.min t (len c)) -> NoDup P ->
+  len d = len c -> (1 <= len c <= 10000)%N -> (1 <= t <= 47)%N ->
+  Forall (fun deadline => (deadline < t)%N) d -> Lz = Z.of_N (N.min t (len c)) -> NoDup P ->
   (forall i, In i P -> (i < len c)%N) -> (List.length P <= List.length c)%nat ->
   (forall y i, o y = Some i ->
      (1 <= y <= Lz)%Z /\ (y <= Dl d Lz i + 1)%Z /\
      (forall z, (y < z <= Dl d Lz i + 1)%Z -> o z <> None)) ->
   (forall i, In i P ->
      (exists y, o y = Some i) \/ (forall z, (1 <= z <= Dl d Lz i + 1)%Z -> o z <> None)) ->
-  valid_schedule t c d s ->
+  column_schedule t c d s ->
   (List.length (filter (memS s) P) <= List.length (occ o 1 (Z.to_nat Lz)))%nat.
 Proof.
-  intros t c d Lz o P s Hv HL HP HPn HPl O1 O4 Hs.
-  pose proof Hv as Hv'. destruct Hv' as [Hcol Hn Ht _ _]. unfold len in *.
+  intros t c d Lz o P s Hcol Hn Ht Hd HL HP HPn HPl O1 O4 Hs.
+  pose proof Hcol as Hlength. unfold len in Hn, Hlength, HL.
   destruct (dichotomy o (Z.to_nat Lz) 1) as [Hall | (m & Hm & Hocc & Hfree)].
   - rewrite occ_full by (intros y Hy; apply Hall; exact Hy).
     destruct (N.le_gt_cases t (N.of_nat (List.length c))) as [Htn | Htn].
     + pose proof (rank_bound t c d s Hs P (N.to_nat t) HP) as RB.
-      assert (E0 : List.length (filter (fun i => negb (Prelude.get d i <? N.of_nat (N.to_nat t))%N) P)
+      assert (E0 : List.length (filter (fun i => negb (get d i <? N.of_nat (N.to_nat t))%N) P)
                    = 0%nat).
-      { destruct (filter (fun i => negb (Prelude.get d i <? N.of_nat (N.to_nat t))%N) P)
+      { destruct (filter (fun i => negb (get d i <? N.of_nat (N.to_nat t))%N) P)
           as [| x l] eqn:EF; [reflexivity|].
-        exfalso. assert (Hx : In x (filter (fun i => negb (Prelude.get d i <? N.of_nat (N.to_nat t))%N) P))
+        exfalso. assert (Hx : In x (filter (fun i => negb (get d i <? N.of_nat (N.to_nat t))%N) P))
           by (rewrite EF; left; reflexivity).
         apply filter_In in Hx. destruct Hx as [HxP Hx].
         apply negb_true_iff, N.ltb_ge in Hx.
-        pose proof (deadline_lt t c d x Hv (HPn x HxP)). lia. }
+        pose proof (deadline_lt t c d x Hcol Hd (HPn x HxP)). lia. }
       lia.
     + pose proof (filter_length_le (memS s) P). lia.
   - pose proof (rank_bound t c d s Hs P m HP) as RB.
@@ -1131,7 +1164,7 @@ Proof.
     { replace (Z.to_nat Lz) with (m + (Z.to_nat Lz - m))%nat at 1 by lia.
       rewrite occ_app, length_app, occ_full by (intros y Hy; apply Hocc; exact Hy).
       reflexivity. }
-    assert (Hinc : (List.length (filter (fun i => negb (Prelude.get d i <? N.of_nat m)%N) P)
+    assert (Hinc : (List.length (filter (fun i => negb (get d i <? N.of_nat m)%N) P)
                     <= List.length (occ o (1 + Z.of_nat m) (Z.to_nat Lz - m)))%nat).
     { apply NoDup_incl_length; [apply NoDup_filter; exact HP|].
       intros i Hi. apply filter_In in Hi. destruct Hi as [HiP Hdi].
@@ -1201,22 +1234,24 @@ Proof.
     rewrite <- Hnth. apply (H O (S k)). simpl. lia.
 Qed.
 
-Lemma repr_uint_get : forall (a : array uint) (l : list N), repr a l ->
-  forall k : int, ((φ k) < Z.of_nat (List.length l))%Z ->
-  (φ (a.[k])) = Z.of_N (Prelude.get l (Z.to_N (φ k))).
+Lemma customer_field (y : array (uint * uint)) (rows : list (N * N))
+    (f : uint * uint -> uint) (g : N * N -> N) :
+  repr y rows -> (forall p r, repr p r -> repr (f p) (g r)) ->
+  forall k : int, (φ k < Z.of_nat (List.length (map g rows)))%Z ->
+  φ (f y.[k]) = Z.of_N (get (map g rows) (Z.to_N (φ k))).
 Proof.
-  intros a l [Hl Hc] k Hk.
-  pose proof (to_Z_bounded k) as Bk.
-  destruct (Hc (Z.to_nat (φ k)) ltac:(lia)) as (m & Hm & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-  unfold Prelude.get. rewrite Z_N_nat. rewrite (nth_error_nth _ _ 0%N Hm).
-  rewrite <- Hr. pose proof (to_Z_bounded (a.[k])). lia.
+  intros [_ H] F k B. rewrite length_map in B.
+  pose proof (to_Z_bounded k) as K.
+  assert (I : (Z.to_nat (φ k) < List.length rows)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by lia; exact B).
+  destruct (H _ I) as (r & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  pose proof (F _ _ R) as V. unfold repr, repr_uint in V.
+  pose proof (nth_error_map g (Z.to_nat (φ k)) rows) as M.
+  pose proof (eq_trans M (f_equal (option_map g) E)) as G.
+  unfold get. rewrite Z_N_nat, (nth_error_nth _ _ 0%N G).
+  rewrite <- V. symmetry. apply Z2N.id, to_Z_bounded.
 Qed.
-
-Lemma repr_uint_length : forall (a : array uint) (l : list N), repr a l ->
-  (φ (PArray.length a)) = Z.of_nat (List.length l).
-Proof. intros a l [Hl _]. symmetry. exact Hl. Qed.
 
 (* ------------------------------------------------------------------ *)
 (* The greedy loop                                                     *)
@@ -1224,12 +1259,19 @@ Proof. intros a l [Hl _]. symmetry. exact Hl. Qed.
 
 Section Greedy.
 
-Variables (t : N) (c d : list N) (y z : array uint) (p : array int) (pl : list N)
+Variables (t : N) (c d : list N) (y : array (uint * uint)) (p : array int) (pl : list N)
           (Lm : int).
 
-Hypothesis Hv : valid_input t c d.
-Hypothesis Hy : repr y c.
-Hypothesis Hz : repr z d.
+Hypothesis Hcolumns : len d = len c.
+Hypothesis Hcustomers : (1 <= len c <= 10000)%N.
+Hypothesis Hclosing : (1 <= t <= 47)%N.
+Hypothesis Hdeadlines : Forall (fun deadline => (deadline < t)%N) d.
+Hypothesis Hamounts : Forall (fun amount => (1 <= amount <= 100000)%N) c.
+Hypothesis Ly : φ (PArray.length y) = Z.of_nat (List.length c).
+Hypothesis cash_get : forall k : int, (φ k < Z.of_nat (List.length c))%Z ->
+  φ (fst y.[k]) = Z.of_N (get c (Z.to_N (φ k))).
+Hypothesis deadline_get : forall k : int, (φ k < Z.of_nat (List.length d))%Z ->
+  φ (snd y.[k]) = Z.of_N (get d (Z.to_N (φ k))).
 Hypothesis Hpnd : NoDup pl.
 Hypothesis Hplen : List.length pl = List.length c.
 Hypothesis Hpin : forall i, In i pl -> (i < len c)%N.
@@ -1252,10 +1294,10 @@ Definition GInv (jn : nat) (uf : array int) (tot : int) (o : owner_map)
      (forall zz, (1 <= zz <= Dl d Lz i + 1)%Z -> o zz <> None)) /\
   List.length bs = jn /\
   cntb bs = List.length (occ o 1 (Z.to_nat Lz)) /\
-  (φ tot) = Z.of_N (sumN (map (Prelude.get c) (occ o 1 (Z.to_nat Lz)))) /\
-  (φ tot) = Z.of_N (wsum (firstn jn (map (Prelude.get c) pl)) bs) /\
+  (φ tot) = Z.of_N (sumN (map (get c) (occ o 1 (Z.to_nat Lz)))) /\
+  (φ tot) = Z.of_N (wsum (firstn jn (map (get c) pl)) bs) /\
   ((φ tot) <= 100000 * Z.of_nat jn)%Z /\
-  (forall k, (k <= jn)%nat -> forall s, valid_schedule t c d s ->
+  (forall k, (k <= jn)%nat -> forall s, column_schedule t c d s ->
      (List.length (filter (memS s) (firstn k pl)) <= cntb (firstn k bs))%nat).
 
 (* the dominance at the new prefix, from the rank bound *)
@@ -1267,11 +1309,11 @@ Lemma dom_step : forall jn o,
   (forall i, In i (firstn jn pl) ->
      (exists yy, o yy = Some i) \/
      (forall zz, (1 <= zz <= Dl d Lz i + 1)%Z -> o zz <> None)) ->
-  forall s, valid_schedule t c d s ->
+  forall s, column_schedule t c d s ->
   (List.length (filter (memS s) (firstn jn pl)) <= List.length (occ o 1 (Z.to_nat Lz)))%nat.
 Proof.
   intros jn o Hjn O1 O4 s Hs.
-  apply (rank_state t c d Lz o (firstn jn pl) s Hv eq_refl).
+  apply (rank_state t c d Lz o (firstn jn pl) s Hcolumns Hcustomers Hclosing Hdeadlines eq_refl).
   - apply nodup_firstn. exact Hpnd.
   - intros i Hi. apply Hpin. apply (in_firstn jn). exact Hi.
   - pose proof (firstn_le_length jn pl). lia.
@@ -1280,9 +1322,9 @@ Proof.
   - exact Hs.
 Qed.
 
-Lemma cash_bound : forall i, (i < len c)%N -> (Prelude.get c i <= 100000)%N.
+Lemma cash_bound : forall i, (i < len c)%N -> (get c i <= 100000)%N.
 Proof.
-  intros i Hi. destruct Hv as [_ _ _ Hc _]. unfold len in Hi. unfold Prelude.get.
+  intros i Hi. pose proof Hamounts as Hc. unfold len in Hi. unfold get.
   rewrite Forall_nth in Hc. apply Hc. lia.
 Qed.
 
@@ -1291,14 +1333,12 @@ Lemma greedy_spec : forall zz j uf tot H o bs,
   (0 <= (φ j) <= Z.of_nat (List.length c))%Z ->
   GInv (Z.to_nat (φ j)) uf tot o bs ->
   exists uf' o' bs',
-    GInv (List.length c) uf' (greedy_loop y z p (PArray.length y) Lm j uf tot H) o' bs'.
+    GInv (List.length c) uf' (greedy_loop y p (PArray.length y) Lm j uf tot H) o' bs'.
 Proof.
   intros zz.
   induction zz as [zz IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros j uf tot H o bs Hzz Hj Hinv.
-  assert (Ly : (φ (PArray.length@{Set} y)) = Z.of_nat (List.length c))
-    by exact (repr_uint_length y c Hy).
-  pose proof Hv as Hv'. destruct Hv' as [Hcol Hn Ht _ _]. unfold len in Hcol, Hn, Ht.
+  pose proof Hcolumns as Hcol. pose proof Hcustomers as Hn. pose proof Hclosing as Ht. unfold len in Hcol, Hn, Ht.
   assert (Hdc : List.length d = List.length c) by lia.
   rewrite greedy_loop_eq.
   destruct (bdec (j <? PArray.length y)) as [Hjn | Hjn].
@@ -1310,17 +1350,17 @@ Proof.
     set (i := Z.to_N (φ iv)) in *.
     assert (Hjl : (jn < List.length pl)%nat) by lia.
     assert (Hic : (i < len c)%N) by (unfold len, i; lia).
-    assert (Hdi : (φ (@PArray.get@{Set} int z iv)) = Z.of_N (Prelude.get d i))
-      by (exact (repr_uint_get z d Hz iv ltac:(lia))).
-    assert (Hci : (φ (@PArray.get@{Set} int y iv)) = Z.of_N (Prelude.get c i))
-      by (exact (repr_uint_get y c Hy iv ltac:(lia))).
-    assert (Hdt : (Prelude.get d i < t)%N) by (apply deadline_lt with c; assumption).
-    assert (Hcb : (Prelude.get c i <= 100000)%N) by (apply cash_bound; exact Hic).
+    assert (Hdi : (φ ((snd y.[iv]))) = Z.of_N (get d i))
+      by (exact (deadline_get iv ltac:(lia))).
+    assert (Hci : (φ ((fst y.[iv]))) = Z.of_N (get c i))
+      by (exact (cash_get iv ltac:(lia))).
+    assert (Hdt : (get d i < t)%N) by (apply deadline_lt with c; assumption).
+    assert (Hcb : (get c i <= 100000)%N) by (apply cash_bound; exact Hic).
     assert (HLz : (1 <= Lz)%Z) by (unfold Lz; lia).
-    set (cv := if @PArray.get int z iv <? Lm then @PArray.get int z iv + 1 else Lm).
+    set (cv := if (snd y.[iv]) <? Lm then (snd y.[iv]) + 1 else Lm).
     assert (Hcv : (φ cv) = (Dl d Lz i + 1)%Z).
     { unfold cv, Dl. fold Lz in HLm.
-      destruct (@PArray.get int z iv <? Lm) eqn:E.
+      destruct ((snd y.[iv]) <? Lm) eqn:E.
       - rewrite ltb_spec in E. rewrite <- Hdi. pose proof (to_Z_bounded Lm).
         rewrite add_spec. change (φ 1) with 1%Z. rewrite Z.mod_small by lia. lia.
       - rewrite <- not_true_iff_false, ltb_spec in E. lia. }
@@ -1336,10 +1376,10 @@ Proof.
     assert (Hjn1 : Z.to_nat (φ (j + 1)) = S jn) by (rewrite Hj1; unfold jn; lia).
     assert (Hfs : firstn (S jn) pl = firstn jn pl ++ [i]).
     { rewrite (firstn_snoc pl jn 0%N Hjl). rewrite Hnth. reflexivity. }
-    assert (Hfsw : firstn (S jn) (map (Prelude.get c) pl)
-                   = firstn jn (map (Prelude.get c) pl) ++ [Prelude.get c i]).
+    assert (Hfsw : firstn (S jn) (map (get c) pl)
+                   = firstn jn (map (get c) pl) ++ [get c i]).
     { rewrite !firstn_map, Hfs, map_app. reflexivity. }
-    assert (Hlfw : List.length (firstn jn (map (Prelude.get c) pl)) = List.length bs).
+    assert (Hlfw : List.length (firstn jn (map (get c) pl)) = List.length bs).
     { rewrite length_firstn, length_map. lia. }
     assert (Hdom_old : forall (bs' : list bool) b, bs' = bs ++ [b] ->
               forall k, (k <= jn)%nat -> firstn k bs' = firstn k bs).
@@ -1426,7 +1466,7 @@ Proof.
         - subst i'. left. exists (φ r). exact Ho'r. }
       assert (Hperm : Permutation (occ o' 1 (Z.to_nat Lz)) (i :: occ o 1 (Z.to_nat Lz)))
         by (apply occ_upd; [lia | exact Hor]).
-      assert (Htot : (φ (tot + @PArray.get int y iv)) = ((φ tot) + Z.of_N (Prelude.get c i))%Z).
+      assert (Htot : (φ (tot + (fst y.[iv]))) = ((φ tot) + Z.of_N (get c i))%Z).
       { rewrite add_spec, Hci. apply Z.mod_small. pose proof (to_Z_bounded tot).
         rewrite wB_val. lia. }
       eapply (IH (gap (PArray.length y) (j + 1))
@@ -1473,19 +1513,50 @@ Proof.
     replace (Z.to_nat (lo + 1)) with (S (Z.to_nat lo)) by lia. reflexivity.
 Qed.
 
-Lemma bank_impl_correct : forall (t : N) (c d : list N) (x : uint) (y z : array uint),
-  valid_input t c d -> repr x t -> repr y c -> repr z d ->
-  exists r : N, repr (bank_impl x y z) r /\ bank_spec t c d r.
+Lemma schedule_columns t rows plan :
+  valid_schedule t rows plan <-> column_schedule t (map fst rows) (map snd rows) plan.
 Proof.
-  intros t c d x y z Hv Hx Hy Hz.
-  pose proof Hv as Hv'. destruct Hv' as [Hcol Hn Ht Hcash Hdl]. unfold len in Hcol, Hn.
+  unfold valid_schedule, column_schedule, len, get, customer_at.
+  rewrite length_map. split.
+  all: intros (Ht & Hd & H); refine (conj Ht (conj Hd _)).
+  all: intros minute person E; specialize (H minute person E).
+  - rewrite (map_nth snd rows (0%N, 0%N)). exact H.
+  - rewrite (map_nth snd rows (0%N, 0%N)) in H. exact H.
+Qed.
+
+Lemma value_columns rows plan : value rows plan = column_value (map fst rows) plan.
+Proof.
+  unfold value, column_value. induction (served plan) as [|person rest IH]; [reflexivity|].
+  cbn [served_cash fold_right customer_cash]. rewrite IH. unfold customer_at, get.
+  rewrite (map_nth fst rows (0%N, 0%N)). reflexivity.
+Qed.
+
+Lemma bank_impl_correct : forall (t : N) (rows : list (N * N)) (x : uint)
+  (y : array (uint * uint)),
+  valid_input t rows -> repr x t -> repr y rows ->
+  exists r : N, repr (bank_impl x y) r /\ bank_spec t rows r.
+Proof.
+  intros t rows x y Hv Hx Hy.
+  destruct Hv as [Hrows_count Ht Hrows]. unfold bank_spec.
+  setoid_rewrite schedule_columns. setoid_rewrite value_columns.
+  set (c := map fst rows) in *. set (d := map snd rows) in *.
+  pose proof (customer_field y rows fst fst Hy (fun _ _ H => proj1 H)) as cash_get.
+  pose proof (customer_field y rows snd snd Hy (fun _ _ H => proj2 H)) as deadline_get.
+  fold c in cash_get. fold d in deadline_get.
+  assert (Hcol : len d = len c) by (unfold len, d, c; now rewrite !length_map).
+  assert (Hn : (1 <= len c <= 10000)%N) by (unfold len, c; now rewrite length_map).
+  assert (Hcash : Forall (fun amount => (1 <= amount <= 100000)%N) c).
+  { unfold c. rewrite Forall_map. eapply Forall_impl; [|exact Hrows]. intros [cash deadline] H. exact (proj1 H). }
+  assert (Hdl : Forall (fun deadline => (deadline < t)%N) d).
+  { unfold d. rewrite Forall_map. eapply Forall_impl; [|exact Hrows]. intros [cash deadline] H. exact (proj2 H). }
+  pose proof Hcol as Hcol_len. pose proof Hn as Hn_len. unfold len in Hcol_len, Hn_len.
   pose proof wB_val as WB.
-  assert (Ly : (φ (PArray.length@{Set} y)) = Z.of_nat (List.length c))
-    by exact (repr_uint_length y c Hy).
+  assert (Ly : (φ (PArray.length y)) = Z.of_nat (List.length c))
+    by (unfold c; rewrite length_map; symmetry; exact (proj1 Hy)).
   assert (Hxt : (φ x) = Z.of_N t).
   { unfold repr, repr_uint in Hx. pose proof (to_Z_bounded x). lia. }
   unfold bank_impl. cbv zeta.
-  set (n := PArray.length@{Set} y) in *.
+  set (n := PArray.length y) in *.
   assert (Hmk : forall m : int, ((φ m) <= 4194303)%Z ->
             PArray.length (PArray.make m 0) = m).
   { intros m Hm. rewrite alength_make.
@@ -1559,11 +1630,11 @@ Proof.
     assert (Hin : In (Z.to_N (φ (p.[j]))) pl) by (rewrite <- E; apply nth_In; lia).
     apply Hpin in Hin. unfold len in Hin. pose proof (to_Z_bounded (p.[j])). lia. }
   (* the greedy loop *)
-  match goal with |- context [greedy_loop ?cy ?dz p n Lm 0 uf0 0 ?H3] =>
-    destruct (greedy_spec t c d y z p pl Lm Hv Hy Hz Hpnd Hplen Hpin Hpnth HLm
+  match goal with |- context [greedy_loop ?cy p n Lm 0 uf0 0 ?H3] =>
+    destruct (greedy_spec t c d y p pl Lm Hcol Hn Ht Hdl Hcash Ly cash_get deadline_get Hpnd Hplen Hpin Hpnth HLm
                 (gap n 0) 0 uf0 0 H3 (fun _ => None) [] eq_refl
                 ltac:(change (φ 0) with 0%Z; lia)) as (uf' & o & bs & G);
-    [ | set (tot := greedy_loop cy dz p n Lm 0 uf0 0 H3) in * ] end.
+    [ | set (tot := greedy_loop cy p n Lm 0 uf0 0 H3) in * ] end.
   { change (Z.to_nat (φ 0)) with O.
     split; [exact U0|].
     split; [intros yy i E; discriminate|].
@@ -1577,9 +1648,9 @@ Proof.
     intros k Hk s Hs. replace k with O by lia. simpl. lia. }
   destruct G as (G1 & G2 & G3 & G4 & G5 & G6 & G7 & G8 & G9 & G10).
   rewrite firstn_all2 in G2, G4, G8 by (try rewrite length_map; lia).
-  assert (T7 : (φ tot) = Z.of_N (sumN (map (Prelude.get c) (occ o 1 (Z.to_nat (Lz t c))))))
+  assert (T7 : (φ tot) = Z.of_N (sumN (map (get c) (occ o 1 (Z.to_nat (Lz t c))))))
     by exact G7.
-  assert (T8 : (φ tot) = Z.of_N (wsum (map (Prelude.get c) pl) bs)) by exact G8.
+  assert (T8 : (φ tot) = Z.of_N (wsum (map (get c) pl) bs)) by exact G8.
   clear G7 G8 G9.
   exists (Z.to_N (φ tot)). split; [reflexivity|].
   assert (HLz : (1 <= Lz t c)%Z) by (unfold Lz, len; lia).
@@ -1598,7 +1669,7 @@ Proof.
       destruct (G2 _ _ Hk) as (A & B & C & _).
       split; [apply Hpin; exact C|].
       unfold Dl in B. lia.
-    + unfold value. rewrite customer_cash_sum. fold (occ o 1 (Z.to_nat (Lz t c))).
+    + unfold column_value. rewrite customer_cash_sum. fold (occ o 1 (Z.to_nat (Lz t c))).
       lia.
   - (* no schedule collects more *)
     intros s Hs.
@@ -1610,18 +1681,21 @@ Proof.
       apply In_served in Hi. destruct Hi as [k Hk]. destruct (Hsk k i Hk) as [Hic _].
       apply (Permutation_in _ (Permutation_sym Hperm)). apply in_map_iff.
       exists (N.to_nat i). split; [lia|]. apply in_seq. unfold len in Hic. lia. }
-    unfold value. rewrite customer_cash_sum.
+    unfold column_value. rewrite customer_cash_sum.
     rewrite (sumN_perm _ _ (Permutation_map _ Hp)).
     rewrite <- wsum_filter.
-    assert (Ab := abel (map (Prelude.get c) pl) (map (memS s) pl) bs 0 100000
+    assert (Ab := abel (map (get c) pl) (map (memS s) pl) bs 0 100000
                    ltac:(rewrite !length_map; reflexivity)
                    ltac:(rewrite length_map; lia)).
-    assert (Hfa : Forall (fun w => (w <= 100000)%N) (map (Prelude.get c) pl)).
+    assert (Hfa : Forall (fun w => (w <= 100000)%N) (map (get c) pl)).
     { apply Forall_forall. intros w Hw. apply in_map_iff in Hw. destruct Hw as (i & <- & Hi).
-      apply (cash_bound t c d pl Lm Hv Hplen HLm). apply Hpin. exact Hi. }
+      pose proof Hcash as Bounds. rewrite Forall_nth in Bounds.
+      assert (Index : (N.to_nat i < List.length c)%nat).
+      { pose proof (Hpin i Hi) as Hi'. unfold len in Hi'. lia. }
+      exact (proj2 (Bounds (N.to_nat i) 0%N Index)). }
     assert (Hget : forall k : int, ((φ k) < Z.of_nat (List.length c))%Z ->
-              (φ (@PArray.get@{Set} int y k)) = Z.of_N (Prelude.get c (Z.to_N (φ k))))
-      by (intros k Hk; exact (repr_uint_get y c Hy k Hk)).
+              (φ ((fst y.[k]))) = Z.of_N (get c (Z.to_N (φ k))))
+      by (intros k Hk; exact (cash_get k Hk)).
     assert (Hnthp : forall b : nat, (b < List.length c)%nat ->
               nth b pl 0%N = Z.to_N (φ (@PArray.get@{Set} int p (of_Z (Z.of_nat b)))) /\
               ((φ (@PArray.get@{Set} int p (of_Z (Z.of_nat b)))) < Z.of_nat (List.length c))%Z).
@@ -1629,22 +1703,27 @@ Proof.
       assert (Ej : (φ (of_Z (Z.of_nat b))) = Z.of_nat b) by (rewrite phi_of_Z; lia).
       destruct (Hpnth (of_Z (Z.of_nat b)) ltac:(rewrite Ej; lia)) as [N1 N2].
       rewrite Ej, Nat2Z.id in N1. split; [exact N1 | exact N2]. }
-    assert (Hss : StronglySorted (fun a b => (b <= a)%N) (map (Prelude.get c) pl)).
+    assert (Hss : StronglySorted (fun a b => (b <= a)%N) (map (get c) pl)).
     { apply ss_of_nth. rewrite length_map, Hplen. intros a b Hab.
-      rewrite (nth_indep _ 0%N (Prelude.get c 0%N)) by (rewrite length_map; lia).
-      rewrite (nth_indep (map (Prelude.get c) pl) 0%N (Prelude.get c 0%N))
+      rewrite (nth_indep _ 0%N (get c 0%N)) by (rewrite length_map; lia).
+      rewrite (nth_indep (map (get c) pl) 0%N (get c 0%N))
         by (rewrite length_map; lia).
       rewrite !map_nth.
       destruct (Hnthp a ltac:(lia)) as [Na Ba]. destruct (Hnthp b ltac:(lia)) as [Nb Bb].
       rewrite Na, Nb.
       assert (Ea : (φ (of_Z (Z.of_nat a))) = Z.of_nat a) by (rewrite phi_of_Z; lia).
       assert (Eb : (φ (of_Z (Z.of_nat b))) = Z.of_nat b) by (rewrite phi_of_Z; lia).
-      assert (S1 : ((φ (@PArray.get@{Set} int y (@PArray.get@{Set} int p (of_Z (Z.of_nat b)))))
-                    <= (φ (@PArray.get@{Set} int y (@PArray.get@{Set} int p (of_Z (Z.of_nat a))))))%Z)
+      assert (S1 : (φ (fst y.[p.[of_Z (Z.of_nat b)]])
+                    <= φ (fst y.[p.[of_Z (Z.of_nat a)]]))%Z)
         by (exact (MSo (of_Z (Z.of_nat a)) (of_Z (Z.of_nat b))
                      ltac:(rewrite Ea; lia) ltac:(rewrite Ea, Eb; lia)
                      ltac:(rewrite Eb; lia))).
-      rewrite (Hget _ Ba), (Hget _ Bb) in S1. lia. }
+      pose proof (Hget _ Ba) as Wa.
+      pose proof (Hget _ Bb) as Wb.
+      apply N2Z.inj_le.
+      change (Z.of_N (get c (Z.to_N (φ p.[of_Z (Z.of_nat b)]))) <=
+              Z.of_N (get c (Z.to_N (φ p.[of_Z (Z.of_nat a)]))))%Z.
+      rewrite <- Wa, <- Wb. exact S1. }
     assert (Hpre : forall k, (cntb (firstn k (map (memS s) pl)) <= 0 + cntb (firstn k bs))%nat).
     { intros k. rewrite firstn_map, cntb_map.
       destruct (Nat.le_gt_cases k (List.length c)) as [Hk | Hk];
@@ -1661,11 +1740,5 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition bank : uint -> array uint -> array uint -> uint := bank_impl.
-
-Definition bank_correct :
-  forall (t : N) (cash deadline : list N) (x : uint) (y z : array uint),
-  valid_input t cash deadline ->
-  repr x t -> repr y cash -> repr z deadline ->
-  exists r : N, repr (bank x y z) r /\ bank_spec t cash deadline r
-  := bank_impl_correct.
+Definition bank : uint -> array (uint * uint) -> uint := bank_impl.
+Definition bank_correct := bank_impl_correct.

@@ -10,6 +10,96 @@ Import ListNotations.
 Open Scope uint63_scope.
 Open Scope array_scope.
 
+Local Open Scope N_scope.
+(** Some column_road joins [from_city] and [to_city] (in either direction) and has length
+    [distance]. *)
+Definition column_road
+  (road_starts road_ends road_lengths : list N)
+    (from_city to_city distance : N) : Prop :=
+  exists j, j < len road_starts /\
+    ((Prelude.get road_starts j = from_city /\ Prelude.get road_ends j =
+      to_city) \/
+     (Prelude.get road_starts j = to_city /\ Prelude.get road_ends j =
+       from_city)) /\
+    distance = Prelude.get road_lengths j.
+
+(** [column_trip prices road_starts road_ends road_lengths capacity goal city fuel price]
+    means that, starting in [city] with [fuel] units of fuel, a sequence of
+    purchases and column_road journeys reaches [goal] at total additional cost [price].
+    The column_road lists describe the network, and [prices] gives fuel prices by city.
+    Purchases respect [capacity], and each column_road journey requires sufficient fuel. *)
+Inductive column_trip
+  (prices road_starts road_ends road_lengths : list N)
+    (capacity goal : N) : N -> N -> N -> Prop :=
+  | column_trip_arrive : forall fuel,
+      column_trip prices road_starts road_ends road_lengths
+        capacity goal goal fuel
+        0
+  | column_trip_drive : forall city fuel bought next_city distance
+    price,
+      fuel + bought <= capacity ->
+      column_road road_starts road_ends road_lengths city next_city
+        distance ->
+      distance <= fuel + bought ->
+      column_trip prices road_starts road_ends road_lengths
+        capacity goal next_city
+        (fuel + bought - distance) price ->
+      column_trip prices road_starts road_ends road_lengths
+        capacity goal city fuel
+        (Prelude.get prices city * bought + price).
+
+(** [price] is the minimum cost of a column_trip from [start] to [goal], starting with an
+    empty tank. *)
+Definition column_cheapest
+  (prices road_starts road_ends road_lengths : list N)
+    (capacity start goal price : N) : Prop :=
+  column_trip prices road_starts road_ends road_lengths capacity
+    goal start 0
+    price /\
+  forall price',
+    column_trip prices road_starts road_ends road_lengths capacity
+      goal start 0
+      price' ->
+    price <= price'.
+
+Definition road_starts (roads : list road_record) := map (fun r => fst (fst r)) roads.
+Definition road_ends_list (roads : list road_record) := map (fun r => snd (fst r)) roads.
+Definition road_lengths (roads : list road_record) := map snd roads.
+
+
+(** A minimum feasible column_trip cost, or [None] exactly when no feasible column_trip exists. *)
+Definition column_answer
+  (prices road_starts road_ends road_lengths : list N)
+    (capacity start goal : N) (result : option N) : Prop :=
+  match result with
+  | Some price =>
+      column_cheapest prices road_starts road_ends road_lengths
+        capacity start goal
+        price
+  | None =>
+      ~ exists price,
+          column_trip prices road_starts road_ends road_lengths
+            capacity goal start
+            0 price
+  end.
+
+(** ** Correctness *)
+
+Definition fulltank_columns_spec (city_count : N)
+    (prices road_starts road_ends road_lengths capacities
+      starts goals
+       : list N)
+    (output : list (option N)) : Prop :=
+  len output = len capacities /\
+  forall i, i < len capacities ->
+    column_answer prices road_starts road_ends road_lengths (Prelude.get
+      capacities i)
+      (Prelude.get starts i) (Prelude.get goals i) (nth (N.to_nat i) output
+        None).
+
+Local Close Scope N_scope.
+
+
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
@@ -248,23 +338,23 @@ Definition fh_extract (h : fh) : fh * int :=
   (rebuild (fst r2) 0 M (Zwf_well_founded 0 (gap M 0)), z).
 
 (* ------------------------------------------------------------------ *)
-(* The road network: forward star, half-edge 2j+1 is u_j -> v_j and   *)
+(* The column_road network: forward star, half-edge 2j+1 is u_j -> v_j and   *)
 (* 2j+2 is v_j -> u_j; 0 ends a list.                                  *)
 (* ------------------------------------------------------------------ *)
 
-Fixpoint build (U V head nxt : array int) (j m : int) (H : Acc (Zwf 0) (gap m j))
+Fixpoint build (R : array (uint * uint * uint)) (head nxt : array int) (j m : int) (H : Acc (Zwf 0) (gap m j))
     {struct H} : array int * array int :=
   match bdec (j <? m) with
   | left Hj =>
-      let a := U.[j] in
-      let b := V.[j] in
+      let a := (fst (fst R.[j])) in
+      let b := (snd (fst R.[j])) in
       let e1 := 2 * j + 1 in
       let e2 := 2 * j + 2 in
       let nxt1 := nxt.[e1 <- head.[a]] in
       let head1 := head.[a <- e1] in
       let nxt2 := nxt1.[e2 <- head1.[b]] in
       let head2 := head1.[b <- e2] in
-      build U V head2 nxt2 (j + 1) m (Acc_inv H (dec_step m j Hj))
+      build R head2 nxt2 (j + 1) m (Acc_inv H (dec_step m j Hj))
   | right _ => (head, nxt)
   end.
 
@@ -281,30 +371,30 @@ Definition relax (h : fh) (st : array int) (v nk : int) : fh * array int :=
   else (h, st).
 
 (* The roads out of the current city, half-edge e onwards. *)
-Fixpoint edges (U V Dl nxt : array int) (C f kz : int) (hs : fh * array int)
+Fixpoint edges (R : array (uint * uint * uint)) (nxt : array int) (C f kz : int) (hs : fh * array int)
     (e : int) (H : Acc (Zwf 0) (φ e)) {struct H} : fh * array int :=
   if e =? 0 then hs
   else
     let j := (e - 1) / 2 in
-    let y := if (e - 1) mod 2 =? 0 then V.[j] else U.[j] in
-    let l := Dl.[j] in
+    let y := if (e - 1) mod 2 =? 0 then (snd (fst R.[j])) else (fst (fst R.[j])) in
+    let l := (snd R.[j]) in
     let hs1 := if l <=? f then relax (fst hs) (snd hs) (y * C + (f - l)) kz else hs in
     let e' := nxt.[e] in
     match bdec (e' <? e) with
-    | left He => edges U V Dl nxt C f kz hs1 e' (Acc_inv H (dec_lt e' e He))
+    | left He => edges R nxt C f kz hs1 e' (Acc_inv H (dec_lt e' e He))
     | right _ => hs1
     end.
 
-(* The transitions out of state z: buy one unit, or drive a road. *)
-Definition expand (P U V Dl head nxt : array int) (C cap : int)
+(* The transitions out of state z: buy one unit, or drive a column_road. *)
+Definition expand (P : array int) (R : array (uint * uint * uint)) (head nxt : array int) (C cap : int)
     (hs : fh * array int) (z : int) : fh * array int :=
   let x := z / C in
   let f := z mod C in
   let kz := (hkey (fst hs)).[z] in
   let hs1 := if f <? cap then relax (fst hs) (snd hs) (z + 1) (kz + P.[x]) else hs in
-  edges U V Dl nxt C f kz hs1 head.[x] (Zwf_well_founded 0 (φ (head.[x]))).
+  edges R nxt C f kz hs1 head.[x] (Zwf_well_founded 0 (φ (head.[x]))).
 
-Fixpoint dijk (P U V Dl head nxt : array int) (C cap g : int) (hs : fh * array int)
+Fixpoint dijk (P : array int) (R : array (uint * uint * uint)) (head nxt : array int) (C cap g : int) (hs : fh * array int)
     (cnt : int) (H : Acc (Zwf 0) (φ cnt)) {struct H} : option int :=
   if hmin (fst hs) =? nil then None
   else
@@ -314,13 +404,13 @@ Fixpoint dijk (P U V Dl head nxt : array int) (C cap g : int) (hs : fh * array i
         let z := snd r in
         let st1 := (snd hs).[z <- 2] in
         if z / C =? g then Some (hkey (fst r)).[z]
-        else dijk P U V Dl head nxt C cap g
-               (expand P U V Dl head nxt C cap (fst r, st1) z) (cnt - 1)
+        else dijk P R head nxt C cap g
+               (expand P R head nxt C cap (fst r, st1) z) (cnt - 1)
                (Acc_inv H (dec_cnt cnt Hc))
     | right _ => None
     end.
 
-Definition query (n : int) (P U V Dl head nxt : array int) (cap s g : int)
+Definition query (n : int) (P : array int) (R : array (uint * uint * uint)) (head nxt : array int) (cap s g : int)
     : option int :=
   let C := cap + 1 in
   let N := n * C in
@@ -328,27 +418,27 @@ Definition query (n : int) (P U V Dl head nxt : array int) (cap s g : int)
               (PArray.make N nil) (PArray.make N nil) (PArray.make N 0)
               (PArray.make N 0) (PArray.make N nil) nil in
   let src := s * C in
-  dijk P U V Dl head nxt C cap g
+  dijk P R head nxt C cap g
     (fh_insert h0 src 0, (PArray.make N 0).[src <- 1]) N (Zwf_well_founded 0 (φ N)).
 
-Fixpoint qloop (n : int) (P U V Dl head nxt Cs Ss Es : array int)
+Fixpoint qloop (n : int) (P : array int) (R : array (uint * uint * uint)) (head nxt Cs Ss Es : array int)
     (out : array (option int)) (i q : int) (H : Acc (Zwf 0) (gap q i)) {struct H}
     : array (option int) :=
   match bdec (i <? q) with
   | left Hi =>
-      qloop n P U V Dl head nxt Cs Ss Es
-        out.[i <- query n P U V Dl head nxt Cs.[i] Ss.[i] Es.[i]] (i + 1) q
+      qloop n P R head nxt Cs Ss Es
+        out.[i <- query n P R head nxt Cs.[i] Ss.[i] Es.[i]] (i + 1) q
         (Acc_inv H (dec_step q i Hi))
   | right _ => out
   end.
 
-Definition fulltank_impl (n : uint) (p u v d c s e : array uint)
+Definition fulltank_impl (n : uint) (p : array uint) (roads : array (uint * uint * uint)) (c s e : array uint)
     : array (option uint) :=
-  let m := PArray.length u in
-  let hn := build u v (PArray.make n 0) (PArray.make (2 * m + 1) 0) 0 m
+  let m := PArray.length roads in
+  let hn := build roads (PArray.make n 0) (PArray.make (2 * m + 1) 0) 0 m
               (Zwf_well_founded 0 (gap m 0)) in
   let q := PArray.length c in
-  qloop n p u v d (fst hn) (snd hn) c s e (PArray.make q None) 0 q
+  qloop n p roads (fst hn) (snd hn) c s e (PArray.make q None) 0 q
     (Zwf_well_founded 0 (gap q 0)).
 
 (* ================================================================== *)
@@ -2128,7 +2218,7 @@ Hypothesis Hends : forall j, j < len u -> Prelude.get u j < n /\ Prelude.get v j
 Definition sedge (a b w : N) : Prop :=
   exists x f, x < n /\ f <= cap /\ a = x * (cap + 1) + f /\
     ((f < cap /\ b = a + 1 /\ w = Prelude.get p x) \/
-     (exists y l, road u v d x y l /\ l <= f /\ b = y * (cap + 1) + (f - l) /\ w = 0)).
+     (exists y l, column_road u v d x y l /\ l <= f /\ b = y * (cap + 1) + (f - l) /\ w = 0)).
 
 Inductive spath : N -> N -> N -> Prop :=
 | sp_nil : forall a, spath a a 0
@@ -2148,7 +2238,7 @@ Proof.
   - replace (w + k + k2) with (w + (k + k2)) by lia. apply sp_cons with b; [exact H1 | apply IH; exact H'].
 Qed.
 
-Lemma road_ends : forall x y l, road u v d x y l -> x < n /\ y < n.
+Lemma road_ends : forall x y l, column_road u v d x y l -> x < n /\ y < n.
 Proof.
   intros x y l (j & Hj & Hxy & _). destruct (Hends j Hj). destruct Hxy as [[<- <-]|[<- <-]]; tauto.
 Qed.
@@ -2168,8 +2258,8 @@ Proof.
     left. split; [lia|]. split; [lia | reflexivity].
 Qed.
 
-(* A trip is a path of the state graph to a state of the goal city. *)
-Lemma trip_path : forall x f k, trip p u v d cap g x f k -> x < n -> f <= cap ->
+(* A column_trip is a path of the state graph to a state of the goal city. *)
+Lemma trip_path : forall x f k, column_trip p u v d cap g x f k -> x < n -> f <= cap ->
   exists f', f' <= cap /\ spath (x * (cap + 1) + f) (g * (cap + 1) + f') k.
 Proof.
   intros x f k H. induction H as [f | x f b y l k Hfb Hr Hl Ht IH]; intros Hx Hf.
@@ -2183,24 +2273,24 @@ Proof.
     right. exists y, l. tauto.
 Qed.
 
-Lemma buy_back : forall x f k, trip p u v d cap g x (f + 1) k -> f + 1 <= cap ->
-  exists k', k' <= Prelude.get p x + k /\ trip p u v d cap g x f k'.
+Lemma buy_back : forall x f k, column_trip p u v d cap g x (f + 1) k -> f + 1 <= cap ->
+  exists k', k' <= Prelude.get p x + k /\ column_trip p u v d cap g x f k'.
 Proof.
   intros x f k H. remember (f + 1) as f1 eqn:Ef. destruct H as [f0 | x0 f0 b y l k0 Hfb Hr Hl Ht]; intros Hc.
-  - exists 0. split; [lia | apply trip_arrive].
+  - exists 0. split; [lia | apply column_trip_arrive].
   - exists (Prelude.get p x0 * (b + 1) + k0). split; [lia|].
-    apply trip_drive with y l; [lia | exact Hr | lia |].
+    apply column_trip_drive with y l; [lia | exact Hr | lia |].
     replace (f + (b + 1) - l) with (f0 + b - l) by lia. exact Ht.
 Qed.
 
-(* A path to a state of the goal city gives a trip no dearer. *)
+(* A path to a state of the goal city gives a column_trip no dearer. *)
 Lemma path_trip : forall a t k, spath a t k ->
   forall x f, a = x * (cap + 1) + f -> x < n -> f <= cap ->
   (exists f', f' <= cap /\ t = g * (cap + 1) + f') ->
-  exists k', k' <= k /\ trip p u v d cap g x f k'.
+  exists k', k' <= k /\ column_trip p u v d cap g x f k'.
 Proof.
   intros a t k H. induction H as [a | a b c w k Hs Hp IH]; intros x f Ea Hx Hf (f' & Hf' & Et).
-  - subst. destruct (decode _ _ _ _ Et Hf Hf') as [-> _]. exists 0. split; [lia | apply trip_arrive].
+  - subst. destruct (decode _ _ _ _ Et Hf Hf') as [-> _]. exists 0. split; [lia | apply column_trip_arrive].
   - destruct Hs as (x0 & f0 & Hx0 & Hf0 & Ea0 & [(Hc & Eb & Ew) | (y & l & Hr & Hl & Eb & Ew)]);
       rewrite Ea in Ea0; destruct (decode _ _ _ _ Ea0 Hf Hf0) as [<- <-].
     + destruct (IH x (f + 1) ltac:(subst; lia) Hx ltac:(lia) (ex_intro _ f' (conj Hf' Et))) as (k1 & Hk1 & Ht1).
@@ -2209,17 +2299,17 @@ Proof.
     + destruct (road_ends _ _ _ Hr) as [_ Hy].
       destruct (IH y (f - l) Eb Hy ltac:(lia) (ex_intro _ f' (conj Hf' Et))) as (k1 & Hk1 & Ht1).
       exists (Prelude.get p x * 0 + k1). split; [subst; lia|].
-      apply trip_drive with y l; [lia | exact Hr | lia |]. rewrite N.add_0_r. exact Ht1.
+      apply column_trip_drive with y l; [lia | exact Hr | lia |]. rewrite N.add_0_r. exact Ht1.
 Qed.
 
-(* Shortest paths to the goal states answer the query. *)
+(* Shortest paths to the goal states column_answer the query. *)
 Lemma answer_of_paths : forall s (r : option N), s < n ->
   (match r with
    | Some k => (exists f', f' <= cap /\ spath (s * (cap + 1)) (g * (cap + 1) + f') k) /\
                (forall f' k', f' <= cap -> spath (s * (cap + 1)) (g * (cap + 1) + f') k' -> k <= k')
    | None => forall f' k', f' <= cap -> ~ spath (s * (cap + 1)) (g * (cap + 1) + f') k'
    end) ->
-  answer p u v d cap s g r.
+  column_answer p u v d cap s g r.
 Proof.
   intros s r Hs. destruct r as [k|]; cbn.
   - intros [(f' & Hf' & Hp) Hmin].
@@ -2265,10 +2355,10 @@ Fixpoint hchain (nxt : array int) (e : int) (l : list int) : Prop :=
   | a :: t => e = a /\ e <> 0 /\ ((φ (nxt.[e])) < (φ e))%Z /\ hchain nxt nxt.[e] t
   end.
 
-Definition hsrc (U V : array int) (e : int) : int :=
-  if (e - 1) mod 2 =? 0 then U.[(e - 1) / 2] else V.[(e - 1) / 2].
-Definition hdst (U V : array int) (e : int) : int :=
-  if (e - 1) mod 2 =? 0 then V.[(e - 1) / 2] else U.[(e - 1) / 2].
+Definition hsrc (R : array (uint * uint * uint)) (e : int) : int :=
+  if (e - 1) mod 2 =? 0 then (fst (fst R.[(e - 1) / 2])) else (snd (fst R.[(e - 1) / 2])).
+Definition hdst (R : array (uint * uint * uint)) (e : int) : int :=
+  if (e - 1) mod 2 =? 0 then (snd (fst R.[(e - 1) / 2])) else (fst (fst R.[(e - 1) / 2])).
 
 Definition handled (h : fh) (D ns : list int) (a : int) (b w : N) : Prop :=
   exists x : int, toN x = b /\ (In x D \/ (In x ns /\ (kN h x <= kN h a + w)%N)).
@@ -2303,18 +2393,18 @@ Hypothesis Hld : len d = len u.
 Hypothesis Hs : (sN < n)%N.
 Hypothesis Hgn : (g < n)%N.
 
-Variables (P U V Dl head nxt : array int) (capi Ci Ni gi srci : int).
+Variables (P : array int) (R : array (uint * uint * uint)) (head nxt : array int) (capi Ci Ni gi srci : int).
 Hypothesis Hcapi : toN capi = cap.
 Hypothesis HCi : Ci = capi + 1.
 Hypothesis HNi : toN Ni = (n * (cap + 1))%N.
 Hypothesis Hgi : toN gi = g.
 Hypothesis Hsrc : toN srci = (sN * (cap + 1))%N.
 Hypothesis HP : forall x : int, (toN x < n)%N -> toN P.[x] = Prelude.get p (toN x).
-Hypothesis HU : forall j : int, (toN j < len u)%N -> toN U.[j] = Prelude.get u (toN j).
-Hypothesis HV : forall j : int, (toN j < len u)%N -> toN V.[j] = Prelude.get v (toN j).
-Hypothesis HD : forall j : int, (toN j < len u)%N -> toN Dl.[j] = Prelude.get d (toN j).
+Hypothesis HU : forall j : int, (toN j < len u)%N -> toN (fst (fst R.[j])) = Prelude.get u (toN j).
+Hypothesis HV : forall j : int, (toN j < len u)%N -> toN (snd (fst R.[j])) = Prelude.get v (toN j).
+Hypothesis HD : forall j : int, (toN j < len u)%N -> toN (snd R.[j]) = Prelude.get d (toN j).
 Hypothesis HFS : forall x : int, (toN x < n)%N -> exists l, hchain nxt head.[x] l /\
-  forall e, In e l <-> ((1 <= (φ e) <= 2 * Z.of_N (len u))%Z /\ hsrc U V e = x).
+  forall e, In e l <-> ((1 <= (φ e) <= 2 * Z.of_N (len u))%Z /\ hsrc R e = x).
 
 Lemma HCi' : toN Ci = (cap + 1)%N.
 Proof.
@@ -2480,27 +2570,27 @@ Proof.
 Qed.
 
 Definition Qr (L : list int) (f : int) (b w : N) : Prop :=
-  exists e', In e' L /\ (toN Dl.[(e' - 1) / 2] <= toN f)%N /\
-    b = (toN (hdst U V e') * (cap + 1) + (toN f - toN Dl.[(e' - 1) / 2]))%N /\ w = 0%N.
+  exists e', In e' L /\ (toN (snd R.[(e' - 1) / 2]) <= toN f)%N /\
+    b = (toN (hdst R e') * (cap + 1) + (toN f - toN (snd R.[(e' - 1) / 2])))%N /\ w = 0%N.
 
-Lemma edges_eq : forall C f kz hs e H, edges U V Dl nxt C f kz hs e H =
+Lemma edges_eq : forall C f kz hs e H, edges R nxt C f kz hs e H =
   if e =? 0 then hs
   else
     let j := (e - 1) / 2 in
-    let y := if (e - 1) mod 2 =? 0 then V.[j] else U.[j] in
-    let l := Dl.[j] in
+    let y := if (e - 1) mod 2 =? 0 then (snd (fst R.[j])) else (fst (fst R.[j])) in
+    let l := (snd R.[j]) in
     let hs1 := if l <=? f then relax (fst hs) (snd hs) (y * C + (f - l)) kz else hs in
     let e' := nxt.[e] in
     match bdec (e' <? e) with
-    | left He => edges U V Dl nxt C f kz hs1 e' (Acc_inv H (dec_lt e' e He))
+    | left He => edges R nxt C f kz hs1 e' (Acc_inv H (dec_lt e' e He))
     | right _ => hs1
     end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-(* the road of a half-edge *)
-Lemma half_road : forall e x, (1 <= (φ e) <= 2 * Z.of_N (len u))%Z -> hsrc U V e = x ->
+(* the column_road of a half-edge *)
+Lemma half_road : forall e x, (1 <= (φ e) <= 2 * Z.of_N (len u))%Z -> hsrc R e = x ->
   (toN ((e - 1) / 2) < len u)%N /\
-  road u v d (toN x) (toN (hdst U V e)) (toN Dl.[(e - 1) / 2]) /\ (toN (hdst U V e) < n)%N.
+  column_road u v d (toN x) (toN (hdst R e)) (toN (snd R.[(e - 1) / 2])) /\ (toN (hdst R e) < n)%N.
 Proof.
   intros e x He Hx.
   assert (Hj : (toN ((e - 1) / 2) < len u)%N) by (unfold toN; sia).
@@ -2531,12 +2621,12 @@ Qed.
 
 Lemma edges_spec : forall L e (H : Acc (Zwf 0) (φ e)) hs D ns z x f kz,
   hchain nxt e L ->
-  (forall e', In e' L -> (1 <= (φ e') <= 2 * Z.of_N (len u))%Z /\ hsrc U V e' = x) ->
+  (forall e', In e' L -> (1 <= (φ e') <= 2 * Z.of_N (len u))%Z /\ hsrc R e' = x) ->
   toN z = (toN x * (cap + 1) + toN f)%N -> (toN x < n)%N -> (toN f <= cap)%N ->
   kz = (hkey (fst hs)).[z] ->
   DIx (fst hs) (snd hs) D ns z (Qr L f) -> In z D ->
   (kN (fst hs) z + 100 <= 100 * N.of_nat (List.length D))%N ->
-  exists ns', DIx (fst (edges U V Dl nxt Ci f kz hs e H)) (snd (edges U V Dl nxt Ci f kz hs e H))
+  exists ns', DIx (fst (edges R nxt Ci f kz hs e H)) (snd (edges R nxt Ci f kz hs e H))
                   D ns' z (fun _ _ => False).
 Proof.
   induction L as [| a L IH]; intros e H hs D ns z x f kz Hc HL Ez Hx Hf Hkz HD0 Hz Bz.
@@ -2547,8 +2637,8 @@ Proof.
     cbv zeta.
     destruct (HL e (or_introl eq_refl)) as [He Hsx].
     destruct (half_road e x He Hsx) as (Hj & Hr & Hy).
-    fold (hdst U V e).
-    set (y := hdst U V e) in *. set (l := Dl.[(e - 1) / 2]) in *.
+    fold (hdst R e).
+    set (y := hdst R e) in *. set (l := (snd R.[(e - 1) / 2])) in *.
     assert (Hlt' : (nxt.[e] <? e) = true) by (apply ltb_spec; exact Hlt).
     destruct (bdec (nxt.[e] <? e)) as [Hb|Hb]; [| rewrite Hlt' in Hb; discriminate].
     pose proof HCi' as HC'.
@@ -2580,8 +2670,8 @@ Proof.
 Qed.
 
 Lemma drive_in : forall z x f L, toN z = (toN x * (cap + 1) + toN f)%N -> (toN x < n)%N ->
-  (forall e, In e L <-> ((1 <= (φ e) <= 2 * Z.of_N (len u))%Z /\ hsrc U V e = x)) ->
-  forall y l, road u v d (toN x) y l -> (l <= toN f)%N ->
+  (forall e, In e L <-> ((1 <= (φ e) <= 2 * Z.of_N (len u))%Z /\ hsrc R e = x)) ->
+  forall y l, column_road u v d (toN x) y l -> (l <= toN f)%N ->
   Qr L f (y * (cap + 1) + (toN f - l))%N 0%N.
 Proof.
   intros z x f L Ez Hx HL y l (j & Hj & Hxy & El) Hl.
@@ -2634,8 +2724,8 @@ Qed.
 
 Lemma expand_spec : forall h st D ns z, DIx h st D ns z (fun b w => SE (toN z) b w) -> In z D ->
   (kN h z + 100 <= 100 * N.of_nat (List.length D))%N ->
-  exists ns', DIx (fst (expand P U V Dl head nxt Ci capi (h, st) z))
-                  (snd (expand P U V Dl head nxt Ci capi (h, st) z)) D ns' z (fun _ _ => False).
+  exists ns', DIx (fst (expand P R head nxt Ci capi (h, st) z))
+                  (snd (expand P R head nxt Ci capi (h, st) z)) D ns' z (fun _ _ => False).
 Proof.
   intros h st D ns z HD0 Hz Bz.
   pose proof (di_Drange _ _ _ _ _ _ HD0 z Hz) as Bzi.
@@ -2644,7 +2734,7 @@ Proof.
   unfold expand. cbv zeta. cbn [fst snd].
   set (x := z / Ci) in *. set (f := z mod Ci) in *.
   destruct (HFS x Hx) as (L & Hc & HL).
-  assert (HL' : forall e', In e' L -> (1 <= (φ e') <= 2 * Z.of_N (len u))%Z /\ hsrc U V e' = x)
+  assert (HL' : forall e', In e' L -> (1 <= (φ e') <= 2 * Z.of_N (len u))%Z /\ hsrc R e' = x)
     by (intros e' He'; apply HL; exact He').
   assert (Drive : forall b w, SE (toN z) b w -> ~ (toN f < cap /\ b = toN z + 1 /\ w = Prelude.get p (toN x))%N ->
             Qr L f b w).
@@ -2766,7 +2856,7 @@ Definition Rel (r : option int) : Prop :=
   | None => forall f' k', (f' <= cap)%N -> ~ SP (toN srci) (g * (cap + 1) + f') k'
   end.
 
-Lemma dijk_eq : forall C cp gg hs cnt H, dijk P U V Dl head nxt C cp gg hs cnt H =
+Lemma dijk_eq : forall C cp gg hs cnt H, dijk P R head nxt C cp gg hs cnt H =
   if hmin (fst hs) =? nil then None
   else
     match bdec (0 <? cnt) with
@@ -2775,8 +2865,8 @@ Lemma dijk_eq : forall C cp gg hs cnt H, dijk P U V Dl head nxt C cp gg hs cnt H
         let z := snd r in
         let st1 := (snd hs).[z <- 2] in
         if z / C =? gg then Some (hkey (fst r)).[z]
-        else dijk P U V Dl head nxt C cp gg
-               (expand P U V Dl head nxt C cp (fst r, st1) z) (cnt - 1)
+        else dijk P R head nxt C cp gg
+               (expand P R head nxt C cp (fst r, st1) z) (cnt - 1)
                (Acc_inv H (dec_cnt cnt Hc))
     | right _ => None
     end.
@@ -2785,7 +2875,7 @@ Proof. intros. destruct H. reflexivity. Qed.
 Lemma dijk_spec : forall zc cnt (H : Acc (Zwf 0) (φ cnt)) hs D ns z,
   (φ cnt) = zc -> DIx (fst hs) (snd hs) D ns z (fun _ _ => False) ->
   ((φ cnt) + Z.of_nat (List.length D) = (φ Ni))%Z ->
-  Rel (dijk P U V Dl head nxt Ci capi gi hs cnt H).
+  Rel (dijk P R head nxt Ci capi gi hs cnt H).
 Proof.
   intros zc. induction zc as [zc IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros cnt H hs D ns z Hz HD0 Hc.
@@ -2842,16 +2932,16 @@ Qed.
 Lemma hchain_head : forall nxt l e, hchain nxt e l -> e = 0 \/ In e l.
 Proof. intros nxt [| a t] e Hc; cbn [hchain] in Hc; [left; exact Hc | right; left; symmetry; apply Hc]. Qed.
 
-Definition FSinv (U V head nxt : array int) (n : N) (B : Z) : Prop :=
+Definition FSinv (R : array (uint * uint * uint)) (head nxt : array int) (n : N) (B : Z) : Prop :=
   forall x : int, (toN x < n)%N -> exists l, hchain nxt head.[x] l /\
-    forall e, In e l <-> ((1 <= (φ e) <= B)%Z /\ hsrc U V e = x).
+    forall e, In e l <-> ((1 <= (φ e) <= B)%Z /\ hsrc R e = x).
 
-Lemma fs_push : forall U V head nxt n B e a,
-  FSinv U V head nxt n B -> (φ e) = (B + 1)%Z -> (0 <= B)%Z -> hsrc U V e = a -> (toN a < n)%N ->
+Lemma fs_push : forall R head nxt n B e a,
+  FSinv R head nxt n B -> (φ e) = (B + 1)%Z -> (0 <= B)%Z -> hsrc R e = a -> (toN a < n)%N ->
   ((φ e) < (φ (PArray.length nxt)))%Z -> (Z.of_N n <= (φ (PArray.length head)))%Z ->
-  FSinv U V (head.[a <- e]) (nxt.[e <- head.[a]]) n (B + 1).
+  FSinv R (head.[a <- e]) (nxt.[e <- head.[a]]) n (B + 1).
 Proof.
-  intros U V head nxt n B e a HF He HB Hs Ha Bn Bh x Hx.
+  intros R head nxt n B e a HF He HB Hs Ha Bn Bh x Hx.
   destruct (HF x Hx) as (l & Hc & Hm).
   assert (Hle : forall i, In i l -> ((φ i) <= B)%Z) by (intros i Hi; apply Hm in Hi; lia).
   assert (Fr : forall i, In i l -> (nxt.[e <- head.[a]]).[i] = nxt.[i]).
@@ -2878,41 +2968,41 @@ Proof.
         exfalso. assert (e' = e) by (apply to_Z_inj; lia). subst e'. congruence.
 Qed.
 
-Lemma build_eq : forall U V head nxt j m H, build U V head nxt j m H =
+Lemma build_eq : forall R head nxt j m H, build R head nxt j m H =
   match bdec (j <? m) with
   | left Hj =>
-      let a := U.[j] in
-      let b := V.[j] in
+      let a := (fst (fst R.[j])) in
+      let b := (snd (fst R.[j])) in
       let e1 := 2 * j + 1 in
       let e2 := 2 * j + 2 in
       let nxt1 := nxt.[e1 <- head.[a]] in
       let head1 := head.[a <- e1] in
       let nxt2 := nxt1.[e2 <- head1.[b]] in
       let head2 := head1.[b <- e2] in
-      build U V head2 nxt2 (j + 1) m (Acc_inv H (dec_step m j Hj))
+      build R head2 nxt2 (j + 1) m (Acc_inv H (dec_step m j Hj))
   | right _ => (head, nxt)
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma build_spec : forall (U V : array int) (n : N) (m : int) z j (H : Acc (Zwf 0) (gap m j)) head nxt,
+Lemma build_spec : forall (R : array (uint * uint * uint)) (n : N) (m : int) z j (H : Acc (Zwf 0) (gap m j)) head nxt,
   gap m j = z -> ((φ m) <= 10000)%Z -> ((φ j) <= (φ m))%Z ->
-  (forall k : int, ((φ k) < (φ m))%Z -> (toN U.[k] < n /\ toN V.[k] < n)%N) ->
+  (forall k : int, ((φ k) < (φ m))%Z -> (toN (fst (fst R.[k])) < n /\ toN (snd (fst R.[k])) < n)%N) ->
   PArray.length nxt = 2 * m + 1 -> (Z.of_N n <= (φ (PArray.length head)))%Z ->
-  FSinv U V head nxt n (2 * (φ j))%Z ->
-  FSinv U V (fst (build U V head nxt j m H)) (snd (build U V head nxt j m H)) n (2 * (φ m))%Z.
+  FSinv R head nxt n (2 * (φ j))%Z ->
+  FSinv R (fst (build R head nxt j m H)) (snd (build R head nxt j m H)) n (2 * (φ m))%Z.
 Proof.
-  intros U V n m z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
+  intros R n m z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros j H head nxt Hz Hm Hj Hends Ln Lh HF.
   rewrite build_eq. destruct (bdec (j <? m)) as [Hjm|Hjm].
   - pose proof Hjm as Hjm'. rewrite ltb_spec in Hjm'. cbv zeta.
     destruct (he_idx j ltac:(lia)) as (M1 & D1 & M2 & D2 & P1 & P2).
     destruct (Hends j Hjm') as [Hu Hv].
     assert (Ln' : (φ (PArray.length nxt)) = (2 * (φ m) + 1)%Z) by (rewrite Ln; pose proof (to_Z_bounded m); sia).
-    assert (S1 : hsrc U V (2 * j + 1) = U.[j]) by (unfold hsrc; rewrite M1, D1; reflexivity).
-    assert (S2 : hsrc U V (2 * j + 2) = V.[j]) by (unfold hsrc; rewrite M2, D2; reflexivity).
-    pose proof (fs_push U V head nxt n (2 * (φ j))%Z (2 * j + 1) U.[j] HF ltac:(rewrite P1; lia)
+    assert (S1 : hsrc R (2 * j + 1) = (fst (fst R.[j]))) by (unfold hsrc; rewrite M1, D1; reflexivity).
+    assert (S2 : hsrc R (2 * j + 2) = (snd (fst R.[j]))) by (unfold hsrc; rewrite M2, D2; reflexivity).
+    pose proof (fs_push R head nxt n (2 * (φ j))%Z (2 * j + 1) (fst (fst R.[j])) HF ltac:(rewrite P1; lia)
                   ltac:(pose proof (to_Z_bounded j); lia) S1 Hu ltac:(rewrite P1, Ln'; lia) Lh) as HF1.
-    pose proof (fs_push U V _ _ n (2 * (φ j) + 1)%Z (2 * j + 2) V.[j] HF1 ltac:(rewrite P2; lia)
+    pose proof (fs_push R _ _ n (2 * (φ j) + 1)%Z (2 * j + 2) (snd (fst R.[j])) HF1 ltac:(rewrite P2; lia)
                   ltac:(pose proof (to_Z_bounded j); lia) S2 Hv
                   ltac:(rewrite lset, P2, Ln'; lia) ltac:(rewrite lset; exact Lh)) as HF2.
     assert (Hj1 : (φ (j + 1)) = ((φ j) + 1)%Z) by sia.
@@ -2945,22 +3035,22 @@ Proof.
     left. sx. split; reflexivity.
 Qed.
 
-Lemma query_correct : forall (n : N) (p u v d : list N) (P U V Dl head nxt : array int)
+Lemma query_correct : forall (n : N) (p u v d : list N) (P : array int) (R : array (uint * uint * uint)) (head nxt : array int)
     (ni capi si gi : int),
   toN ni = n -> (n <= 1000)%N -> (len u <= 10000)%N -> len v = len u -> len d = len u ->
   (forall j, (j < len u)%N -> (Prelude.get u j < n /\ Prelude.get v j < n)%N) ->
   (forall x, (x < n)%N -> (Prelude.get p x <= 100)%N) ->
   (toN capi <= 100)%N -> (toN si < n)%N -> (toN gi < n)%N ->
   (forall x : int, (toN x < n)%N -> toN P.[x] = Prelude.get p (toN x)) ->
-  (forall j : int, (toN j < len u)%N -> toN U.[j] = Prelude.get u (toN j)) ->
-  (forall j : int, (toN j < len u)%N -> toN V.[j] = Prelude.get v (toN j)) ->
-  (forall j : int, (toN j < len u)%N -> toN Dl.[j] = Prelude.get d (toN j)) ->
+  (forall j : int, (toN j < len u)%N -> toN (fst (fst R.[j])) = Prelude.get u (toN j)) ->
+  (forall j : int, (toN j < len u)%N -> toN (snd (fst R.[j])) = Prelude.get v (toN j)) ->
+  (forall j : int, (toN j < len u)%N -> toN (snd R.[j]) = Prelude.get d (toN j)) ->
   (forall x : int, (toN x < n)%N -> exists l, hchain nxt head.[x] l /\
-     forall e, In e l <-> ((1 <= (φ e) <= 2 * Z.of_N (len u))%Z /\ hsrc U V e = x)) ->
-  answer p u v d (toN capi) (toN si) (toN gi)
-    (option_map toN (query ni P U V Dl head nxt capi si gi)).
+     forall e, In e l <-> ((1 <= (φ e) <= 2 * Z.of_N (len u))%Z /\ hsrc R e = x)) ->
+  column_answer p u v d (toN capi) (toN si) (toN gi)
+    (option_map toN (query ni P R head nxt capi si gi)).
 Proof.
-  intros n p u v d P U V Dl head nxt ni capi si gi Hni Hn Hm Hlv Hld Hends Hp Hcap Hs Hg HP HU HV HD HFS.
+  intros n p u v d P R head nxt ni capi si gi Hni Hn Hm Hlv Hld Hends Hp Hcap Hs Hg HP HU HV HD HFS.
   set (cap := toN capi) in *.
   assert (TC : toN (capi + 1) = (cap + 1)%N).
   { unfold cap, toN in *. rewrite add_spec. change (φ 1) with 1%Z. pose proof (to_Z_bounded capi).
@@ -3006,12 +3096,12 @@ Proof.
     - intros x _. unfold kN. rewrite K0. cbn. lia.
     - intros x []. }
   pose proof (dijk_spec n p u v d cap (toN gi) (toN si) Hends Hp Hcap Hn Hm Hlv Hld Hs Hg
-                P U V Dl head nxt capi Ci Ni gi srci eq_refl eq_refl TN eq_refl TS HP HU HV HD HFS
+                P R head nxt capi Ci Ni gi srci eq_refl eq_refl TN eq_refl TS HP HU HV HD HFS
                 _ Ni (Zwf_well_founded 0 (φ Ni)) (fh_insert h0 srci 0, (PArray.make Ni 0).[srci <- 1])
-                [] [srci] srci eq_refl HD0 ltac:(cbn; lia)) as R.
+                [] [srci] srci eq_refl HD0 ltac:(cbn; lia)) as Result.
   apply (answer_of_paths n p u v d cap (toN gi) Hends (toN si) _ Hs).
-  destruct (dijk P U V Dl head nxt Ci capi gi _ Ni _) as [k|]; unfold Rel in R; cbn [option_map];
-    rewrite TS in R; exact R.
+  destruct (dijk P R head nxt Ci capi gi _ Ni _) as [k|]; unfold Rel in Result; cbn [option_map];
+    rewrite TS in Result; exact Result.
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -3059,25 +3149,25 @@ Proof.
   symmetry. rewrite leb_spec. change (φ max_length) with 4194303%Z. exact H.
 Qed.
 
-Lemma qloop_eq : forall n P U V Dl head nxt Cs Ss Es out i q H,
-  qloop n P U V Dl head nxt Cs Ss Es out i q H =
+Lemma qloop_eq : forall n P R head nxt Cs Ss Es out i q H,
+  qloop n P R head nxt Cs Ss Es out i q H =
   match bdec (i <? q) with
   | left Hi =>
-      qloop n P U V Dl head nxt Cs Ss Es
-        out.[i <- query n P U V Dl head nxt Cs.[i] Ss.[i] Es.[i]] (i + 1) q
+      qloop n P R head nxt Cs Ss Es
+        out.[i <- query n P R head nxt Cs.[i] Ss.[i] Es.[i]] (i + 1) q
         (Acc_inv H (dec_step q i Hi))
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma qloop_spec : forall n P U V Dl head nxt Cs Ss Es q z i out H,
+Lemma qloop_spec : forall n P R head nxt Cs Ss Es q z i out H,
   gap q i = z -> PArray.length out = q -> ((φ i) <= (φ q))%Z ->
-  (forall k, ((φ k) < (φ i))%Z -> out.[k] = query n P U V Dl head nxt Cs.[k] Ss.[k] Es.[k]) ->
-  PArray.length (qloop n P U V Dl head nxt Cs Ss Es out i q H) = q /\
+  (forall k, ((φ k) < (φ i))%Z -> out.[k] = query n P R head nxt Cs.[k] Ss.[k] Es.[k]) ->
+  PArray.length (qloop n P R head nxt Cs Ss Es out i q H) = q /\
   forall k, ((φ k) < (φ q))%Z ->
-    (qloop n P U V Dl head nxt Cs Ss Es out i q H).[k] = query n P U V Dl head nxt Cs.[k] Ss.[k] Es.[k].
+    (qloop n P R head nxt Cs Ss Es out i q H).[k] = query n P R head nxt Cs.[k] Ss.[k] Es.[k].
 Proof.
-  intros n P U V Dl head nxt Cs Ss Es q z.
+  intros n P R head nxt Cs Ss Es q z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i out H Hz Hl Hi Hc. rewrite qloop_eq. destruct (bdec (i <? q)) as [Hq|Hq].
   - pose proof Hq as Hq'. rewrite ltb_spec in Hq'.
@@ -3112,26 +3202,109 @@ Proof.
   apply nth_In. lia.
 Qed.
 
-Lemma fulltank_impl_correct : forall (n : N) (p u v d c s e : list N)
-    (xn : uint) (xp xu xv xd xc xs xe : array uint),
-  valid_input n p u v d c s e ->
-  repr xn n -> repr xp p -> repr xu u -> repr xv v -> repr xd d ->
-  repr xc c -> repr xs s -> repr xe e ->
-  exists o : list (option N),
-    repr (fulltank_impl xn xp xu xv xd xc xs xe) o /\ fulltank_spec n p u v d c s e o.
+Lemma road_field (xr : array (uint * uint * uint)) (roads : list road_record)
+    (f : road_record -> N) (g : uint * uint * uint -> uint) :
+  repr xr roads -> (forall r m, repr r m -> repr (g r) (f m)) ->
+  forall i, (toN i < len roads)%N -> toN (g xr.[i]) = Prelude.get (map f roads) (toN i).
 Proof.
-  intros n p u v d c s e xn xp xu xv xd xc xs xe Hv Rn Rp Ru Rv Rd Rc Rs Re.
-  destruct Hv as [Vn Vpl Vp Vm Vvl Vdl Vu Vv Vd Vq Vsl Vel Vc Vs Ve].
+  intros [_ Hc] F i Hi. unfold len in Hi.
+  destruct (Hc (N.to_nat (toN i)) ltac:(lia)) as (m & Hm & Hr).
+  assert (Ei : of_nat (N.to_nat (toN i)) = i).
+  { apply to_Z_inj. rewrite of_Z_spec. unfold toN. pose proof (to_Z_bounded i).
+    rewrite Z.mod_small; rewrite ?wB_val; lia. }
+  rewrite Ei in Hr. pose proof (F _ _ Hr) as E.
+  change (toN (g xr.[i]) = f m) in E. rewrite E.
+  unfold Prelude.get. symmetry. apply nth_error_nth.
+  rewrite nth_error_map, Hm. reflexivity.
+Qed.
+
+Definition fulltank : uint -> array uint -> array (uint * uint * uint) ->
+  array uint -> array uint -> array uint -> array (option uint) := fulltank_impl.
+
+Local Open Scope N_scope.
+Lemma road_at roads j u v w : nth_error roads (N.to_nat j) = Some (u,v,w) ->
+  Prelude.get (road_starts roads) j = u /\ Prelude.get (road_ends_list roads) j = v /\ Prelude.get (road_lengths roads) j = w.
+Proof.
+  intros E. unfold Prelude.get, road_starts, road_ends_list, road_lengths. repeat split; eapply nth_error_nth;
+    rewrite nth_error_map; setoid_rewrite E; reflexivity.
+Qed.
+Lemma road_count roads : len (road_starts roads) = len roads.
+Proof. unfold len, road_starts. now rewrite length_map. Qed.
+Lemma road_fields roads u v w : column_road (road_starts roads) (road_ends_list roads) (road_lengths roads) u v w <-> road roads u v w.
+Proof.
+  unfold column_road, road. rewrite road_count. split.
+  - intros (k & K & D & W).
+    destruct (nth_error roads (N.to_nat k)) as [[[a b] d]|] eqn:E.
+    + destruct (road_at roads k a b d E) as (A & B & C).
+      rewrite A, B in D. rewrite C in W. destruct D as [(-> & ->)|(-> & ->)]; subst d;
+        [left|right]; exact (nth_error_In _ _ E).
+    + exfalso. apply nth_error_None in E. apply (proj2 (Nat.nlt_ge _ _) E).
+      apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id. exact (proj1 (N2Z.inj_lt _ _) K).
+  - assert (F : forall a b, In (a,b,w) roads -> exists k, k < len roads /\
+      Prelude.get (road_lengths roads) k = w /\ Prelude.get (road_starts roads) k = a /\ Prelude.get (road_ends_list roads) k = b).
+    { intros a b I. apply In_nth_error in I as (j & E). exists (N.of_nat j). split.
+      - unfold len. apply (proj2 (N2Z.inj_lt _ _)). rewrite !nat_N_Z. apply Nat2Z.inj_lt.
+        apply nth_error_Some. intro O. discriminate (eq_trans (eq_sym E) O).
+      - destruct (road_at roads (N.of_nat j) a b w ltac:(now rewrite Nat2N.id)) as (A & B & C). auto. }
+    intros [I|I]; destruct (F _ _ I) as (k & K & W & A & B); exists k; auto.
+Qed.
+Lemma trip_fields p roads cap goal u fuel cost :
+  column_trip p (road_starts roads) (road_ends_list roads) (road_lengths roads) cap goal u fuel cost <-> trip p roads cap goal u fuel cost.
+Proof.
+  split; intro H; induction H as [f|a f b v d k C E D T IH].
+  - constructor.
+  - apply (trip_drive p roads cap goal a f b v d k C (proj1 (road_fields roads a v d) E) D IH).
+  - constructor.
+  - apply (column_trip_drive p _ _ _ cap goal a f b v d k C (proj2 (road_fields roads a v d) E) D IH).
+Qed.
+Lemma answer_fields p roads cap u v o : column_answer p (road_starts roads) (road_ends_list roads) (road_lengths roads) cap u v o -> answer p roads cap u v o.
+Proof.
+  destruct o; unfold column_answer, answer, column_cheapest, cheapest; setoid_rewrite trip_fields; exact (fun H => H).
+Qed.
+Local Close Scope N_scope.
+
+Lemma fulltank_correct : forall (n : N) (p : list N) (roads : list road_record) (c s e : list N)
+    (xn : uint) (xp : array uint) (xr : array (uint * uint * uint)) (xc xs xe : array uint),
+  valid_input n p roads c s e ->
+  repr xn n -> repr xp p -> repr xr roads -> repr xc c -> repr xs s -> repr xe e ->
+  exists o : list (option N),
+    repr (fulltank xn xp xr xc xs xe) o /\ fulltank_spec n p roads c s e o.
+Proof.
+  intros n p roads c s e xn xp xr xc xs xe Hv Rn Rp Rr Rc Rs Re.
+  destruct Hv as [Vn Vpl Vp Vm0 Roads Vq Vsl Vel Vc Vs Ve].
+  unfold fulltank_spec, fulltank.
+  set (u := road_starts roads) in *. set (v := road_ends_list roads) in *.
+  set (d := road_lengths roads) in *.
+  assert (Vm : (len u <= 10000)%N) by (unfold len, u, road_starts; now rewrite length_map).
+  assert (Vvl : len v = len u) by (unfold len, v, u, road_ends_list, road_starts; now rewrite !length_map).
+  assert (Vdl : len d = len u) by (unfold len, d, u, road_lengths, road_starts; now rewrite !length_map).
+  assert (Vu : Forall (fun city => (city < n)%N) u).
+  { unfold u, road_starts. rewrite Forall_map. eapply Forall_impl; [|exact Roads].
+    intros [[a b] w] H. exact (proj1 H). }
+  assert (Vv : Forall (fun city => (city < n)%N) v).
+  { unfold v, road_ends_list. rewrite Forall_map. eapply Forall_impl; [|exact Roads].
+    intros [[a b] w] H. exact (proj1 (proj2 H)). }
   assert (Tn : toN xn = n) by exact Rn.
-  pose proof (repr_len_u _ _ Ru) as Lu. pose proof (repr_len_u _ _ Rc) as Lc.
+  assert (L : len u = len roads) by (unfold len, u, road_starts; rewrite length_map; reflexivity).
+  assert (Lu : toN (PArray.length xr) = len u).
+  { pose proof (eq_sym (proj1 Rr)) as E.
+    change (φ (PArray.length xr) = Z.of_nat (List.length roads)) in E.
+    rewrite L. unfold toN, len. rewrite E. lia. }
+  pose proof (repr_len_u _ _ Rc) as Lc.
   assert (HP : forall x : int, (toN x < n)%N -> toN xp.[x] = Prelude.get p (toN x))
     by (intros x Hx; apply (repr_get_u xp p Rp); rewrite Vpl; exact Hx).
-  assert (HU : forall j : int, (toN j < len u)%N -> toN xu.[j] = Prelude.get u (toN j))
-    by (intros j Hj; apply (repr_get_u xu u Ru); exact Hj).
-  assert (HV : forall j : int, (toN j < len u)%N -> toN xv.[j] = Prelude.get v (toN j))
-    by (intros j Hj; apply (repr_get_u xv v Rv); rewrite Vvl; exact Hj).
-  assert (HD : forall j : int, (toN j < len u)%N -> toN xd.[j] = Prelude.get d (toN j))
-    by (intros j Hj; apply (repr_get_u xd d Rd); rewrite Vdl; exact Hj).
+  assert (HU : forall j : int, (toN j < len u)%N -> toN (fst (fst xr.[j])) = Prelude.get u (toN j)).
+  { intros j Hj. apply (road_field xr roads (fun r => fst (fst r)) (fun r => fst (fst r)) Rr).
+    - intros r m E. exact (proj1 (proj1 E)).
+    - rewrite <- L. exact Hj. }
+  assert (HV : forall j : int, (toN j < len u)%N -> toN (snd (fst xr.[j])) = Prelude.get v (toN j)).
+  { intros j Hj. apply (road_field xr roads (fun r => snd (fst r)) (fun r => snd (fst r)) Rr).
+    - intros r m E. exact (proj2 (proj1 E)).
+    - rewrite <- L. exact Hj. }
+  assert (HD : forall j : int, (toN j < len u)%N -> toN (snd xr.[j]) = Prelude.get d (toN j)).
+  { intros j Hj. apply (road_field xr roads snd snd Rr).
+    - intros r m E. exact (proj2 E).
+    - rewrite <- L. exact Hj. }
   assert (HC : forall j : int, (toN j < len c)%N -> toN xc.[j] = Prelude.get c (toN j))
     by (intros j Hj; apply (repr_get_u xc c Rc); exact Hj).
   assert (HS : forall j : int, (toN j < len c)%N -> toN xs.[j] = Prelude.get s (toN j))
@@ -3145,39 +3318,39 @@ Proof.
   { intros x Hx. pose proof (Forall_get (fun x => 1 <= x <= 100)%N p x Vp ltac:(rewrite Vpl; exact Hx)) as F.
     cbv beta in F. lia. }
   assert (Bn : ((φ xn) <= 1000)%Z) by (rewrite <- toN_Z, Tn; lia).
-  assert (Bm : ((φ (PArray.length xu)) <= 10000)%Z) by (rewrite <- toN_Z, Lu; lia).
+  assert (Bm : ((φ (PArray.length xr)) <= 10000)%Z) by (rewrite <- toN_Z, Lu; lia).
   unfold fulltank_impl. cbv zeta.
-  set (m := PArray.length xu) in *.
+  set (m := PArray.length xr) in *.
   assert (Lnxt : PArray.length (PArray.make (2 * m + 1) 0) = 2 * m + 1).
   { apply lmake. pose proof (to_Z_bounded m). sia. }
   assert (Lhd : (Z.of_N n <= (φ (PArray.length (PArray.make xn 0%uint63))))%Z).
   { assert (E : PArray.length (PArray.make xn 0) = xn) by (exact (lmake xn 0 ltac:(lia))).
     rewrite E. rewrite <- Tn, toN_Z. lia. }
-  assert (Hends' : forall k : int, ((φ k) < (φ m))%Z -> (toN xu.[k] < n /\ toN xv.[k] < n)%N).
+  assert (Hends' : forall k : int, ((φ k) < (φ m))%Z -> (toN (fst (fst xr.[k])) < n /\ toN (snd (fst xr.[k])) < n)%N).
   { intros k Hk. assert (Hk' : (toN k < len u)%N) by (rewrite <- Lu; unfold toN; lia).
     rewrite HU, HV by exact Hk'. apply Hends; exact Hk'. }
-  pose proof (build_spec xu xv n m _ 0 (Zwf_well_founded 0 (gap m 0)) (PArray.make xn 0)
+  pose proof (build_spec xr n m _ 0 (Zwf_well_founded 0 (gap m 0)) (PArray.make xn 0)
                 (PArray.make (2 * m + 1) 0) eq_refl Bm ltac:(change (φ 0) with 0%Z; apply to_Z_bounded)
                 Hends'
                 Lnxt Lhd
                 ltac:(intros x _; exists []; split; [apply gmake|];
                       intros e'; split; [intros []|]; change (φ 0) with 0%Z; lia)) as HF.
-  set (bld := build xu xv (PArray.make xn 0) (PArray.make (2 * m + 1) 0) 0 m _) in *.
+  set (bld := build xr (PArray.make xn 0) (PArray.make (2 * m + 1) 0) 0 m _) in *.
   assert (HFS : forall x : int, (toN x < n)%N -> exists l, hchain (snd bld) (fst bld).[x] l /\
-     forall e', In e' l <-> ((1 <= (φ e') <= 2 * Z.of_N (len u))%Z /\ hsrc xu xv e' = x)).
+     forall e', In e' l <-> ((1 <= (φ e') <= 2 * Z.of_N (len u))%Z /\ hsrc xr e' = x)).
   { intros x Hx. rewrite <- Lu, toN_Z. exact (HF x Hx). }
   set (q := PArray.length xc) in *.
-  destruct (qloop_spec xn xp xu xv xd (fst bld) (snd bld) xc xs xe q _ 0 (PArray.make q None)
+  destruct (qloop_spec xn xp xr (fst bld) (snd bld) xc xs xe q _ 0 (PArray.make q None)
               (Zwf_well_founded 0 (gap q 0)) eq_refl ltac:(apply lmakeO; unfold q; exact (lbound xc))
               ltac:(change (φ 0) with 0%Z; apply to_Z_bounded)
               ltac:(intros k Hk; change (φ 0) with 0%Z in Hk; pose proof (to_Z_bounded k); lia))
     as [Lr Hr].
-  set (r := qloop xn xp xu xv xd (fst bld) (snd bld) xc xs xe (PArray.make q None) 0 q _) in *.
+  set (r := qloop xn xp xr (fst bld) (snd bld) xc xs xe (PArray.make q None) 0 q _) in *.
   exists (map (fun k => option_map toN r.[of_nat k]) (seq 0 (Z.to_nat (φ (PArray.length r))))).
   split; [apply repr_out|].
   split.
   - unfold len in Lc |- *. rewrite length_map, length_seq, Lr. rewrite <- Lc. unfold toN. lia.
-  - intros i Hi.
+  - intros i Hi. apply answer_fields.
     assert (Hi' : (N.to_nat i < Z.to_nat (φ (PArray.length r)))%nat) by (rewrite Lr, <- toN_Z, Lc in *; unfold len in *; lia).
     erewrite nth_error_nth; [|rewrite nth_error_map, nth_error_seq;
       destruct (Nat.ltb_spec (N.to_nat i) (Z.to_nat (φ (PArray.length r)))); [reflexivity | lia]].
@@ -3196,25 +3369,6 @@ Proof.
       by (rewrite (HS k Hk'); apply (Forall_get (fun x => x < n)%N s _ Vs); rewrite Vsl; exact Hk').
     assert (Be : (toN xe.[k] < n)%N)
       by (rewrite (HE k Hk'); apply (Forall_get (fun x => x < n)%N e _ Ve); rewrite Vel; exact Hk').
-    apply (query_correct n p u v d xp xu xv xd (fst bld) (snd bld) xn xc.[k] xs.[k] xe.[k]
+    apply (query_correct n p u v d xp xr (fst bld) (snd bld) xn xc.[k] xs.[k] xe.[k]
              Tn ltac:(lia) Vm Vvl Vdl Hends Hp100 ltac:(lia) Bs Be HP HU HV HD HFS).
 Qed.
-
-(* ------------------------------------------------------------------ *)
-(* The spec's items, at top level                                      *)
-(* ------------------------------------------------------------------ *)
-
-Definition fulltank : uint -> array uint -> array uint -> array uint ->
-  array uint -> array uint -> array uint -> array uint ->
-  array (option uint) := fulltank_impl.
-
-Definition fulltank_correct :
-  forall (n : N) (p u v d c s e : list N)
-         (xn : uint) (xp xu xv xd xc xs xe : array uint),
-  valid_input n p u v d c s e ->
-  repr xn n -> repr xp p -> repr xu u -> repr xv v -> repr xd d ->
-  repr xc c -> repr xs s -> repr xe e ->
-  exists o : list (option N),
-    repr (fulltank xn xp xu xv xd xc xs xe) o /\
-    fulltank_spec n p u v d c s e o
-  := fulltank_impl_correct.

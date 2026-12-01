@@ -33,6 +33,8 @@ pub type uint = Int63;
 
 pub type sint = Int63;
 
+pub type edge_array = Array<((Int63, Int63), Int63)>;
+
 // Rocq: Allpairspath.allpairspath_implem.INF
 pub fn INF() -> Int63 {
   int63!(1073741824)
@@ -77,15 +79,38 @@ pub fn for_loop<S: Clone + 'static>(f: Rc<dyn Fn(Int63, S) -> S>, lo: Int63, hi:
   for_acc_1::<S>(f, hi, lo, s)
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Allpairspath.allpairspath_implem.source_at
+// Variant: uncurried
+pub fn source_at_owned(xe: Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let xe_ref = &xe;
+  let tmp = xe_ref.get_cloned(i);
+  std::mem::drop(xe);
+  fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp))
+}
+
+// Rocq: Allpairspath.allpairspath_implem.source_at
+// Variant: borrowed, uncurried
+pub fn source_at(xe: &Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let i_1 = i;
+  fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(xe.get_cloned(i_1)))
+}
+
 // Rocq: Allpairspath.allpairspath_implem.adj_step
 // Variant: borrowed, uncurried
-pub fn adj_step(us: &Array<Int63>, k: Int63, st: (Array<Int63>, Array<Int63>)) -> (Array<Int63>, Array<Int63>) {
+pub fn adj_step(xe: &Array<((Int63, Int63), Int63)>, k: Int63, st: (Array<Int63>, Array<Int63>)) -> (Array<Int63>, Array<Int63>) {
   let k_1 = k;
   let st_1 = st;
   match st_1 {
     (v6, v8) => {
       let nx = &v6;
-      let a_1 = us.get_cloned(k_1);
+      let a_1 = source_at(xe, k_1);
       let old = nx.get_cloned(a_1);
       let nx_ = v8.set(k_1, old);
       let hd_ = v6.set(a_1, k_1 + int63!(1));
@@ -96,11 +121,11 @@ pub fn adj_step(us: &Array<Int63>, k: Int63, st: (Array<Int63>, Array<Int63>)) -
 
 // Rocq: Allpairspath.allpairspath_implem.build_adj
 // Variant: uncurried
-pub fn build_adj(n: Int63, m: Int63, us: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+pub fn build_adj(n: Int63, m: Int63, xe: Array<((Int63, Int63), Int63)>) -> (Array<Int63>, Array<Int63>) {
   let callback: Rc<dyn Fn(Int63, (Array<Int63>, Array<Int63>)) -> (Array<Int63>, Array<Int63>)> = Rc::new({
     move |v9: Int63, v10: (Array<Int63>, Array<Int63>)| -> (Array<Int63>, Array<Int63>) {
-      let us = &us;
-      let tmp = adj_step(us, v9, v10);
+      let xe = &xe;
+      let tmp = adj_step(xe, v9, v10);
       tmp
     }
   });
@@ -188,16 +213,39 @@ pub fn chain_fold<S: Clone + 'static>(nx: Array<Int63>, f: Rc<dyn Fn(Int63, S) -
   chain_acc_1::<S>(nx, f, cur, s)
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
+// Rocq: Allpairspath.allpairspath_implem.target_at
+// Variant: uncurried
+pub fn target_at_owned(xe: Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let xe_ref = &xe;
+  let tmp = xe_ref.get_cloned(i);
+  std::mem::drop(xe);
+  snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp))
+}
+
+// Rocq: Allpairspath.allpairspath_implem.target_at
+// Variant: borrowed, uncurried
+pub fn target_at(xe: &Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let i_1 = i;
+  snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(xe.get_cloned(i_1)))
+}
+
 // Rocq: Allpairspath.allpairspath_implem.bfs_visit
 // Variant: borrowed, uncurried
-pub fn bfs_visit(vs: &Array<Int63>, e: Int63, st: ((Array<bool>, Array<Int63>), Int63)) -> ((Array<bool>, Array<Int63>), Int63) {
+pub fn bfs_visit(xe: &Array<((Int63, Int63), Int63)>, e: Int63, st: ((Array<bool>, Array<Int63>), Int63)) -> ((Array<bool>, Array<Int63>), Int63) {
   let e_1 = e;
   let st_1 = st;
   match &st_1 {
     (tl, p) => {
       match tl {
         (q, mark) => {
-          let b_1 = vs.get_cloned(e_1);
+          let b_1 = target_at(xe, e_1);
           if q.get_cloned(b_1) {
             st_1
           } else {
@@ -218,13 +266,13 @@ pub fn bfs_visit(vs: &Array<Int63>, e: Int63, st: ((Array<bool>, Array<Int63>), 
 
 // Rocq: Allpairspath.allpairspath_implem.bfs_acc
 // Variant: uncurried
-pub fn bfs_acc_1(hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, cap: Int63, h: Int63, st: ((Array<bool>, Array<Int63>), Int63)) -> Array<bool> {
-  bfs_acc(hd, nx, vs, cap, h, st, ())
+pub fn bfs_acc_1(hd: Array<Int63>, nx: Array<Int63>, xe: Array<((Int63, Int63), Int63)>, cap: Int63, h: Int63, st: ((Array<bool>, Array<Int63>), Int63)) -> Array<bool> {
+  bfs_acc(hd, nx, xe, cap, h, st, ())
 }
 
 // Rocq: Allpairspath.allpairspath_implem.bfs_acc (local: bfs_acc)
 // Variant: uncurried, lifted
-pub fn bfs_acc(hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, cap: Int63, h: Int63, st: ((Array<bool>, Array<Int63>), Int63), _H: ()) -> Array<bool> {
+pub fn bfs_acc(hd: Array<Int63>, nx: Array<Int63>, xe: Array<((Int63, Int63), Int63)>, cap: Int63, h: Int63, st: ((Array<bool>, Array<Int63>), Int63), _H: ()) -> Array<bool> {
   match &st {
     (tl, p) => {
       match tl {
@@ -234,22 +282,22 @@ pub fn bfs_acc(hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, cap: Int63,
             sumbool::left => {
               let x = mark.get_cloned(h);
               let tmp_1 = h + int63!(1);
-              let vs_clone = Clone::clone(&vs);
+              let xe_clone = Clone::clone(&xe);
               let callback: Rc<dyn Fn(Int63, ((Array<bool>, Array<Int63>), Int63)) -> ((Array<bool>, Array<Int63>), Int63)> = Rc::new({
                 move |v59: Int63, v60: ((Array<bool>, Array<Int63>), Int63)| -> ((Array<bool>, Array<Int63>), Int63) {
-                  let vs = &vs_clone;
-                  let tmp_2 = bfs_visit(vs, v59, v60);
+                  let xe = &xe_clone;
+                  let tmp_2 = bfs_visit(xe, v59, v60);
                   tmp_2
                 }
               });
               let tmp_3 = hd.get_cloned(x);
               let nx_clone = Clone::clone(&nx);
-              bfs_acc(hd, nx, vs, cap, tmp_1, chain_fold::<((Array<bool>, Array<Int63>), Int63)>(nx_clone, callback, tmp_3, st), ())
+              bfs_acc(hd, nx, xe, cap, tmp_1, chain_fold::<((Array<bool>, Array<Int63>), Int63)>(nx_clone, callback, tmp_3, st), ())
             },
             sumbool::right => {
               std::mem::drop(hd);
               std::mem::drop(nx);
-              std::mem::drop(vs);
+              std::mem::drop(xe);
               let q_clone = Clone::clone(q);
               std::mem::drop(st);
               q_clone
@@ -263,7 +311,7 @@ pub fn bfs_acc(hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, cap: Int63,
 
 // Rocq: Allpairspath.allpairspath_implem.closure
 // Variant: uncurried
-pub fn closure(n: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, seed: Array<bool>) -> Array<bool> {
+pub fn closure(n: Int63, hd: Array<Int63>, nx: Array<Int63>, xe: Array<((Int63, Int63), Int63)>, seed: Array<bool>) -> Array<bool> {
   let callback: Rc<dyn Fn(Int63, ((Array<bool>, Array<Int63>), Int63)) -> ((Array<bool>, Array<Int63>), Int63)> = Rc::new({
     move |v11: Int63, v12: ((Array<bool>, Array<Int63>), Int63)| -> ((Array<bool>, Array<Int63>), Int63) {
       let seed = &seed;
@@ -274,7 +322,7 @@ pub fn closure(n: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, s
   let tmp_1 = Array::<bool>::make(n, false);
   let tmp_2 = Array::<Int63>::make(n, int63!(0));
   let st0 = for_loop::<((Array<bool>, Array<Int63>), Int63)>(callback, int63!(0), n, ((tmp_1, tmp_2), int63!(0)));
-  bfs_acc_1(hd, nx, vs, n, int63!(0), st0)
+  bfs_acc_1(hd, nx, xe, n, int63!(0), st0)
 }
 
 // Rocq: Allpairspath.allpairspath_implem.copy_step
@@ -288,9 +336,9 @@ pub fn copy_step(n: Int63, s: Int63, row: Array<bool>, v: Int63, r: Array<bool>)
 
 // Rocq: Allpairspath.allpairspath_implem.reach_row
 // Variant: uncurried
-pub fn reach_row(n: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, s: Int63, r: Array<bool>) -> Array<bool> {
+pub fn reach_row(n: Int63, hd: Array<Int63>, nx: Array<Int63>, xe: Array<((Int63, Int63), Int63)>, s: Int63, r: Array<bool>) -> Array<bool> {
   let tmp = Array::<bool>::make(n, false);
-  let row = closure(n, hd, nx, vs, tmp.set(s, true));
+  let row = closure(n, hd, nx, xe, tmp.set(s, true));
   let callback: Rc<dyn Fn(Int63, Array<bool>) -> Array<bool>> = Rc::new({
     let __anf_capture_42 = n;
     let __anf_capture_44 = s;
@@ -306,50 +354,59 @@ pub fn reach_row(n: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>,
 
 // Rocq: Allpairspath.allpairspath_implem.reach_matrix
 // Variant: uncurried
-pub fn reach_matrix(n: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>) -> Array<bool> {
+pub fn reach_matrix(n: Int63, hd: Array<Int63>, nx: Array<Int63>, xe: Array<((Int63, Int63), Int63)>) -> Array<bool> {
   let callback: Rc<dyn Fn(Int63, Array<bool>) -> Array<bool>> = Rc::new({
     let __anf_capture_14 = n;
     move |v22: Int63, v23: Array<bool>| -> Array<bool> {
       let tmp = Clone::clone(&__anf_capture_14);
       let hd_clone = Clone::clone(&hd);
       let nx_clone = Clone::clone(&nx);
-      let vs_clone = Clone::clone(&vs);
-      reach_row(tmp, hd_clone, nx_clone, vs_clone, v22, v23)
+      let xe_clone = Clone::clone(&xe);
+      reach_row(tmp, hd_clone, nx_clone, xe_clone, v22, v23)
     }
   });
   let tmp_1 = n * n;
   for_loop::<Array<bool>>(callback, int63!(0), n, Array::<bool>::make(tmp_1, false))
 }
 
+// Rocq: Allpairspath.allpairspath_implem.weight_at
+// Variant: uncurried
+pub fn weight_at_owned(xe: Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let xe_ref = &xe;
+  let tmp = xe_ref.get_cloned(i);
+  std::mem::drop(xe);
+  snd::<(Int63, Int63), Int63>(tmp)
+}
+
+// Rocq: Allpairspath.allpairspath_implem.weight_at
+// Variant: borrowed, uncurried
+pub fn weight_at(xe: &Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let i_1 = i;
+  snd::<(Int63, Int63), Int63>(xe.get_cloned(i_1))
+}
+
 // Rocq: Allpairspath.allpairspath_implem.bf_edge
 // Variant: uncurried
-pub fn bf_edge(us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, keep: Rc<dyn Fn(Int63) -> bool>, k: Int63, h: Array<Int63>) -> Array<Int63> {
+pub fn bf_edge(xe: Array<((Int63, Int63), Int63)>, keep: Rc<dyn Fn(Int63) -> bool>, k: Int63, h: Array<Int63>) -> Array<Int63> {
   let keep_ref: &Rc<dyn Fn(Int63) -> bool> = &keep;
   let tmp = keep_ref(k);
   if tmp {
-    let a_1 = us.get_cloned(k);
-    let b_1 = vs.get_cloned(k);
+    let xe_clone = Clone::clone(&xe);
+    let a_1 = source_at_owned(xe_clone, k);
+    let xe_clone_1 = Clone::clone(&xe);
+    let b_1 = target_at_owned(xe_clone_1, k);
     let tmp_1 = h.get_cloned(a_1);
-    let tmp_2 = ws.get_cloned(k);
-    let nb = tmp_1 + tmp_2;
-    let tmp_3 = h.get_cloned(b_1);
-    if nb.ltsb(tmp_3) {
-      std::mem::drop(us);
-      std::mem::drop(vs);
-      std::mem::drop(ws);
+    let nb = tmp_1 + weight_at_owned(xe, k);
+    let tmp_2 = h.get_cloned(b_1);
+    if nb.ltsb(tmp_2) {
       std::mem::drop(keep);
       h.set(b_1, nb)
     } else {
-      std::mem::drop(us);
-      std::mem::drop(vs);
-      std::mem::drop(ws);
       std::mem::drop(keep);
       h
     }
   } else {
-    std::mem::drop(us);
-    std::mem::drop(vs);
-    std::mem::drop(ws);
+    std::mem::drop(xe);
     std::mem::drop(keep);
     h
   }
@@ -357,14 +414,12 @@ pub fn bf_edge(us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, keep: Rc<dy
 
 // Rocq: Allpairspath.allpairspath_implem.bf_round
 // Variant: uncurried
-pub fn bf_round(m: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, keep: Rc<dyn Fn(Int63) -> bool>, _r: Int63, h: Array<Int63>) -> Array<Int63> {
+pub fn bf_round(m: Int63, xe: Array<((Int63, Int63), Int63)>, keep: Rc<dyn Fn(Int63) -> bool>, _r: Int63, h: Array<Int63>) -> Array<Int63> {
   let callback: Rc<dyn Fn(Int63, Array<Int63>) -> Array<Int63>> = Rc::new({
-    move |v25: Int63, v26: Array<Int63>| -> Array<Int63> {
-      let us_clone = Clone::clone(&us);
-      let vs_clone = Clone::clone(&vs);
-      let ws_clone = Clone::clone(&ws);
+    move |v15: Int63, v16: Array<Int63>| -> Array<Int63> {
+      let xe_clone = Clone::clone(&xe);
       let keep_clone: Rc<dyn Fn(Int63) -> bool> = Rc::clone(&keep);
-      bf_edge(us_clone, vs_clone, ws_clone, keep_clone, v25, v26)
+      bf_edge(xe_clone, keep_clone, v15, v16)
     }
   });
   for_loop::<Array<Int63>>(callback, int63!(0), m, h)
@@ -372,15 +427,13 @@ pub fn bf_round(m: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, 
 
 // Rocq: Allpairspath.allpairspath_implem.bf
 // Variant: uncurried
-pub fn bf(n: Int63, m: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, keep: Rc<dyn Fn(Int63) -> bool>) -> Array<Int63> {
+pub fn bf(n: Int63, m: Int63, xe: Array<((Int63, Int63), Int63)>, keep: Rc<dyn Fn(Int63) -> bool>) -> Array<Int63> {
   let callback: Rc<dyn Fn(Int63, Array<Int63>) -> Array<Int63>> = Rc::new({
-    move |v28: Int63, v29: Array<Int63>| -> Array<Int63> {
+    move |v18: Int63, v19: Array<Int63>| -> Array<Int63> {
       let m_clone = Clone::clone(&m);
-      let us_clone = Clone::clone(&us);
-      let vs_clone = Clone::clone(&vs);
-      let ws_clone = Clone::clone(&ws);
+      let xe_clone = Clone::clone(&xe);
       let keep_clone: Rc<dyn Fn(Int63) -> bool> = Rc::clone(&keep);
-      bf_round(m_clone, us_clone, vs_clone, ws_clone, keep_clone, v28, v29)
+      bf_round(m_clone, xe_clone, keep_clone, v18, v19)
     }
   });
   let tmp = Array::<Int63>::make(n, int63!(0));
@@ -389,28 +442,23 @@ pub fn bf(n: Int63, m: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int6
 
 // Rocq: Allpairspath.allpairspath_implem.bad_step
 // Variant: uncurried
-pub fn bad_step(n: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, R: Array<bool>, h: Array<Int63>, k: Int63, bad: Array<bool>) -> Array<bool> {
-  let a_1 = us.get_cloned(k);
-  let b_1 = vs.get_cloned(k);
+pub fn bad_step(n: Int63, xe: Array<((Int63, Int63), Int63)>, R: Array<bool>, h: Array<Int63>, k: Int63, bad: Array<bool>) -> Array<bool> {
+  let xe_clone = Clone::clone(&xe);
+  let a_1 = source_at_owned(xe_clone, k);
+  let xe_clone_1 = Clone::clone(&xe);
+  let b_1 = target_at_owned(xe_clone_1, k);
   let tmp = R.get_cloned(b_1 * n + a_1);
   let tmp_1 = h.get_cloned(a_1);
-  let tmp_2 = ws.get_cloned(k);
-  let tmp_3 = tmp_1 + tmp_2;
-  let tmp_4 = h.get_cloned(b_1);
-  let tmp_5 = tmp_3.ltsb(tmp_4);
-  if andb(tmp, tmp_5) {
-    std::mem::drop(us);
-    std::mem::drop(ws);
+  let tmp_2 = tmp_1 + weight_at_owned(xe, k);
+  let tmp_3 = h.get_cloned(b_1);
+  let tmp_4 = tmp_2.ltsb(tmp_3);
+  if andb(tmp, tmp_4) {
     std::mem::drop(h);
     std::mem::drop(R);
-    std::mem::drop(vs);
     bad.set(a_1, true)
   } else {
-    std::mem::drop(us);
-    std::mem::drop(ws);
     std::mem::drop(h);
     std::mem::drop(R);
-    std::mem::drop(vs);
     bad
   }
 }
@@ -533,7 +581,7 @@ pub fn hpush(t: Array<Int63>, s: Int63, x: Int63) -> Array<Int63> {
 
 // Rocq: Allpairspath.allpairspath_implem.relax
 // Variant: borrowed, uncurried
-pub fn relax(vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, done: &Array<bool>, p: &Array<Int63>, v: Int63, d: Int63, e: Int63, st: ((Array<Int63>, Array<Int63>), Int63)) -> ((Array<Int63>, Array<Int63>), Int63) {
+pub fn relax(xe: &Array<((Int63, Int63), Int63)>, bad: &Array<bool>, done: &Array<bool>, p: &Array<Int63>, v: Int63, d: Int63, e: Int63, st: ((Array<Int63>, Array<Int63>), Int63)) -> ((Array<Int63>, Array<Int63>), Int63) {
   let v_1 = v;
   let d_1 = d;
   let e_1 = e;
@@ -542,11 +590,11 @@ pub fn relax(vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, done: &Arr
     (sz, p0) => {
       match sz {
         (hp, D) => {
-          let b_1 = vs.get_cloned(e_1);
+          let b_1 = target_at(xe, e_1);
           let tmp = negb(bad.get_cloned(b_1));
           let tmp_1 = negb(done.get_cloned(b_1));
           if andb(tmp, tmp_1) {
-            let nd = d_1 + ws.get_cloned(e_1) + p.get_cloned(v_1) - p.get_cloned(b_1);
+            let nd = d_1 + weight_at(xe, e_1) + p.get_cloned(v_1) - p.get_cloned(b_1);
             let tmp_2 = hp.get_cloned(b_1);
             if nd < tmp_2 {
               let tmp_3 = Clone::clone(hp).set(b_1, nd);
@@ -571,57 +619,55 @@ pub fn relax(vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, done: &Arr
 
 // Rocq: Allpairspath.allpairspath_implem.dij_body
 // Variant: borrowed, uncurried
-pub fn dij_body(hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, p: &Array<Int63>, st: (((Array<Int63>, Array<bool>), Array<Int63>), Int63)) -> (((Array<Int63>, Array<bool>), Array<Int63>), Int63) {
+pub fn dij_body(hd: &Array<Int63>, nx: &Array<Int63>, xe: &Array<((Int63, Int63), Int63)>, bad: &Array<bool>, p: &Array<Int63>, st: (((Array<Int63>, Array<bool>), Array<Int63>), Int63)) -> (((Array<Int63>, Array<bool>), Array<Int63>), Int63) {
   let st_1 = st;
   match st_1 {
-    (v9, v11) => {
-      match v9 {
-        (v14, v16) => {
-          match v14 {
-            (v19, v21) => {
-              let D = &v21;
-              let tmp = hpop(v16, v11);
+    (v8, v10) => {
+      match v8 {
+        (v13, v15) => {
+          match v13 {
+            (v18, v20) => {
+              let D = &v20;
+              let tmp = hpop(v15, v10);
               match tmp {
-                (v31, v33) => {
-                  let sz1 = v11 - int63!(1);
-                  let v = v31 % int63!(256);
-                  let d = v31 / int63!(256);
+                (v30, v32) => {
+                  let sz1 = v10 - int63!(1);
+                  let v = v30 % int63!(256);
+                  let d = v30 / int63!(256);
                   let tmp_1 = D.get_cloned(v);
                   if tmp_1 {
-                    (((v19, v21), v33), sz1)
+                    (((v18, v20), v32), sz1)
                   } else {
-                    let done_ = v21.set(v, true);
-                    let D_ = v19.set(v, d);
+                    let done_ = v20.set(v, true);
+                    let D_ = v18.set(v, d);
                     let tmp_2 = bad;
                     if tmp_2.get_cloned(v) {
-                      (((D_, done_), v33), sz1)
+                      (((D_, done_), v32), sz1)
                     } else {
-                      let vs_clone = Clone::clone(vs);
-                      let ws_clone = Clone::clone(ws);
+                      let xe_clone = Clone::clone(xe);
                       let bad_clone = Clone::clone(bad);
                       let done__clone = Clone::clone(&done_);
                       let p_clone = Clone::clone(p);
                       let callback: Rc<dyn Fn(Int63, ((Array<Int63>, Array<Int63>), Int63)) -> ((Array<Int63>, Array<Int63>), Int63)> = Rc::new({
-                        let __anf_capture_156 = v;
-                        let __anf_capture_158 = d;
-                        move |v160: Int63, v161: ((Array<Int63>, Array<Int63>), Int63)| -> ((Array<Int63>, Array<Int63>), Int63) {
-                          let vs = &vs_clone;
-                          let ws = &ws_clone;
+                        let __anf_capture_150 = v;
+                        let __anf_capture_152 = d;
+                        move |v154: Int63, v155: ((Array<Int63>, Array<Int63>), Int63)| -> ((Array<Int63>, Array<Int63>), Int63) {
+                          let xe = &xe_clone;
                           let bad = &bad_clone;
                           let done_ = &done__clone;
                           let p = &p_clone;
-                          let tmp_3 = relax(vs, ws, bad, done_, p, Clone::clone(&__anf_capture_156), Clone::clone(&__anf_capture_158), v160, v161);
+                          let tmp_3 = relax(xe, bad, done_, p, Clone::clone(&__anf_capture_150), Clone::clone(&__anf_capture_152), v154, v155);
                           tmp_3
                         }
                       });
                       let tmp_4 = hd.get_cloned(v);
-                      let tmp_5 = ((D_, v33), sz1);
+                      let tmp_5 = ((D_, v32), sz1);
                       let tmp_6 = chain_fold::<((Array<Int63>, Array<Int63>), Int63)>(Clone::clone(nx), callback, tmp_4, tmp_5);
                       match tmp_6 {
-                        (v208, v210) => {
-                          match v208 {
-                            (v213, v215) => {
-                              (((v213, done_), v215), v210)
+                        (v201, v203) => {
+                          match v201 {
+                            (v206, v208) => {
+                              (((v206, done_), v208), v203)
                             },
                           }
                         },
@@ -640,16 +686,16 @@ pub fn dij_body(hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Ar
 
 // Rocq: Allpairspath.allpairspath_implem.dij_acc
 // Variant: borrowed, uncurried
-pub fn dij_acc_1(hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, p: &Array<Int63>, lim: Int63, steps: Int63, st: (((Array<Int63>, Array<bool>), Array<Int63>), Int63)) -> Array<Int63> {
+pub fn dij_acc_1(hd: &Array<Int63>, nx: &Array<Int63>, xe: &Array<((Int63, Int63), Int63)>, bad: &Array<bool>, p: &Array<Int63>, lim: Int63, steps: Int63, st: (((Array<Int63>, Array<bool>), Array<Int63>), Int63)) -> Array<Int63> {
   let lim_1 = lim;
   let steps_1 = steps;
   let st_1 = st;
-  dij_acc(hd, nx, vs, ws, bad, p, lim_1, steps_1, st_1, ())
+  dij_acc(hd, nx, xe, bad, p, lim_1, steps_1, st_1, ())
 }
 
 // Rocq: Allpairspath.allpairspath_implem.dij_acc (local: dij_acc)
 // Variant: borrowed, uncurried, lifted
-pub fn dij_acc(hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, p: &Array<Int63>, lim: Int63, steps: Int63, st: (((Array<Int63>, Array<bool>), Array<Int63>), Int63), _H: ()) -> Array<Int63> {
+pub fn dij_acc(hd: &Array<Int63>, nx: &Array<Int63>, xe: &Array<((Int63, Int63), Int63)>, bad: &Array<bool>, p: &Array<Int63>, lim: Int63, steps: Int63, st: (((Array<Int63>, Array<bool>), Array<Int63>), Int63), _H: ()) -> Array<Int63> {
   let lim_1 = lim;
   let steps_1 = steps;
   let st_1 = st;
@@ -665,11 +711,10 @@ pub fn dij_acc(hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Arr
                   let tmp_1 = steps_1 + int63!(1);
                   let tmp_2 = hd;
                   let tmp_3 = nx;
-                  let tmp_4 = vs;
-                  let tmp_5 = ws;
-                  let tmp_6 = bad;
-                  let tmp_7 = p;
-                  dij_acc(hd, nx, vs, ws, bad, p, lim_1, tmp_1, dij_body(tmp_2, tmp_3, tmp_4, tmp_5, tmp_6, tmp_7, st_1), ())
+                  let tmp_4 = xe;
+                  let tmp_5 = bad;
+                  let tmp_6 = p;
+                  dij_acc(hd, nx, xe, bad, p, lim_1, tmp_1, dij_body(tmp_2, tmp_3, tmp_4, tmp_5, tmp_6, st_1), ())
                 },
                 sumbool::right => {
                   let done_clone = Clone::clone(done);
@@ -687,13 +732,13 @@ pub fn dij_acc(hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Arr
 
 // Rocq: Allpairspath.allpairspath_implem.dijkstra
 // Variant: borrowed, uncurried
-pub fn dijkstra(n: Int63, m: Int63, hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Array<Int63>, bad: &Array<bool>, p: &Array<Int63>, u: Int63) -> Array<Int63> {
+pub fn dijkstra(n: Int63, m: Int63, hd: &Array<Int63>, nx: &Array<Int63>, xe: &Array<((Int63, Int63), Int63)>, bad: &Array<bool>, p: &Array<Int63>, u: Int63) -> Array<Int63> {
   let n_1 = n;
   let m_1 = m;
   let u_1 = u;
-  let D0 = Array::<Int63>::make(n_1, __rocq_global_833).set(u_1, int63!(0));
+  let D0 = Array::<Int63>::make(n_1, __rocq_global_863).set(u_1, int63!(0));
   let hp0 = Array::<Int63>::make(m_1 + int63!(1), int63!(0)).set(int63!(0), u_1);
-  dij_acc_1(hd, nx, vs, ws, bad, p, m_1 + int63!(1), int63!(0), (((D0, Array::<bool>::make(n_1, false)), hp0), int63!(1)))
+  dij_acc_1(hd, nx, xe, bad, p, m_1 + int63!(1), int63!(0), (((D0, Array::<bool>::make(n_1, false)), hp0), int63!(1)))
 }
 
 // Rocq: Allpairspath.allpairspath_implem.cell
@@ -716,32 +761,32 @@ pub fn cell(n: Int63, R: &Array<bool>, neg: &Array<bool>, D: &Array<Int63>, p: &
 
 // Rocq: Allpairspath.allpairspath_implem.row_of
 // Variant: borrowed, uncurried
-pub fn row_of(n: Int63, m: Int63, hd: &Array<Int63>, nx: &Array<Int63>, vs: &Array<Int63>, ws: &Array<Int63>, R: &Array<bool>, bad: &Array<bool>, p: &Array<Int63>, u: Int63) -> Array<Rc<answer<Int63>>> {
+pub fn row_of(n: Int63, m: Int63, hd: &Array<Int63>, nx: &Array<Int63>, xe: &Array<((Int63, Int63), Int63)>, R: &Array<bool>, bad: &Array<bool>, p: &Array<Int63>, u: Int63) -> Array<Rc<answer<Int63>>> {
   let m_1 = m;
   let R_clone = Clone::clone(R);
   let bad_clone = Clone::clone(bad);
   let callback: Rc<dyn Fn(Int63, Array<bool>) -> Array<bool>> = Rc::new({
-    let __anf_capture_25 = n;
-    let __anf_capture_31 = u;
-    move |v33: Int63, v34: Array<bool>| -> Array<bool> {
-      let tmp = Clone::clone(&__anf_capture_25);
+    let __anf_capture_24 = n;
+    let __anf_capture_30 = u;
+    move |v32: Int63, v33: Array<bool>| -> Array<bool> {
+      let tmp = Clone::clone(&__anf_capture_24);
       let tmp_1 = Clone::clone(&R_clone);
       let tmp_2 = Clone::clone(&bad_clone);
-      let tmp_3 = Clone::clone(&__anf_capture_31);
-      negseed_step(tmp, tmp_1, tmp_2, tmp_3, v33, v34)
+      let tmp_3 = Clone::clone(&__anf_capture_30);
+      negseed_step(tmp, tmp_1, tmp_2, tmp_3, v32, v33)
     }
   });
   let tmp_4 = Array::<bool>::make(n, false);
   let seed = for_loop::<Array<bool>>(callback, int63!(0), n, tmp_4);
-  let neg = closure(n, Clone::clone(hd), Clone::clone(nx), Clone::clone(vs), seed);
-  let D = dijkstra(n, m_1, hd, nx, vs, ws, bad, p, u);
+  let neg = closure(n, Clone::clone(hd), Clone::clone(nx), Clone::clone(xe), seed);
+  let D = dijkstra(n, m_1, hd, nx, xe, bad, p, u);
   let R_clone_1 = Clone::clone(R);
   let p_clone = Clone::clone(p);
   let callback_1: Rc<dyn Fn(Int63, Array<Rc<answer<Int63>>>) -> Array<Rc<answer<Int63>>>> = Rc::new({
-    let __anf_capture_122 = n;
-    let __anf_capture_132 = u;
+    let __anf_capture_119 = n;
+    let __anf_capture_129 = u;
     move |v: Int63, r: Array<Rc<answer<Int63>>>| -> Array<Rc<answer<Int63>>> {
-      let tmp_5 = cell(Clone::clone(&__anf_capture_122), &R_clone_1, &neg, &D, &p_clone, Clone::clone(&__anf_capture_132), v);
+      let tmp_5 = cell(Clone::clone(&__anf_capture_119), &R_clone_1, &neg, &D, &p_clone, Clone::clone(&__anf_capture_129), v);
       r.set(v, tmp_5)
     }
   });
@@ -751,20 +796,19 @@ pub fn row_of(n: Int63, m: Int63, hd: &Array<Int63>, nx: &Array<Int63>, vs: &Arr
 
 // Rocq: Allpairspath.allpairspath_implem.apsp_rows
 // Variant: uncurried
-pub fn apsp_rows(n: Int63, m: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, R: Array<bool>, bad: Array<bool>, p: Array<Int63>) -> Array<Array<Rc<answer<Int63>>>> {
+pub fn apsp_rows(n: Int63, m: Int63, hd: Array<Int63>, nx: Array<Int63>, xe: Array<((Int63, Int63), Int63)>, R: Array<bool>, bad: Array<bool>, p: Array<Int63>) -> Array<Array<Rc<answer<Int63>>>> {
   let callback: Rc<dyn Fn(Int63, Array<Array<Rc<answer<Int63>>>>) -> Array<Array<Rc<answer<Int63>>>>> = Rc::new({
-    let __anf_capture_29 = n;
+    let __anf_capture_26 = n;
     move |u: Int63, res: Array<Array<Rc<answer<Int63>>>>| -> Array<Array<Rc<answer<Int63>>>> {
-      let n = &__anf_capture_29;
+      let n = &__anf_capture_26;
       let m = &m;
       let hd = &hd;
       let nx = &nx;
-      let vs = &vs;
-      let ws = &ws;
+      let xe = &xe;
       let R = &R;
       let bad = &bad;
       let p = &p;
-      let tmp = row_of(Clone::clone(n), Clone::clone(m), hd, nx, vs, ws, R, bad, p, u);
+      let tmp = row_of(Clone::clone(n), Clone::clone(m), hd, nx, xe, R, bad, p, u);
       res.set(u, tmp)
     }
   });
@@ -774,74 +818,63 @@ pub fn apsp_rows(n: Int63, m: Int63, hd: Array<Int63>, nx: Array<Int63>, vs: Arr
 
 // Rocq: Allpairspath.allpairspath_implem.apsp_core
 // Variant: uncurried
-pub fn apsp_core(n: Int63, m: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, hd: Array<Int63>, nx: Array<Int63>) -> Array<Array<Rc<answer<Int63>>>> {
+pub fn apsp_core(n: Int63, m: Int63, xe: Array<((Int63, Int63), Int63)>, hd: Array<Int63>, nx: Array<Int63>) -> Array<Array<Rc<answer<Int63>>>> {
   let hd_clone = Clone::clone(&hd);
   let nx_clone = Clone::clone(&nx);
-  let vs_clone = Clone::clone(&vs);
-  let R = reach_matrix(n, hd_clone, nx_clone, vs_clone);
-  let vs_clone_1 = Clone::clone(&vs);
-  let us_clone = Clone::clone(&us);
+  let xe_clone = Clone::clone(&xe);
+  let R = reach_matrix(n, hd_clone, nx_clone, xe_clone);
+  let xe_clone_1 = Clone::clone(&xe);
   let R_clone = Clone::clone(&R);
   let callback: Rc<dyn Fn(Int63) -> bool> = Rc::new({
-    let __anf_capture_35 = n;
+    let __anf_capture_28 = n;
     move |k: Int63| -> bool {
-      let vs = &vs_clone_1;
-      let n = &__anf_capture_35;
-      let us = &us_clone;
+      let n = &__anf_capture_28;
+      let xe = &xe_clone_1;
       let R = &R_clone;
-      let tmp = vs.get_cloned(k) * Clone::clone(n) + us.get_cloned(k);
+      let tmp = target_at(xe, k) * Clone::clone(n) + source_at(xe, k);
       R.get_cloned(tmp)
     }
   });
-  let us_clone_1 = Clone::clone(&us);
-  let vs_clone_2 = Clone::clone(&vs);
-  let ws_clone = Clone::clone(&ws);
-  let h1 = bf(n, m, us_clone_1, vs_clone_2, ws_clone, callback);
-  let us_clone_2 = Clone::clone(&us);
-  let vs_clone_3 = Clone::clone(&vs);
-  let ws_clone_1 = Clone::clone(&ws);
+  let xe_clone_2 = Clone::clone(&xe);
+  let h1 = bf(n, m, xe_clone_2, callback);
+  let xe_clone_3 = Clone::clone(&xe);
   let R_clone_1 = Clone::clone(&R);
   let callback_1: Rc<dyn Fn(Int63, Array<bool>) -> Array<bool>> = Rc::new({
-    let __anf_capture_101 = n;
-    move |v113: Int63, v114: Array<bool>| -> Array<bool> {
-      let tmp_1 = Clone::clone(&__anf_capture_101);
-      let tmp_2 = Clone::clone(&us_clone_2);
-      let tmp_3 = Clone::clone(&vs_clone_3);
-      let tmp_4 = Clone::clone(&ws_clone_1);
-      let tmp_5 = Clone::clone(&R_clone_1);
+    let __anf_capture_86 = n;
+    move |v94: Int63, v95: Array<bool>| -> Array<bool> {
+      let tmp_1 = Clone::clone(&__anf_capture_86);
+      let tmp_2 = Clone::clone(&xe_clone_3);
+      let tmp_3 = Clone::clone(&R_clone_1);
       let h1_clone = Clone::clone(&h1);
-      bad_step(tmp_1, tmp_2, tmp_3, tmp_4, tmp_5, h1_clone, v113, v114)
+      bad_step(tmp_1, tmp_2, tmp_3, h1_clone, v94, v95)
     }
   });
   let bad = for_loop::<Array<bool>>(callback_1, int63!(0), m, Array::<bool>::make(n, false));
-  let us_clone_3 = Clone::clone(&us);
-  let vs_clone_4 = Clone::clone(&vs);
+  let xe_clone_4 = Clone::clone(&xe);
   let bad_clone = Clone::clone(&bad);
   let callback_2: Rc<dyn Fn(Int63) -> bool> = Rc::new({
     move |k: Int63| -> bool {
-      let us = &us_clone_3;
-      let vs = &vs_clone_4;
-      let tmp_6 = negb(bad_clone.get_cloned(us.get_cloned(k)));
-      let tmp_7 = bad_clone.get_cloned(vs.get_cloned(k));
-      andb(tmp_6, negb(tmp_7))
+      let xe = &xe_clone_4;
+      let tmp_4 = negb(bad_clone.get_cloned(source_at(xe, k)));
+      let tmp_5 = bad_clone.get_cloned(target_at(xe, k));
+      andb(tmp_4, negb(tmp_5))
     }
   });
-  let vs_clone_5 = Clone::clone(&vs);
-  let ws_clone_2 = Clone::clone(&ws);
-  let p = bf(n, m, us, vs_clone_5, ws_clone_2, callback_2);
-  apsp_rows(n, m, hd, nx, vs, ws, R, bad, p)
+  let xe_clone_5 = Clone::clone(&xe);
+  let p = bf(n, m, xe_clone_5, callback_2);
+  apsp_rows(n, m, hd, nx, xe, R, bad, p)
 }
 
 // Rocq: Allpairspath.allpairspath_implem.allpairspath_impl
 // Variant: uncurried
-pub fn allpairspath_impl(n: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>) -> Array<Array<Rc<answer<Int63>>>> {
-  let m = us.length();
-  let us_clone = Clone::clone(&us);
-  let tmp = build_adj(n, m, us_clone);
+pub fn allpairspath_impl(n: Int63, xe: Array<((Int63, Int63), Int63)>) -> Array<Array<Rc<answer<Int63>>>> {
+  let m = xe.length();
+  let xe_clone = Clone::clone(&xe);
+  let tmp = build_adj(n, m, xe_clone);
   match tmp {
-    (v16, v18) => {
-      apsp_core(n, m, us, vs, ws, v16, v18)
+    (v14, v16) => {
+      apsp_core(n, m, xe, v14, v16)
     },
   }
 }
-const __rocq_global_833: Int63 = int63!(1073741824);
+const __rocq_global_863: Int63 = int63!(1073741824);

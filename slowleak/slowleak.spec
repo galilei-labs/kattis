@@ -42,22 +42,22 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        slowleak
-   @signature       uint -> uint -> array uint -> array uint -> array uint ->
-                    array uint -> option uint
-   @math_signature  N -> N -> list N -> list N -> list N -> list N -> option N
+   @signature       uint -> uint -> array uint -> array (uint * uint * uint) -> option uint
+   @math_signature  N -> N -> list N -> list (N * N * N) -> option N
    @summary         [slowleak intersection_count tire_range stations
-                    road_starts road_ends road_lengths] is the length of the
+                    roads] is the length of the
                     shortest trip from intersection 1 (school) to
-                    intersection intersection_count (home) along the roads
-                    road_starts.[e] -- road_ends.[e] of length
-                    road_lengths.[e], ridden in either direction, in which
+                    intersection [intersection_count] (home) along roads given
+                    as [(u, v, length)] records,
+                    ridden in either direction, in which
                     the distance ridden since the last refill never exceeds
                     tire_range; the tire is refilled at the school and at
                     the repair stations.  None ("stuck") when no such trip
                     exists.
-                    It runs in at most c1 * (n^3 + m + t^2 + 1) + c2 steps
-                    of the cost model on a valid input, m the number of
-                    roads, t of refill stations, for two constants c1, c2.
+                    It runs in at most $c_1(n^3+m+t^2+1)+c_2$ cost-model steps
+                    on a valid input, where $n$ is the number of intersections,
+                    $m$ the number of roads, and $t$ the number of refill stations,
+                    for two constants $c_1,c_2$.
 *)
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
 From StdGalilei Require Import repr.
@@ -65,10 +65,8 @@ From KattisLib Require Import Cost.
 Import ListNotations.
 Open Scope N_scope.
 
-(* Intersections are numbered 1 to
-   intersection_count as in the statement; the roads are
-   the parallel lists road_starts, road_ends,
-   road_lengths (the m lines "i j k"). *)
+(* Intersections are numbered from one, with [intersection_count] in total.
+   Each road line "i j k" gives endpoints $i$ and $j$ and length $k$. *)
 
 (** ** Definitions *)
 
@@ -80,32 +78,24 @@ Definition len {A} (l : list A) : N :=
 Definition get (l : list N) (e : N) : N :=
   nth (N.to_nat e) l 0.
 
-(** Some [road] joins start and finish with length
-    distance, travelled in either direction. *)
-Definition road
-  (road_starts road_ends road_lengths : list N)
-    (start finish distance : N) : Prop :=
-  exists e, e < len road_starts /\ get road_lengths e =
-    distance /\
-    ((get road_starts e = start /\ get road_ends e = finish)
-      \/
-     (get road_starts e = finish /\ get road_ends e = start)
-       ).
+(** A road [(u, v, length)] between intersections [u] and [v], with the same
+    length in either direction. *)
+Definition road_record := (N * N * N)%type.
 
-(** [walk road_starts road_ends road_lengths start finish distance] means that a
-    road walk from [start] to [finish] has total length [distance], using the
-    network given by the parallel road lists. *)
-Inductive walk (road_starts road_ends road_lengths : list N)
-    : N -> N -> N -> Prop :=
+(** A road can be travelled in either direction. *)
+Definition road (roads : list road_record)
+  (u v distance : N) : Prop :=
+  In (u,v,distance) roads \/ In (v,u,distance) roads.
+
+(** Walks accumulate road lengths. *)
+Inductive walk (roads : list road_record)
+  : N -> N -> N -> Prop :=
   | walk_nil : forall start,
-      walk road_starts road_ends road_lengths start start 0
-  | walk_cons : forall start next finish step_length
-    rest_length,
-      road road_starts road_ends road_lengths start next
-        step_length ->
-      walk road_starts road_ends road_lengths next finish
-        rest_length ->
-      walk road_starts road_ends road_lengths start finish
+      walk roads start start 0
+  | walk_cons : forall start next finish step_length rest_length,
+      road roads start next step_length ->
+      walk roads next finish rest_length ->
+      walk roads start finish
         (step_length + rest_length).
 
 (** The tire can be refilled at [intersection]: either the school or a listed repair
@@ -121,113 +111,64 @@ Definition refill (stations : list N) (intersection : N) :
     most [tire_range] (arriving exactly as the tire goes
     flat is fine). *)
 Inductive trip (intersection_count tire_range : N)
-    (stations road_starts road_ends road_lengths : list N)
-    : N -> N -> Prop :=
+  (stations : list N) (roads : list road_record) : N -> N -> Prop :=
   | trip_home : forall start distance,
-      walk road_starts road_ends road_lengths start
-        intersection_count
+      walk roads start intersection_count
         distance ->
       distance <= tire_range ->
       trip intersection_count tire_range stations
-        road_starts road_ends
-        road_lengths start distance
+        roads start distance
   | trip_refill : forall start station distance distance',
-      walk road_starts road_ends road_lengths start station
-        distance ->
+      walk roads start station distance ->
       distance <= tire_range -> refill stations station ->
       trip intersection_count tire_range stations
-        road_starts road_ends
-        road_lengths station distance' ->
+        roads station distance' ->
       trip intersection_count tire_range stations
-        road_starts road_ends
-        road_lengths start (distance + distance').
+        roads start (distance + distance').
 
 (** [distance] is the minimum length of a feasible trip from the school to home. *)
 Definition shortest (intersection_count tire_range : N)
-    (stations road_starts road_ends road_lengths : list N)
-      (distance : N)
-    : Prop :=
-  trip intersection_count tire_range stations road_starts
-    road_ends
-    road_lengths 1 distance /\
+  (stations : list N) (roads : list road_record)
+  (distance : N) : Prop :=
+  trip intersection_count tire_range stations roads 1 distance /\
   forall distance',
-    trip intersection_count tire_range stations road_starts
-      road_ends
-      road_lengths 1 distance' ->
+    trip intersection_count tire_range stations roads 1 distance' ->
     distance <= distance'.
 
-(** [@inside slowleak_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (intersection_count tire_range : N)
-    (stations road_starts road_ends road_lengths : list N) :
-      Prop := {
-  (* 2 <= n <= 500 *)
-  vi_n : 2 <= intersection_count <= 500;
-  (* 0 < m <= n(n-1)/2 *)
-  vi_m : 0 < len road_starts
-           <= intersection_count * (intersection_count - 1)
-            / 2;
-  (* the next m lines each hold three integers i, j, k *)
-  vi_rj : len road_ends = len road_starts;
-  vi_rk : len road_lengths = len road_starts;
-  (* 0 < t < n *)
-  vi_t : 0 < len stations < intersection_count;
-  (* 0 < d < 2^31 *)
+(** [@inside slowleak_correct] Bounds on intersections, refill stations, and roads. *)
+Record valid_input (n tire_range : N)
+  (stations : list N) (roads : list road_record) : Prop := {
+  vi_n : 2 <= n <= 500;
+  vi_m : 0 < len roads <= n * (n - 1) / 2;
+  vi_t : 0 < len stations < n;
   vi_d : 0 < tire_range < 2 ^ 31;
-  (* the t stations have values between 2 and n-1,
-     inclusive *)
-  vi_st : Forall (fun station => 2 <= station <=
-    intersection_count - 1)
-            stations;
-  (* all integers on this line are unique *)
+  vi_st : Forall (fun station => 2 <= station <= n - 1)
+    stations;
   vi_st_unique : NoDup stations;
-  (* 1 <= i < j <= n *)
-  vi_ij : Forall2 (fun start finish =>
-                     1 <= start /\ start < finish <=
-            intersection_count)
-            road_starts road_ends;
-  (* 0 < k < 2^31 *)
-  vi_k : Forall
-    (fun road_length => 0 < road_length < 2 ^ 31)
-    road_lengths;
-  (* there is at most one road between any two
-     intersections *)
-  vi_simple : NoDup (combine road_starts road_ends);
-  (* if the trip is possible, the minimum distance D
-     satisfies 0 < D < 2^31 *)
-  vi_answer : forall distance,
-    shortest intersection_count tire_range stations
-      road_starts road_ends
-      road_lengths distance ->
-    0 < distance < 2 ^ 31;
+  vi_roads : Forall (fun '(u,v,d) =>
+    1 <= u /\ u < v <= n /\ 0 < d < 2 ^ 31) roads;
+  (* [fst] selects both endpoints of each road, listed in increasing order.
+     There is at most one road between any two intersections. *)
+  vi_simple : NoDup (map fst roads);
+  (* If a feasible trip exists, its minimum distance fits in a positive
+     signed 32-bit integer. This guarantee is only about the optimal answer. *)
+  vi_answer : forall distance, shortest n tire_range stations roads distance -> 0 < distance < 2 ^ 31;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output is the shortest bicycle trip from school to home that respects
-    the tire's range between refills, or [None] exactly when no such trip exists. *)
-Definition slowleak_spec
-  (intersection_count tire_range : N)
-  (stations road_starts road_ends road_lengths : list N)
-  (output : option N)
-  : Prop :=
+(** [@requirement] The shortest feasible trip, or [None] if no feasible trip exists. *)
+Definition slowleak_spec n tire_range stations roads (output : option N) : Prop :=
   match output with
-  | Some distance =>
-      shortest intersection_count tire_range stations
-        road_starts road_ends
-        road_lengths distance
-  | None =>
-      forall distance,
-        ~ trip intersection_count tire_range stations
-          road_starts road_ends
-            road_lengths 1 distance
+  | Some distance => shortest n tire_range stations roads distance
+  | None => forall distance, ~ trip n tire_range stations roads 1 distance
   end.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O(V^3+E+S^2+1)$ steps, where $V$ is the intersection count, $E$ the road count, and $S$ the number of repair stations. *)
-Definition slowleak_time_spec (c1 c2 n_intersection_count n_road_starts n_stations steps : nat) : Prop :=
-  (steps <= c1 * (n_intersection_count * n_intersection_count * n_intersection_count + n_road_starts + n_stations * n_stations + 1) + c2)%nat.
+Definition slowleak_time_spec (c1 c2 n_intersection_count n_roads n_stations steps : nat) : Prop :=
+  (steps <= c1 * (n_intersection_count * n_intersection_count * n_intersection_count + n_roads + n_stations * n_stations + 1) + c2)%nat.
 
 (** ** Interface *)
 
@@ -238,13 +179,10 @@ Definition slowleak_time_spec (c1 c2 n_intersection_count n_road_starts n_statio
     - Input [intersection_count]: Number of road intersections, including school and home.
     - Input [tire_range]: Distance a full tire lasts, with equality allowed.
     - Input [stations]: Intersections with tire-refilling stations.
-    - Input [road_starts]: First endpoint of each undirected road.
-    - Input [road_ends]: Second endpoint of each undirected road.
-    - Input [road_lengths]: Length of each corresponding road.
+    - Input [roads]: One [(u, v, length)] tuple per undirected road.
     - Output [output]: [Some] shortest feasible trip length, or [None] exactly when home cannot be reached without becoming stranded. *)
 Program slowleak :
-  uint -> uint -> array uint -> array uint -> array uint ->
-    array uint ->
+  uint -> uint -> array uint -> array (uint * uint * uint) ->
   option uint.
 
 (** [@example slowleak]
@@ -252,9 +190,7 @@ Program slowleak :
     - Input [intersection_count]: 6
     - Input [tire_range]: 4
     - Input [stations]: [2; 5]
-    - Input [road_starts]: [1; 1; 2; 3; 3; 4; 5]
-    - Input [road_ends]: [2; 3; 3; 4; 5; 6; 6]
-    - Input [road_lengths]: [4; 5; 3; 2; 1; 4; 4]
+    - Input [roads]: [(1, 2, 4); (1, 3, 5); (2, 3, 3); (3, 4, 2); (3, 5, 1); (4, 6, 4); (5, 6, 4)]%N
     - Output [output]: Some 12
 *)
 
@@ -266,29 +202,17 @@ Program slowleak :
     [slowleak_spec]. *)
 Specification slowleak_correct :
   forall (intersection_count tire_range : N)
-         (stations road_starts road_ends road_lengths :
-           list N )
+         (stations : list N) (roads : list road_record)
          (intersection_count_int tire_range_int : uint)
-         (stations_arr road_starts_arr road_ends_arr
-           road_lengths_arr
-            : array uint),
-  valid_input intersection_count tire_range stations
-    road_starts road_ends
-    road_lengths ->
+         (stations_arr : array uint) (roads_arr : array (uint * uint * uint)),
+  valid_input intersection_count tire_range stations roads ->
   repr intersection_count_int intersection_count ->
-  repr tire_range_int tire_range -> repr stations_arr
-    stations ->
-  repr road_starts_arr road_starts -> repr road_ends_arr
-    road_ends ->
-  repr road_lengths_arr road_lengths ->
+  repr tire_range_int tire_range ->
+  repr stations_arr stations ->
+  repr roads_arr roads ->
   exists output : option N,
-    repr (slowleak intersection_count_int tire_range_int
-      stations_arr
-            road_starts_arr road_ends_arr road_lengths_arr)
-            output /\
-    slowleak_spec intersection_count tire_range stations
-      road_starts road_ends
-      road_lengths output.
+    repr (slowleak intersection_count_int tire_range_int stations_arr roads_arr) output /\
+    slowleak_spec intersection_count tire_range stations roads output.
 
 (** ** Complexity *)
 
@@ -296,21 +220,22 @@ Specification slowleak_correct :
     recomputes it and compares) ... *)
 Complexity slowleak_cost for slowleak.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n^3 + m + t^2 + 1) + c2 steps of the cost model on a valid input, m the number of roads, t of refill stations, for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1(n^3+m+t^2+1)+c_2$
+    cost-model steps, where $n$ is the number of intersections, $m$ the number
+    of roads, and $t$ the number of refill stations, for two constants
     quantified before the inputs, on every valid input. [@requirement slowleak_time_spec] *)
 Specification slowleak_time : exists c1 c2 : nat,
   forall (intersection_count tire_range : N)
-         (stations road_starts road_ends road_lengths : list N)
+         (stations : list N) (roads : list road_record)
          (intersection_count_int tire_range_int : uint)
-         (stations_arr road_starts_arr road_ends_arr road_lengths_arr
-            : array uint),
-  valid_input intersection_count tire_range stations road_starts road_ends
-    road_lengths ->
+         (stations_arr : array uint) (roads_arr : array (uint * uint * uint)),
+  valid_input intersection_count tire_range stations roads ->
   repr intersection_count_int intersection_count ->
-  repr tire_range_int tire_range -> repr stations_arr stations ->
-  repr road_starts_arr road_starts -> repr road_ends_arr road_ends ->
-  repr road_lengths_arr road_lengths ->
-  slowleak_time_spec c1 c2 (size intersection_count_int) (size road_starts_arr) (size stations_arr) (cost6 slowleak_cost intersection_count_int tire_range_int stations_arr road_starts_arr road_ends_arr road_lengths_arr).
+  repr tire_range_int tire_range ->
+  repr stations_arr stations ->
+  repr roads_arr roads ->
+  slowleak_time_spec c1 c2 (size intersection_count_int) (size roads_arr) (size stations_arr)
+    (cost4 slowleak_cost intersection_count_int tire_range_int stations_arr roads_arr).
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

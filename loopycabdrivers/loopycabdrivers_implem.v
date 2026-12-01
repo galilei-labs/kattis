@@ -10,6 +10,71 @@ Import ListNotations.
 Open Scope uint63_scope.
 Open Scope array_scope.
 
+Local Open Scope N_scope.
+Local Notation string := String.string.
+(** A directed input column_street leads from [name] to [name']. *)
+Definition column_street (origins destinations : list string)
+  (name name' : string)
+    : Prop :=
+  In (name, name') (combine origins destinations).
+
+(** [name] appears as an endpoint of some input column_street. *)
+Definition column_store (origins destinations : list string)
+  (name : string)
+    : Prop :=
+  In name origins \/ In name destinations.
+
+(** A walk of zero or more streets leads from [name] to [name']. *)
+Definition column_reaches (origins destinations : list string)
+    : string -> string -> Prop :=
+  clos_refl_trans string (column_street origins destinations).
+
+(** [name] and [name'] are mutually reachable by directed streets. *)
+Definition column_together (origins destinations : list string)
+    (name name' : string) : Prop :=
+  column_reaches origins destinations name name' /\
+  column_reaches origins destinations name' name.
+
+(** [name] belongs to a mutually reachable column_group containing at least one other
+    column_store. *)
+Definition column_loopy (origins destinations : list string)
+  (name : string)
+    : Prop :=
+  exists other, other <> name /\ column_together origins
+    destinations name other.
+
+(** [members] lists a maximal mutually reachable column_group of at least two stores. *)
+Definition column_group (origins destinations : list string)
+  (members : list string)
+    : Prop :=
+  2 <= len members /\
+  exists name, forall other,
+    In other members <-> column_together origins destinations name
+      other.
+
+(** ** Correctness *)
+
+Definition loopy_columns_spec
+  (origins destinations : list string)
+    (output : list (list string) * list string) : Prop :=
+  match output with
+  | (groups, avoid) =>
+      (forall members, In members groups ->
+         column_group origins destinations members /\
+         StronglySorted str_lt members) /\
+      (forall name, column_loopy origins destinations name ->
+         exists members, In members groups /\ In name
+           members) /\
+      StronglySorted lex_lt groups /\
+      StronglySorted str_lt avoid /\
+      (forall name, In name avoid <->
+         column_store origins destinations name /\ ~ column_loopy origins
+           destinations name)
+  end.
+
+Local Close Scope N_scope.
+
+
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
@@ -80,14 +145,15 @@ Definition lookup (st : hstate) (s : pstring) : hstate * int :=
   if snd pf then (st, tbl.[p] - 1)
   else (HS tbl.[p <- hc st + 1] (hn st).[hc st <- s] (hc st + 1), hc st).
 
-Fixpoint idloop (x y : array pstring) (m k : int) (st : hstate)
+Fixpoint idloop (x : array (pstring * pstring)) (m k : int) (st : hstate)
     (is id : array int) (H : Acc (Zwf 0) (gap m k)) {struct H}
     : hstate * array int * array int :=
   match bdec (k <? m) with
   | left Hk =>
-      let r1 := lookup st x.[k] in
-      let r2 := lookup (fst r1) y.[k] in
-      idloop x y m (k + 1) (fst r2) is.[k <- snd r1] id.[k <- snd r2]
+      let street := x.[k] in
+      let r1 := lookup st (fst street) in
+      let r2 := lookup (fst r1) (snd street) in
+      idloop x m (k + 1) (fst r2) is.[k <- snd r1] id.[k <- snd r2]
         (Acc_inv H (dec_step m k Hk))
   | right _ => (st, is, id)
   end.
@@ -392,12 +458,12 @@ Definition name_le (names : array pstring) (a b : int) : bool :=
 
 Definition empty_str : pstring := PrimString.make 0 0.
 
-Definition loopy_impl (x y : array pstring)
+Definition loopy_impl (x : array (pstring * pstring))
     : array (array pstring) * array pstring :=
   let m := PArray.length x in
   let st0 := HS (PArray.make (hsize + 2 * m + 1) 0)
                 (PArray.make (2 * m + 1) empty_str) 0 in
-  let r0 := idloop x y m 0 st0 (PArray.make m 0) (PArray.make m 0)
+  let r0 := idloop x m 0 st0 (PArray.make m 0) (PArray.make m 0)
               (Zwf_well_founded 0 (gap m 0)) in
   let st := fst (fst r0) in
   let is := snd (fst r0) in
@@ -771,22 +837,22 @@ Proof.
       symmetry. apply eqb_false. apply neq_phi. lia.
 Qed.
 
-Definition IdOK (x y : array pstring) (m k : int) (st : hstate) (is id : array int) : Prop :=
+Definition IdOK (x : array (pstring * pstring)) (m k : int) (st : hstate) (is id : array int) : Prop :=
   HInv (2 * (φ m)) st /\ ((φ (hc st)) <= 2 * (φ k))%Z /\
   PArray.length is = m /\ PArray.length id = m /\
   (forall k', ((φ k') < (φ k))%Z ->
-     ((φ (is.[k'])) < (φ (hc st)))%Z /\ (hn st).[is.[k']] = x.[k'] /\
-     ((φ (id.[k'])) < (φ (hc st)))%Z /\ (hn st).[id.[k']] = y.[k']) /\
+     ((φ (is.[k'])) < (φ (hc st)))%Z /\ (hn st).[is.[k']] = fst x.[k'] /\
+     ((φ (id.[k'])) < (φ (hc st)))%Z /\ (hn st).[id.[k']] = snd x.[k']) /\
   (forall v, ((φ v) < (φ (hc st)))%Z ->
-     exists k', ((φ k') < (φ k))%Z /\ ((hn st).[v] = x.[k'] \/ (hn st).[v] = y.[k'])).
+     exists k', ((φ k') < (φ k))%Z /\ ((hn st).[v] = fst x.[k'] \/ (hn st).[v] = snd x.[k'])).
 
-Lemma idloop_spec : forall (x y : array pstring) (m : int), ((φ m) <= 10000)%Z ->
+Lemma idloop_spec : forall (x : array (pstring * pstring)) (m : int), ((φ m) <= 10000)%Z ->
   forall z k st is id (H : Acc (Zwf 0) (gap m k)), gap m k = z ->
-  ((φ k) <= (φ m))%Z -> IdOK x y m k st is id ->
-  IdOK x y m m (fst (fst (idloop x y m k st is id H)))
-       (snd (fst (idloop x y m k st is id H))) (snd (idloop x y m k st is id H)).
+  ((φ k) <= (φ m))%Z -> IdOK x m k st is id ->
+  IdOK x m m (fst (fst (idloop x m k st is id H)))
+       (snd (fst (idloop x m k st is id H))) (snd (idloop x m k st is id H)).
 Proof.
-  intros x y m Hm z.
+  intros x m Hm z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros k st is id H Hz Hk Hok. destruct H as [Hacc]. cbn [idloop].
   destruct (bdec (k <? m)) as [Hlt | Hge].
@@ -795,13 +861,13 @@ Proof.
     apply (IH (gap m (k + 1)) ltac:(rewrite <- Hz; apply dec_step; exact Hlt) (k + 1) _ _ _ Hn
              eq_refl ltac:(lia)).
     destruct Hok as (Hinv & Hc & Li & Ld & Hids & Hnm).
-    pose proof (lookup_spec (2 * (φ m)) st x.[k] ltac:(lia) Hinv ltac:(rewrite ltb_spec in Hlt; lia))
+    pose proof (lookup_spec (2 * (φ m)) st (fst x.[k]) ltac:(lia) Hinv ltac:(rewrite ltb_spec in Hlt; lia))
       as (I1 & A1 & N1 & C1 & P1 & F1).
-    set (r1 := lookup st x.[k]) in *.
-    pose proof (lookup_spec (2 * (φ m)) (fst r1) y.[k] ltac:(lia) I1
+    set (r1 := lookup st (fst x.[k])) in *.
+    pose proof (lookup_spec (2 * (φ m)) (fst r1) (snd x.[k]) ltac:(lia) I1
                   ltac:(rewrite ltb_spec in Hlt; lia))
       as (I2 & A2 & N2 & C2 & P2 & F2).
-    set (r2 := lookup (fst r1) y.[k]) in *.
+    set (r2 := lookup (fst r1) (snd x.[k])) in *.
     assert (Lk : ((φ k) < (φ (PArray.length is)))%Z) by (rewrite Li; lia).
     assert (Lk' : ((φ k) < (φ (PArray.length id)))%Z) by (rewrite Ld; lia).
     unfold IdOK. refine (conj I2 (conj _ (conj _ (conj _ (conj _ _))))).
@@ -834,28 +900,28 @@ Proof.
     assert (k = m) by (apply phi_eq; lia). subst k. exact Hok.
 Qed.
 
-Lemma hash_phase : forall (x y : array pstring), ((φ (PArray.length x)) <= 10000)%Z ->
-  IdOK x y (PArray.length x) (PArray.length x)
-    (fst (fst (idloop x y (PArray.length x) 0
+Lemma hash_phase : forall (x : array (pstring * pstring)), ((φ (PArray.length x)) <= 10000)%Z ->
+  IdOK x (PArray.length x) (PArray.length x)
+    (fst (fst (idloop x (PArray.length x) 0
        (HS (PArray.make (hsize + 2 * PArray.length x + 1) 0)
            (PArray.make (2 * PArray.length x + 1) empty_str) 0)
        (PArray.make (PArray.length x) 0) (PArray.make (PArray.length x) 0)
        (Zwf_well_founded 0 (gap (PArray.length x) 0)))))
-    (snd (fst (idloop x y (PArray.length x) 0
+    (snd (fst (idloop x (PArray.length x) 0
        (HS (PArray.make (hsize + 2 * PArray.length x + 1) 0)
            (PArray.make (2 * PArray.length x + 1) empty_str) 0)
        (PArray.make (PArray.length x) 0) (PArray.make (PArray.length x) 0)
        (Zwf_well_founded 0 (gap (PArray.length x) 0)))))
-    (snd (idloop x y (PArray.length x) 0
+    (snd (idloop x (PArray.length x) 0
        (HS (PArray.make (hsize + 2 * PArray.length x + 1) 0)
            (PArray.make (2 * PArray.length x + 1) empty_str) 0)
        (PArray.make (PArray.length x) 0) (PArray.make (PArray.length x) 0)
        (Zwf_well_founded 0 (gap (PArray.length x) 0)))).
 Proof.
-  intros x y Hm.
+  intros x Hm.
   set (m := PArray.length x) in *.
   pose proof (to_Z_bounded m) as Bm.
-  apply (idloop_spec x y m Hm _ 0 _ _ _ _ eq_refl ltac:(change (φ 0) with 0%Z; lia)).
+  apply (idloop_spec x m Hm _ 0 _ _ _ _ eq_refl ltac:(change (φ 0) with 0%Z; lia)).
   assert (E1 : (φ (hsize + 2 * m + 1)) = (65536 + 2 * (φ m) + 1)%Z)
     by (unfold hsize; sia).
   assert (E2 : (φ (2 * m + 1)) = (2 * (φ m) + 1)%Z) by sia.
@@ -2969,8 +3035,8 @@ Notation R := (clos_refl_trans int E).
 Definition eqlab (v : int) : int -> bool := fun w => lab w =? lab v.
 Definition loopyv (u : int) : Prop := exists w, ((φ w) < (φ V))%Z /\ w <> u /\ lab w = lab u.
 
-Hypothesis Hstreet : forall a b, street src dst a b <-> exists u v, E u v /\ a = nm u /\ b = nm v.
-Hypothesis Hstore : forall a, store src dst a <-> exists v, ((φ v) < (φ V))%Z /\ a = nm v.
+Hypothesis Hstreet : forall a b, column_street src dst a b <-> exists u v, E u v /\ a = nm u /\ b = nm v.
+Hypothesis Hstore : forall a, column_store src dst a <-> exists v, ((φ v) < (φ V))%Z /\ a = nm v.
 Hypothesis HEV : forall u v, E u v -> ((φ u) < (φ V))%Z /\ ((φ v) < (φ V))%Z.
 Hypothesis Hinj : forall u v, ((φ u) < (φ V))%Z -> ((φ v) < (φ V))%Z -> nm u = nm v -> u = v.
 Hypothesis Hlab : forall u v, ((φ u) < (φ V))%Z -> ((φ v) < (φ V))%Z -> (lab u = lab v <-> (R u v /\ R v u)).
@@ -2980,7 +3046,7 @@ Hypothesis HBNs : StronglySorted (fun u v => str_lt (nm u) (nm v)) BN.
 Hypothesis Hpg : forall v, In v BN -> (pg v = true <-> (loopyv v /\ exists rest, filter (eqlab v) BN = v :: rest)).
 Hypothesis Hpa : forall v, In v BN -> (pa v = true <-> ~ loopyv v).
 
-Lemma reach_nm : forall a b, reaches src dst a b -> forall u, ((φ u) < (φ V))%Z -> a = nm u ->
+Lemma reach_nm : forall a b, column_reaches src dst a b -> forall u, ((φ u) < (φ V))%Z -> a = nm u ->
   exists w, ((φ w) < (φ V))%Z /\ b = nm w /\ R u w.
 Proof.
   intros a b H. apply clos_rt_rt1n in H. induction H as [a | a c b Hac Hcb IH]; intros u Hu Ha.
@@ -2993,7 +3059,7 @@ Proof.
     eapply rt_trans; [apply rt_step; exact Euv | exact Rvw].
 Qed.
 
-Lemma R_reach : forall u w, R u w -> reaches src dst (nm u) (nm w).
+Lemma R_reach : forall u w, R u w -> column_reaches src dst (nm u) (nm w).
 Proof.
   intros u w H. induction H as [u w Huw | u | u v w _ IH1 _ IH2].
   - apply rt_step. apply Hstreet. exists u, w. auto.
@@ -3001,14 +3067,14 @@ Proof.
   - eapply rt_trans; eassumption.
 Qed.
 
-Lemma reach_store : forall a b, reaches src dst a b -> a <> b -> exists u, ((φ u) < (φ V))%Z /\ a = nm u.
+Lemma reach_store : forall a b, column_reaches src dst a b -> a <> b -> exists u, ((φ u) < (φ V))%Z /\ a = nm u.
 Proof.
   intros a b H Hne. apply clos_rt_rt1n in H. destruct H as [| c z Hac _]; [contradiction|].
   apply Hstreet in Hac as (u & v & Euv & Ea & _). exists u. split; [exact (proj1 (HEV u v Euv)) | exact Ea].
 Qed.
 
 Lemma together_nm : forall u b, ((φ u) < (φ V))%Z ->
-  (together src dst (nm u) b <-> exists w, ((φ w) < (φ V))%Z /\ b = nm w /\ lab w = lab u).
+  (column_together src dst (nm u) b <-> exists w, ((φ w) < (φ V))%Z /\ b = nm w /\ lab w = lab u).
 Proof.
   intros u b Hu. split.
   - intros [H1 H2]. destruct (reach_nm _ _ H1 u Hu eq_refl) as (w & Hw & Eb & Ruw).
@@ -3019,7 +3085,7 @@ Proof.
     split; apply R_reach; assumption.
 Qed.
 
-Lemma loopy_nm : forall a, loopy src dst a <-> exists u, ((φ u) < (φ V))%Z /\ a = nm u /\ loopyv u.
+Lemma loopy_nm : forall a, column_loopy src dst a <-> exists u, ((φ u) < (φ V))%Z /\ a = nm u /\ loopyv u.
 Proof.
   intros a. split.
   - intros (b & Hne & Ht). destruct (reach_store a b (proj1 Ht) (fun F => Hne (eq_sym F))) as (u & Hu & ->).
@@ -3037,10 +3103,10 @@ Proof.
 Qed.
 
 Lemma loopy_regions_math :
-  loopy_regions_spec src dst
+  loopy_columns_spec src dst
     (map (fun v => map nm (filter (eqlab v) BN)) (filter pg BN), map nm (filter pa BN)).
 Proof.
-  unfold loopy_regions_spec.
+  unfold loopy_columns_spec.
   assert (Hpg' : forall v, In v (filter pg BN) -> In v BN /\ loopyv v /\ exists rest, filter (eqlab v) BN = v :: rest).
   { intros v Hv. apply filter_In in Hv as [Hv Hp]. apply (Hpg v Hv) in Hp. tauto. }
   assert (Hsort : forall f, StronglySorted str_lt (map nm (filter f BN))).
@@ -3160,18 +3226,38 @@ Proof.
     intros ->. contradiction.
 Qed.
 
-Lemma nth_error_mt : forall (x : array pstring) n k, (k < n)%nat ->
-  nth_error (map to_math (gview x n)) k = Some (to_math x.[ofn k]).
+Definition street_view (x : array (pstring * pstring)) n (f : pstring * pstring -> pstring) :=
+  map (fun i => to_math (f x.[ofn i])) (seq 0 n).
+
+Lemma nth_error_mt : forall x n f k, (k < n)%nat ->
+  nth_error (street_view x n f) k = Some (to_math (f x.[ofn k])).
 Proof.
-  intros x n k Hk. unfold gview. rewrite !nth_error_map, nth_error_seq.
+  intros x n f k Hk. unfold street_view. rewrite nth_error_map, nth_error_seq.
   destruct (Nat.ltb_spec k n); [reflexivity | lia].
 Qed.
 
-Lemma nth_error_mt_inv : forall (x : array pstring) n k a,
-  nth_error (map to_math (gview x n)) k = Some a -> (k < n)%nat /\ a = to_math x.[ofn k].
+Lemma nth_error_mt_inv : forall x n f k a,
+  nth_error (street_view x n f) k = Some a -> (k < n)%nat /\ a = to_math (f x.[ofn k]).
 Proof.
-  intros x n k a H. unfold gview in H. rewrite !nth_error_map, nth_error_seq in H.
+  intros x n f k a H. unfold street_view in H. rewrite nth_error_map, nth_error_seq in H.
   destruct (Nat.ltb_spec k n); [|discriminate]. simpl in H. injection H as <-. auto.
+Qed.
+
+Lemma repr_street_view (x : array (pstring * pstring)) (streets : list (String.string * String.string))
+      (f : pstring * pstring -> pstring) (g : String.string * String.string -> String.string) :
+  repr x streets -> (forall p q, repr p q -> repr (f p) (g q)) ->
+  map g streets = street_view x (nz (PArray.length x)) f.
+Proof.
+  intros [Hl Hc] Hfield. apply nth_error_ext. intros k.
+  destruct (Nat.lt_ge_cases k (nz (PArray.length x))) as [Hk | Hk].
+  - assert (Hk' : (k < List.length streets)%nat) by (unfold nz in *; lia).
+    destruct (Hc k Hk') as (q & Hq & Hr).
+    rewrite nth_error_mt by exact Hk. rewrite nth_error_map, Hq. simpl.
+    rewrite (repr_eq _ _ (Hfield _ _ Hr)). reflexivity.
+  - unfold street_view. rewrite !nth_error_map, nth_error_seq.
+    rewrite (proj2 (Nat.ltb_ge _ _) Hk).
+    assert (Hnone : nth_error streets k = None) by (apply nth_error_None; unfold nz in *; lia).
+    rewrite Hnone. reflexivity.
 Qed.
 
 Lemma len_filter_two : forall (l : list int) v, NoDup l -> In v l ->
@@ -3194,21 +3280,39 @@ Qed.
 (* The main theorem                                                    *)
 (* ------------------------------------------------------------------ *)
 
-Theorem loopy_impl_correct : forall (src dst : list String.string) (x y : array pstring),
-  valid_input src dst -> repr x src -> repr y dst ->
-  exists o, repr (loopy_impl x y) o /\ loopy_regions_spec src dst o.
+Lemma street_rows (rows : list (String.string * String.string)) : combine (map fst rows) (map snd rows) = rows.
+Proof. induction rows as [|[a b] rows IH]; simpl; [reflexivity | now rewrite IH]. Qed.
+
+Lemma loopy_fields rows out : loopy_columns_spec (map fst rows) (map snd rows) out <-> loopy_regions_spec rows out.
 Proof.
-  intros src dst x y Hv Hx Hy.
-  pose proof (repr_arr_eq x src Hx) as Esrc. pose proof (repr_arr_eq y dst Hy) as Edst.
-  assert (Lx : Z.of_nat (List.length src) = (φ (PArray.length x))) by exact (proj1 Hx).
-  assert (Ly : Z.of_nat (List.length dst) = (φ (PArray.length y))) by exact (proj1 Hy).
-  destruct Hv as [Vn Vl Vs Vd Vdist Vnr]. unfold len in Vn, Vl.
+  assert (S : forall x, column_store (map fst rows) (map snd rows) x <-> store rows x).
+  { intro x. unfold column_store, store. rewrite !in_map_iff. split.
+    - intros [([a b] & E & H)|([a b] & E & H)]; exists a, b; cbn in E; auto.
+    - intros (a & b & H & [E|E]); [left|right]; exists (a,b); auto. }
+  destruct out as [groups avoid].
+  unfold loopy_columns_spec, loopy_regions_spec, column_group, group, column_loopy, loopy,
+    column_together, together, column_reaches, reaches, column_street, street.
+  rewrite street_rows. setoid_rewrite S. reflexivity.
+Qed.
+
+Theorem loopy_impl_correct : forall (streets : list (String.string * String.string))
+    (x : array (pstring * pstring)),
+  valid_input streets -> repr x streets ->
+  exists o, repr (loopy_impl x) o /\ loopy_regions_spec streets o.
+Proof.
+  intros streets x Hv Hx.
+  set (src := map (@fst String.string String.string) streets) in *.
+  set (dst := map (@snd String.string String.string) streets) in *.
+  pose proof (repr_street_view x streets fst fst Hx (fun p q R => proj1 R)) as Esrc.
+  pose proof (repr_street_view x streets snd snd Hx (fun p q R => proj2 R)) as Edst.
+  fold src in Esrc. fold dst in Edst.
+  assert (Lx : Z.of_nat (List.length streets) = (φ (PArray.length x))) by exact (proj1 Hx).
+  pose proof (vi_n _ Hv) as Vn. clear Hv. unfold len in Vn.
   assert (Hm : ((φ (PArray.length x)) <= 10000)%Z) by lia.
-  pose proof (hash_phase x y Hm) as Hok.
+  pose proof (hash_phase x Hm) as Hok.
   unfold loopy_impl. cbv zeta.
   set (m := PArray.length x) in *.
-  assert (Hmy : nz (PArray.length y) = nz m) by (unfold nz; lia).
-  set (r0 := idloop x y m 0 _ _ _ _) in *.
+  set (r0 := idloop x m 0 _ _ _ _) in *.
   set (st := fst (fst r0)) in *. set (is := snd (fst r0)) in *. set (id := snd r0) in *.
   set (V := hc st) in *. set (names := hn st) in *.
   destruct Hok as (Hinv & HcV & Lis & Lid & Hids & Hnm).
@@ -3353,8 +3457,8 @@ Proof.
     as [G1 G2].
   set (groups := groups_loop names (fst b) (snd b) (gord s3) (gn s3) 0 _ _) in *.
   (* the hypotheses of the math lemma *)
-  assert (Hstreet : forall a b0, street src dst a b0 <-> exists u v, E u v /\ a = nm u /\ b0 = nm v).
-  { intros a b0. unfold street. rewrite Esrc, Edst, Hmy, In_combine_nth. split.
+  assert (Hstreet : forall a b0, column_street src dst a b0 <-> exists u v, E u v /\ a = nm u /\ b0 = nm v).
+  { intros a b0. unfold column_street. rewrite Esrc, Edst, In_combine_nth. split.
     - intros (k & H1 & H2). apply nth_error_mt_inv in H1 as [Hk ->]. apply nth_error_mt_inv in H2 as [_ ->].
       assert (Hkk : ((φ (ofn k)) < (φ m))%Z).
       { pose proof (nz_phi m). rewrite phi_ofn; [lia | rewrite wB_val; lia]. }
@@ -3364,8 +3468,8 @@ Proof.
       assert (Hk' : (nz k < nz m)%nat) by (unfold nz; pose proof (to_Z_bounded k); lia).
       rewrite !nth_error_mt by exact Hk'. rewrite ofn_nz. destruct (Hids k Hk) as (_ & N1 & _ & N2).
       unfold nm. rewrite N1, N2. auto. }
-  assert (Hstore : forall a, store src dst a <-> exists v, ((φ v) < (φ V))%Z /\ a = nm v).
-  { intros a. unfold store. rewrite Esrc, Edst, Hmy. split.
+  assert (Hstore : forall a, column_store src dst a <-> exists v, ((φ v) < (φ V))%Z /\ a = nm v).
+  { intros a. unfold column_store. rewrite Esrc, Edst. split.
     - intros [Ha | Ha]; apply In_nth_error in Ha as (k & Hk); apply nth_error_mt_inv in Hk as [Hk ->];
         (assert (Hkk : ((φ (ofn k)) < (φ m))%Z)
            by (pose proof (nz_phi m); rewrite phi_ofn; [lia | rewrite wB_val; lia]));
@@ -3451,7 +3555,8 @@ Proof.
           map nm (filter (pa lab csz) BN)).
   split.
   - rewrite <- Egr, <- Eav. split; cbn [fst snd]; [apply repr_nested_self | apply repr_arr_self].
-  - apply (loopy_regions_math src dst V nm E (fun v => lab.[v]) BN (pg lab csz (fst b) (snd b)) (pa lab csz)
+  - apply (proj1 (loopy_fields streets _)). fold src dst.
+    apply (loopy_regions_math src dst V nm E (fun v => lab.[v]) BN (pg lab csz (fst b) (snd b)) (pa lab csz)
              Hstreet Hstore HEV Hinj' (fun u v Hu Hv => Hl2 u v Hu Hv) HBN HBNs).
     + intros v Hv. exact (proj1 (Hpgpa v Hv)).
     + intros v Hv. exact (proj2 (Hpgpa v Hv)).
@@ -3461,12 +3566,13 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition loopy_regions : array PrimString.string -> array PrimString.string ->
+Definition loopy_regions : array (PrimString.string * PrimString.string) ->
   array (array PrimString.string) * array PrimString.string := loopy_impl.
 
 Definition loopy_regions_correct :
-  forall (src dst : list String.string) (x y : array PrimString.string),
-  valid_input src dst -> repr x src -> repr y dst ->
+  forall (streets : list (String.string * String.string))
+         (x : array (PrimString.string * PrimString.string)),
+  valid_input streets -> repr x streets ->
   exists o : list (list String.string) * list String.string,
-    repr (loopy_regions x y) o /\ loopy_regions_spec src dst o
+    repr (loopy_regions x) o /\ loopy_regions_spec streets o
   := loopy_impl_correct.

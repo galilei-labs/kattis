@@ -63,8 +63,7 @@ Fixpoint pick (mask : list bool) (values : list N) : list N
   :=
   match mask, values with
   | keep :: mask_rest, value :: rest =>
-      if keep then value :: pick mask_rest rest else pick
-        mask_rest rest
+      if keep then value :: pick mask_rest rest else pick mask_rest rest
   | _, _ => []
   end.
 
@@ -73,8 +72,7 @@ Fixpoint pick (mask : list bool) (values : list N) : list N
 Definition subset_xor (numbers : list N) (xor_value : N) :
   Prop :=
   exists mask : list bool,
-    len mask = len numbers /\ xor_sum (pick mask numbers) =
-      xor_value.
+    len mask = len numbers /\ xor_sum (pick mask numbers) = xor_value.
 
 (** [@inside xormax_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (numbers : list N) : Prop := {
@@ -82,8 +80,7 @@ Record valid_input (numbers : list N) : Prop := {
      list *)
   vi_n : 1 <= len numbers <= 100000;
   (* n integers a_1, ..., a_n (1 <= a_i <= 10^18) *)
-  vi_a : Forall (fun number => 1 <= number <= 10 ^ 18)
-    numbers;
+  vi_a : Forall (fun number => 1 <= number <= 10 ^ 18) numbers;
 }.
 
 (** ** Correctness *)
@@ -91,9 +88,7 @@ Record valid_input (numbers : list N) : Prop := {
 (** [@requirement]
     The output is the maximum XOR of any subset of the input values. *)
 Definition xormax_spec
-  (numbers : list N )
-  (output : N)
-  : Prop :=
+  (numbers : list N ) (output : N) : Prop :=
   subset_xor numbers output /\
   forall candidate, subset_xor numbers candidate ->
     candidate <= output.
@@ -125,10 +120,11 @@ Program xormax : array uint -> uint.
     [xormax_spec]. *)
 Specification xormax_correct :
   forall (numbers : list N) (numbers_arr : array uint),
-  valid_input numbers -> repr numbers_arr numbers ->
+  valid_input numbers ->
+  repr numbers_arr numbers ->
   exists output : N,
-    repr (xormax numbers_arr) output /\ xormax_spec numbers
-      output.
+    repr (xormax numbers_arr) output /\
+    xormax_spec numbers output.
 
 (** ** Complexity *)
 

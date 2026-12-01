@@ -151,25 +151,27 @@ Lemma item_loop_eq : forall v w base k row dec H,
 Proof. intros. destruct H. reflexivity. Qed.
 
 (* Items i, i+1, ..., n-1. *)
-Fixpoint items_loop (xv xw : array int) (n C1 i : int) (row : array int)
+Fixpoint items_loop (xv : array (uint * uint)) (n C1 i : int) (row : array int)
     (dec : array bool) (H : Acc (Zwf 0) (gap n i)) {struct H}
     : array int * array bool :=
   match bdec (i <? n) with
   | left Hi =>
-      let rd := item_loop xv.[i] xw.[i] (i * C1) C1 row dec
+      let item := xv.[i] in
+      let rd := item_loop (fst item) (snd item) (i * C1) C1 row dec
                   (Zwf_well_founded 0 (φ C1)) in
-      items_loop xv xw n C1 (i + 1) (fst rd) (snd rd)
+      items_loop xv n C1 (i + 1) (fst rd) (snd rd)
         (Acc_inv H (dec_step n i Hi))
   | right _ => (row, dec)
   end.
 
-Lemma items_loop_eq : forall xv xw n C1 i row dec H,
-  items_loop xv xw n C1 i row dec H =
+Lemma items_loop_eq : forall xv n C1 i row dec H,
+  items_loop xv n C1 i row dec H =
   match bdec (i <? n) with
   | left Hi =>
-      let rd := item_loop xv.[i] xw.[i] (i * C1) C1 row dec
+      let item := xv.[i] in
+      let rd := item_loop (fst item) (snd item) (i * C1) C1 row dec
                   (Zwf_well_founded 0 (φ C1)) in
-      items_loop xv xw n C1 (i + 1) (fst rd) (snd rd)
+      items_loop xv n C1 (i + 1) (fst rd) (snd rd)
         (Acc_inv H (dec_step n i Hi))
   | right _ => (row, dec)
   end.
@@ -177,27 +179,27 @@ Proof. intros. destruct H. reflexivity. Qed.
 
 (* The walk back: items i-1, ..., 0 at remaining capacity c; k cells of
    out are written. *)
-Fixpoint walk (xw : array int) (dec : array bool) (C1 i c k : int)
+Fixpoint walk (xv : array (uint * uint)) (dec : array bool) (C1 i c k : int)
     (out : array int) (H : Acc (Zwf 0) (φ i)) {struct H} : int * array int :=
   match bdec (0 <? i) with
   | left Hi =>
       let j := i - 1 in
       if dec.[j * C1 + c]
-      then walk xw dec C1 j (c - xw.[j]) (k + 1) out.[k <- j]
+      then walk xv dec C1 j (c - (snd xv.[j])) (k + 1) out.[k <- j]
              (Acc_inv H (down_step 0 i Hi))
-      else walk xw dec C1 j c k out (Acc_inv H (down_step 0 i Hi))
+      else walk xv dec C1 j c k out (Acc_inv H (down_step 0 i Hi))
   | right _ => (k, out)
   end.
 
-Lemma walk_eq : forall xw dec C1 i c k out H,
-  walk xw dec C1 i c k out H =
+Lemma walk_eq : forall xv dec C1 i c k out H,
+  walk xv dec C1 i c k out H =
   match bdec (0 <? i) with
   | left Hi =>
       let j := i - 1 in
       if dec.[j * C1 + c]
-      then walk xw dec C1 j (c - xw.[j]) (k + 1) out.[k <- j]
+      then walk xv dec C1 j (c - (snd xv.[j])) (k + 1) out.[k <- j]
              (Acc_inv H (down_step 0 i Hi))
-      else walk xw dec C1 j c k out (Acc_inv H (down_step 0 i Hi))
+      else walk xv dec C1 j c k out (Acc_inv H (down_step 0 i Hi))
   | right _ => (k, out)
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -220,13 +222,13 @@ Lemma copy_loop_eq : forall src dst m j H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition knapsack_impl (Cw : int) (xv xw : array int) : int * array int :=
+Definition knapsack_impl (Cw : int) (xv : array (uint * uint)) : int * array int :=
   let n := PArray.length xv in
   let C1 := Cw + 1 in
-  let rd := items_loop xv xw n C1 0 (PArray.make C1 0)
+  let rd := items_loop xv n C1 0 (PArray.make C1 0)
               (PArray.make (n * C1) false) (Zwf_well_founded 0 (gap n 0)) in
   let bestv := (fst rd).[Cw] in
-  let ko := walk xw (snd rd) C1 n Cw 0 (PArray.make n 0)
+  let ko := walk xv (snd rd) C1 n Cw 0 (PArray.make n 0)
               (Zwf_well_founded 0 (φ n)) in
   let k := fst ko in
   (bestv, copy_loop (snd ko) (PArray.make k 0) k 0
@@ -235,6 +237,29 @@ Definition knapsack_impl (Cw : int) (xv xw : array int) : int * array int :=
 (* ------------------------------------------------------------------ *)
 (* Math side: the dynamic program on lists                             *)
 (* ------------------------------------------------------------------ *)
+
+(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
+Local Definition get_list_N (l : list N) (k : N) : N :=
+  nth (N.to_nat k) l 0%N.
+
+(** The sum of the entries of [amounts] selected by the indices in [items]. *)
+Local Fixpoint total (amounts : list N) (items : list N) : N :=
+  match items with
+  | [] => 0%N
+  | item :: rest => (get_list_N amounts item + total amounts rest)%N
+  end.
+
+Lemma selected_total_map field items chosen :
+  field (0%N, 0%N) = 0%N -> selected_total field items chosen = total (map field items) chosen.
+Proof.
+  intro H. induction chosen as [|j rest IH]; [reflexivity|].
+  cbn [selected_total total]. rewrite <- IH. unfold get_list_N.
+  replace (nth (N.to_nat j) (map field items) 0%N) with
+    (field (nth (N.to_nat j) items (0%N, 0%N))).
+  - reflexivity.
+  - pose proof (map_nth field items (0%N, 0%N) (N.to_nat j)) as E.
+    rewrite H in E. symmetry. exact E.
+Qed.
 
 Section Math.
 Open Scope N_scope.
@@ -461,13 +486,12 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Section Proofs.
-(* the machine inputs are read at [int]: the code is written on [int], and
-   lia treats [@get uint] and [@get int] as different atoms *)
-Variables (C : N) (values weights : list N) (Cw : int) (xv xw : array int).
-Hypothesis Hvi : valid_input C values weights.
+Variables (C : N) (items : list (N * N)) (Cw : int) (xv : array (uint * uint)).
+Let values := map fst items.
+Let weights := map snd items.
+Hypothesis Hvi : valid_input C items.
 Hypothesis HC : @repr uint N _ Cw C.
-Hypothesis Hxv : @repr (array uint) (list N) _ xv values.
-Hypothesis Hxw : @repr (array uint) (list N) _ xw weights.
+Hypothesis Hitems : repr xv items.
 
 Local Notation nN := (List.length values).
 Local Notation LEN := (PArray.length xv).
@@ -478,19 +502,16 @@ Lemma Cz_val : (φ Cw) = Z.of_N C.
 Proof. unfold repr, repr_uint in HC. pose proof (to_Z_bounded Cw). lia. Qed.
 
 Lemma C_bounds : (1 <= Z.of_N C <= 2000)%Z.
-Proof. destruct Hvi as [H _ _ _ _]. lia. Qed.
+Proof. destruct Hvi as [H _ _]. lia. Qed.
 
 Lemma nN_bounds : (1 <= Z.of_nat nN <= 2000)%Z.
-Proof. destruct Hvi as [_ H _ _ _]. unfold len in H. lia. Qed.
+Proof. destruct Hvi as [_ H _]. unfold len in H. unfold values. rewrite length_map. lia. Qed.
 
 Lemma nW : List.length weights = nN.
-Proof. destruct Hvi as [_ _ H _ _]. unfold len in H. lia. Qed.
+Proof. unfold values, weights. now rewrite !length_map. Qed.
 
 Lemma LEN_val : (φ LEN) = Z.of_nat nN.
-Proof. destruct Hxv as [Hl _]. symmetry. exact Hl. Qed.
-
-Lemma LENw_val : (φ (PArray.length xw)) = Z.of_nat nN.
-Proof. destruct Hxw as [Hl _]. rewrite <- nW. symmetry. exact Hl. Qed.
+Proof. unfold values; rewrite length_map; symmetry; exact (proj1 Hitems). Qed.
 
 Lemma C1_val : (φ C1) = ((φ Cw) + 1)%Z.
 Proof. pose proof Cz_val. pose proof C_bounds. sia. Qed.
@@ -504,10 +525,12 @@ Qed.
 
 Lemma V_le : forall j, (V values j <= 10000)%N.
 Proof.
-  intros j. destruct Hvi as [_ _ _ HV _]. unfold V, get_list_N.
-  destruct (nth_in_or_default (N.to_nat (N.of_nat j)) values 0%N) as [Hin|E].
-  - rewrite Forall_forall in HV. apply HV in Hin. lia.
-  - rewrite E. lia.
+  intros j. destruct Hvi as [_ _ HV]. unfold V, get_list_N, values.
+  rewrite (map_nth fst items (0%N, 0%N)).
+  destruct (nth_in_or_default (N.to_nat (N.of_nat j)) items (0%N, 0%N)) as [Hin|E].
+  - rewrite Forall_forall in HV. specialize (HV _ Hin).
+    destruct (nth (N.to_nat (N.of_nat j)) items (0%N, 0%N)). cbn in *. lia.
+  - rewrite E. cbn. lia.
 Qed.
 
 Lemma best_le : forall i c, (i <= nN)%nat -> (Z.of_N (B i c) <= 20000000)%Z.
@@ -515,28 +538,37 @@ Proof.
   intros i c Hi. pose proof (best_bound values weights V_le i c). pose proof nN_bounds. lia.
 Qed.
 
-Lemma get_v : forall iw : int, ((φ iw) < Z.of_nat nN)%Z ->
-  (φ (xv.[iw])) = Z.of_N (V values (Z.to_nat (φ iw))).
+Lemma item_field (xa : array (uint * uint)) (ops : list (N * N))
+    (p : uint * uint -> uint) (f : N * N -> N) :
+  repr xa ops -> (forall c r, repr c r -> repr (p c) (f r)) ->
+  forall k : int, (φ k < Z.of_nat (List.length ops))%Z ->
+  φ (p xa.[k]) = Z.of_N (nth (Z.to_nat (φ k)) (map f ops) 0%N).
 Proof.
-  intros iw Hi. destruct Hxv as [_ Hc].
-  destruct (Hc (Z.to_nat (φ iw)) ltac:(lia)) as (m & Hm & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded iw); lia).
-  rewrite of_to_Z in Hr. unfold V, get_list_N. rewrite Nat2N.id.
-  rewrite (nth_error_nth _ _ _ Hm).
-  rewrite <- Hr. rewrite Z2N.id; [reflexivity|]. apply to_Z_bounded.
+  intros [_ H] F k K.
+  pose proof (to_Z_bounded k) as B.
+  assert (K' : (Z.to_nat (φ k) < List.length ops)%nat) by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by lia; exact K).
+  destruct (H _ K') as (r & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  pose proof (eq_trans (nth_error_map f _ ops) (f_equal (option_map f) E)) as G.
+  pose proof (F _ _ R) as V. unfold repr, repr_uint in V.
+  rewrite (nth_error_nth _ _ 0%N G), <- V, Z2N.id by apply to_Z_bounded.
+  reflexivity.
+Qed.
+
+Lemma get_v : forall iw : int, ((φ iw) < Z.of_nat nN)%Z ->
+  φ (fst xv.[iw]) = Z.of_N (V values (Z.to_nat (φ iw))).
+Proof.
+  intros iw Hi. unfold V, get_list_N, values. rewrite Nat2N.id.
+  unfold values in Hi. rewrite length_map in Hi.
+  exact (item_field xv items fst fst Hitems (fun _ _ H => proj1 H) iw Hi).
 Qed.
 
 Lemma get_w : forall iw : int, ((φ iw) < Z.of_nat nN)%Z ->
-  (φ (xw.[iw])) = Z.of_N (W weights (Z.to_nat (φ iw))).
+  φ (snd xv.[iw]) = Z.of_N (W weights (Z.to_nat (φ iw))).
 Proof.
-  intros iw Hi. destruct Hxw as [_ Hc].
-  destruct (Hc (Z.to_nat (φ iw)) ltac:(rewrite nW; lia)) as (m & Hm & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded iw); lia).
-  rewrite of_to_Z in Hr. unfold W, get_list_N. rewrite Nat2N.id.
-  rewrite (nth_error_nth _ _ _ Hm).
-  rewrite <- Hr. rewrite Z2N.id; [reflexivity|]. apply to_Z_bounded.
+  intros iw Hi. unfold W, get_list_N, weights. rewrite Nat2N.id.
+  unfold values in Hi. rewrite length_map in Hi.
+  exact (item_field xv items snd snd Hitems (fun _ _ H => proj2 H) iw Hi).
 Qed.
 
 Lemma idx_val : forall iw c : int, ((φ iw) < Z.of_nat nN)%Z -> ((φ c) <= (φ Cw))%Z ->
@@ -581,7 +613,7 @@ Definition dec_inv (dec : array bool) (ni : nat) (kz : N) : Prop :=
 Lemma item_loop_spec : forall iw : int, ((φ iw) < Z.of_nat nN)%Z ->
   forall (row' : array int) (dec' : array bool) z (k : int) (row : array int)
          (dec : array bool) (H : Acc (Zwf 0) (φ k)),
-  item_loop xv.[iw] xw.[iw] (iw * C1) k row dec H = (row', dec') ->
+  item_loop (fst xv.[iw]) (snd xv.[iw]) (iw * C1) k row dec H = (row', dec') ->
   (φ k) = z -> ((φ k) <= (φ Cw) + 1)%Z ->
   PArray.length row = C1 -> PArray.length dec = LEN * C1 ->
   (forall c : int, ((φ c) < (φ k))%Z ->
@@ -602,26 +634,26 @@ Proof.
   pose proof (V_le (Z.to_nat (φ iw))) as HVle.
   pose proof (to_Z_bounded k) as Bk. pose proof (to_Z_bounded iw) as Biw.
   rewrite item_loop_eq in Heq.
-  destruct (bdec (xw.[iw] <? k)) as [Hk'|Hk'].
+  destruct (bdec ((snd xv.[iw]) <? k)) as [Hk'|Hk'].
   - cbv beta iota zeta in Heq.
     pose proof Hk' as Hlt. rewrite ltb_spec in Hlt.
-    pose proof (to_Z_bounded (xw.[iw])) as Bw.
+    pose proof (to_Z_bounded ((snd xv.[iw]))) as Bw.
     assert (Ec : (φ (k - 1)) = ((φ k) - 1)%Z) by sia.
-    assert (Ecw : (φ (k - 1 - xw.[iw])) = ((φ k) - 1 - (φ (xw.[iw])))%Z) by sia.
+    assert (Ecw : (φ (k - 1 - (snd xv.[iw]))) = ((φ k) - 1 - (φ ((snd xv.[iw]))))%Z) by sia.
     assert (EkN : Z.to_N (φ (k - 1)) = (Z.to_N (φ k) - 1)%N) by lia.
-    pose proof (Hlo (k - 1 - xw.[iw]) ltac:(lia)) as Hr1.
+    pose proof (Hlo (k - 1 - (snd xv.[iw])) ltac:(lia)) as Hr1.
     pose proof (Hlo (k - 1) ltac:(lia)) as Hr2.
-    assert (EN : Z.to_N (φ (k - 1 - xw.[iw]))
+    assert (EN : Z.to_N (φ (k - 1 - (snd xv.[iw])))
                  = (Z.to_N (φ (k - 1)) - W weights (Z.to_nat (φ iw)))%N) by lia.
     rewrite EN in Hr1.
     pose proof (best_le (Z.to_nat (φ iw))
                   (Z.to_N (φ (k - 1)) - W weights (Z.to_nat (φ iw))) ltac:(lia)) as Hb1.
-    assert (Hcand : (φ (row.[k - 1 - xw.[iw]] + xv.[iw]))
-                    = ((φ (row.[k - 1 - xw.[iw]])) + (φ (xv.[iw])))%Z).
+    assert (Hcand : (φ (row.[k - 1 - (snd xv.[iw])] + (fst xv.[iw])))
+                    = ((φ (row.[k - 1 - (snd xv.[iw])])) + (φ ((fst xv.[iw]))))%Z).
     { rewrite add_spec. apply Z.mod_small. rewrite wB_val.
-      pose proof (to_Z_bounded (row.[k - 1 - xw.[iw]])). lia. }
+      pose proof (to_Z_bounded (row.[k - 1 - (snd xv.[iw])])). lia. }
     assert (Etake : take values weights (Z.to_nat (φ iw)) (Z.to_N (φ (k - 1)))
-                    = (row.[k - 1] <? row.[k - 1 - xw.[iw]] + xv.[iw])).
+                    = (row.[k - 1] <? row.[k - 1 - (snd xv.[iw])] + (fst xv.[iw]))).
     { unfold take.
       replace (W weights (Z.to_nat (φ iw)) <=? Z.to_N (φ (k - 1)))%N with true
         by (symmetry; apply N.leb_le; lia).
@@ -629,7 +661,7 @@ Proof.
       lia. }
     assert (Hset : (k - 1 <? PArray.length row) = true)
       by (rewrite ltb_spec, Hrl, HC1; lia).
-    destruct (row.[k - 1] <? row.[k - 1 - xw.[iw]] + xv.[iw]) eqn:Ecmp.
+    destruct (row.[k - 1] <? row.[k - 1 - (snd xv.[iw])] + (fst xv.[iw])) eqn:Ecmp.
     + refine (IH (φ (k - 1)) _ _ _ _ _ Heq eq_refl _ _ _ _ _ _).
       * unfold Zwf. lia.
       * lia.
@@ -690,8 +722,8 @@ Lemma items_loop_spec : forall z (iw : int) (row : array int) (dec : array bool)
   gap LEN iw = z -> ((φ iw) <= Z.of_nat nN)%Z ->
   PArray.length row = C1 -> PArray.length dec = LEN * C1 ->
   row_inv row (Z.to_nat (φ iw)) -> dec_inv dec (Z.to_nat (φ iw)) (Z.to_N ((φ Cw) + 1)) ->
-  row_inv (fst (items_loop xv xw LEN C1 iw row dec H)) nN /\
-  dec_inv (snd (items_loop xv xw LEN C1 iw row dec H)) nN (Z.to_N ((φ Cw) + 1)).
+  row_inv (fst (items_loop xv LEN C1 iw row dec H)) nN /\
+  dec_inv (snd (items_loop xv LEN C1 iw row dec H)) nN (Z.to_N ((φ Cw) + 1)).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros iw row dec H Hz Hi Hrl Hdl Hrow Hdec.
@@ -718,7 +750,7 @@ Qed.
 Lemma walk_spec : forall dec : array bool, dec_inv dec nN (Z.to_N ((φ Cw) + 1)) ->
   forall (k' : int) (out' : array int) z (i c k : int) (out : array int)
          (H : Acc (Zwf 0) (φ i)),
-  walk xw dec C1 i c k out H = (k', out') ->
+  walk xv dec C1 i c k out H = (k', out') ->
   (φ i) = z -> ((φ i) <= Z.of_nat nN)%Z -> ((φ c) <= (φ Cw))%Z ->
   ((φ k) + (φ i) <= Z.of_nat nN)%Z ->
   PArray.length out = LEN ->
@@ -747,9 +779,9 @@ Proof.
     pose proof (get_w (i - 1) ltac:(lia)) as Hw.
     destruct (take values weights (Z.to_nat (φ (i - 1))) (Z.to_N (φ c))) eqn:Et.
     + apply take_true in Et. destruct Et as [Etw _].
-      pose proof (to_Z_bounded (xw.[i - 1])) as Bw.
-      assert (Ecw : (φ (c - xw.[i - 1])) = ((φ c) - (φ (xw.[i - 1])))%Z) by sia.
-      assert (EcN : Z.to_N (φ (c - xw.[i - 1]))
+      pose proof (to_Z_bounded ((snd xv.[i - 1]))) as Bw.
+      assert (Ecw : (φ (c - (snd xv.[i - 1]))) = ((φ c) - (φ ((snd xv.[i - 1]))))%Z) by sia.
+      assert (EcN : Z.to_N (φ (c - (snd xv.[i - 1])))
                     = (Z.to_N (φ c) - W weights (Z.to_nat (φ (i - 1))))%N) by lia.
       assert (Ek1 : (φ (k + 1)) = ((φ k) + 1)%Z) by sia.
       destruct (IH (φ (i - 1)) ltac:(unfold Zwf; lia) _ _ _ _ _ Heq eq_refl
@@ -804,8 +836,8 @@ Proof.
 Qed.
 
 Lemma knapsack_impl_correct_sec : exists r : N * list N,
-  @repr (uint * array uint) (N * list N) _ (knapsack_impl Cw xv xw) r /\
-  knapsack_spec C values weights r.
+  @repr (uint * array uint) (N * list N) _ (knapsack_impl Cw xv) r /\
+  knapsack_spec C items r.
 Proof.
   pose proof Cz_val as HCz. pose proof C_bounds as HCb. pose proof nN_bounds as Hnb.
   pose proof LEN_val as HL. pose proof C1_val as HC1. pose proof LC_val as HLC.
@@ -825,13 +857,13 @@ Proof.
                 ltac:(change (φ 0) with 0%Z; lia) HmR HmD Hrow0 Hdec0) as [Hrow Hdec].
   unfold knapsack_impl. cbv zeta.
   revert Hrow Hdec.
-  destruct (items_loop xv xw LEN C1 0 (PArray.make C1 0) (PArray.make (LEN * C1) false)
+  destruct (items_loop xv LEN C1 0 (PArray.make C1 0) (PArray.make (LEN * C1) false)
               (Zwf_well_founded 0 (gap LEN 0))) as [row dec].
   cbn [fst snd]. intros Hrow Hdec.
   assert (HmO : PArray.length (PArray.make LEN 0) = LEN).
   { rewrite alength_make. replace (LEN <=? max_length) with true; [reflexivity|].
     symmetry. rewrite leb_spec, max_length_val. lia. }
-  destruct (walk xw dec C1 LEN Cw 0 (PArray.make LEN 0) (Zwf_well_founded 0 (φ LEN)))
+  destruct (walk xv dec C1 LEN Cw 0 (PArray.make LEN 0) (Zwf_well_founded 0 (φ LEN)))
     as [k' out'] eqn:Ew.
   destruct (walk_spec dec Hdec k' out' _ LEN Cw 0 (PArray.make LEN 0) _ Ew eq_refl
               ltac:(lia) ltac:(lia) ltac:(change (φ 0) with 0%Z; lia) HmO)
@@ -863,12 +895,17 @@ Proof.
         assert (G : Z.to_N (φ (res.[of_Z (Z.of_nat m)])) = nth m (recon values weights nN C) 0%N).
         { rewrite Hrc by lia. rewrite Hpost by lia. rewrite Hm'. f_equal. lia. }
         exact G.
-  - unfold knapsack_spec. cbn [fst snd]. split; [|split; [|split]].
+  - unfold knapsack_spec. cbn [fst snd].
+    repeat rewrite selected_total_map by reflexivity.
+    unfold selection. split; [|split; [|split]].
     + split; [apply recon_nodup|].
-      eapply Forall_impl; [|apply recon_bound]. unfold len. intros x Hx; cbv beta in *; lia.
+      eapply Forall_impl; [|apply recon_bound]. unfold len. unfold values. rewrite length_map. intros x Hx; cbv beta in *; lia.
     + apply recon_weight.
     + symmetry. apply recon_value.
-    + intros l [Hnd Hb] Hw. apply best_opt; [exact Hnd | exact Hb | exact Hw].
+    + intros l [Hnd Hb] Hw.
+      rewrite selected_total_map in Hw |- * by reflexivity.
+      apply best_opt; [exact Hnd | | exact Hw].
+      unfold values. rewrite length_map. exact Hb.
 Qed.
 
 End Proofs.
@@ -877,21 +914,19 @@ End Proofs.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition knapsack : uint -> array uint -> array uint -> uint * array uint
-  := knapsack_impl.
+Definition knapsack : uint -> array (uint * uint) -> uint * array uint := knapsack_impl.
 
 Definition knapsack_correct :
-  forall (C : N) (values weights : list N)
-         (xC : uint) (xv xw : array uint),
-  valid_input C values weights ->
-  repr xC C -> repr xv values -> repr xw weights ->
-  exists r : N * list N,
-    repr (knapsack xC xv xw) r /\ knapsack_spec C values weights r
+  forall (C : N) (items : list (N * N)) (xC : uint) (xv : array (uint * uint)),
+  valid_input C items -> repr xC C -> repr xv items ->
+  exists r : N * list N, repr (knapsack xC xv) r /\ knapsack_spec C items r
   := knapsack_impl_correct_sec.
 
 (* Main's executable definitions are unchanged. Cost translations and bounds
    below are proof-only additions; the specification is unconditional. *)
 Elpi complexity sumbool.
+
+
 Elpi complexity bdec.
 Elpi complexity fst.
 Elpi complexity snd.
@@ -959,6 +994,14 @@ Proof.
       : (@cost T (G v vC w wC base baseC k kC row rowC dec decC H HC) <= _)%nat) end.
 Qed.
 
+Ltac unpack_item xs xsC i :=
+  let w := fresh "itemC" in let p := fresh "item" in
+  set (w := array_elems xsC i) in *; clearbody w;
+  set (p := @PArray.get (uint * uint) xs i) in *;
+  change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) p) in w;
+  clearbody p; destruct w;
+  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+
 Lemma walk_time xw xwC dec decC C1 C1C i iC c cC k kC out outC H HC :
   (cost (extract (extract (extract (extract (extract (extract (extract
     (walk_cost stepsCM xw xwC) dec decC) C1 C1C) i iC) c cC) k kC) out outC) H HC)
@@ -975,7 +1018,12 @@ Proof.
     - lia.
     - pose proof (down_step 0 i' e) as [_ E].
       assert (Hn' : (Z.to_nat (φ (i' - 1)) <= n)%nat) by lia.
-      rewrite cost_if. destruct (dec.[(i' - 1) * C1 + c']); cost_simpl; set_simpl;
+      let idx := constr:(((i' - 1) * C1 + c')%uint63) in
+      set (choiceC := array_elems decC idx) in *; clearbody choiceC;
+      set (choice := @PArray.get bool dec idx) in *;
+      change (bool_cost stepsCM choice) in choiceC;
+      clearbody choice; destruct choiceC; cost_simpl; set_simpl;
+      try (unpack_item xw xwC (i' - 1)%uint63; cost_simpl);
       match goal with |- context [@cost ?T (?G' xw xwC dec decC C1 C1C (i' - 1)%uint63 ?ic ?c ?cc ?k ?kc ?o ?oc ?h ?hc)] =>
         have HI := (IH (i' - 1)%uint63 ic c cc k kc o oc h hc Hn'
           : (@cost T (G' xw xwC dec decC C1 C1C (i' - 1)%uint63 ic c cc k kc o oc h hc) <= _)%nat) end;
@@ -1041,15 +1089,15 @@ Ltac gen_item :=
       have HI := (item_loop_time v vc w wc b bc k kc r rc d dc h hc : (@cost T X <= _)%nat);
       let C := fresh "item_cost" in set (C := @cost T X) in *; clearbody C end end.
 
-Lemma items_loop_time xv xvC xw xwC n nC C1 C1C i iC row rowC dec decC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract
-    (items_loop_cost stepsCM xv xvC) xw xwC) n nC) C1 C1C) i iC) row rowC) dec decC) H HC)
+Lemma items_loop_time xv xvC n nC C1 C1C i iC row rowC dec decC H HC :
+  (cost (extract (extract (extract (extract (extract (extract
+    (items_loop_cost stepsCM xv xvC) n nC) C1 C1C) i iC) row rowC) dec decC) H HC)
    <= 200 * (Z.to_nat (φ C1) + 1) * Z.to_nat (gap n i) + 100)%nat.
 Proof.
   unfold items_loop_cost. cbn -[item_loop_cost].
-  match goal with |- context [@cost ?T (?G xv xvC xw xwC n nC C1 C1C i iC row rowC dec decC H HC)] =>
+  match goal with |- context [@cost ?T (?G xv xvC n nC C1 C1C i iC row rowC dec decC H HC)] =>
     assert (HG : forall m i iC row rowC dec decC H HC, (Z.to_nat (gap n i) <= m)%nat ->
-      (cost (G xv xvC xw xwC n nC C1 C1C i iC row rowC dec decC H HC)
+      (cost (G xv xvC n nC C1 C1C i iC row rowC dec decC H HC)
         <= 200 * (Z.to_nat (φ C1) + 1) * m + 100)%nat) end.
   { induction m as [|m IH]; intros i' iC' row' rowC' dec' decC' [g] HC' Hm;
       cost_simpl; bound_bdec;
@@ -1062,24 +1110,25 @@ Proof.
         assert (φ (i' + 1) = (φ i' + 1)%Z) by (zify; Z.to_euclidean_division_equations; lia).
         lia. }
       gen_item.
-      cost_destruct_prep (item_loop xv.[i'] xw.[i'] (i' * C1) C1 row' dec'
+      cost_destruct_prep (item_loop (fst xv.[i']) (snd xv.[i']) (i' * C1) C1 row' dec'
         (Zwf_well_founded 0 (φ C1))).
-      remember (item_loop xv.[i'] xw.[i'] (i' * C1) C1 row' dec'
+      remember (item_loop (fst xv.[i']) (snd xv.[i']) (i' * C1) C1 row' dec'
         (Zwf_well_founded 0 (φ C1))) as p eqn:E.
       match goal with w : prod_cost _ _ _ _ _ p |- _ => destruct w as [r rc d dc] end.
       cbn [fst snd] in *. cost_simpl.
-      match goal with |- context [@cost ?T (?G' xv xvC xw xwC n nC C1 C1C (i' + 1)%uint63 ?ic ?r ?rc ?d ?dc ?h ?hc)] =>
+      match goal with |- context [@cost ?T (?G' xv xvC n nC C1 C1C (i' + 1)%uint63 ?ic ?r ?rc ?d ?dc ?h ?hc)] =>
         have HI := (IH (i' + 1)%uint63 ic r rc d dc h hc Hm'
-          : (@cost T (G' xv xvC xw xwC n nC C1 C1C (i' + 1)%uint63 ic r rc d dc h hc) <= _)%nat) end.
+          : (@cost T (G' xv xvC n nC C1 C1C (i' + 1)%uint63 ic r rc d dc h hc) <= _)%nat) end.
+      unpack_item xv xvC i'.
       nia.
     - lia. }
-  match goal with |- context [@cost ?T (?G xv xvC xw xwC n nC C1 C1C i iC row rowC dec decC H HC)] =>
+  match goal with |- context [@cost ?T (?G xv xvC n nC C1 C1C i iC row rowC dec decC H HC)] =>
     exact (HG _ i iC row rowC dec decC H HC (le_n _)
-      : (@cost T (G xv xvC xw xwC n nC C1 C1C i iC row rowC dec decC H HC) <= _)%nat) end.
+      : (@cost T (G xv xvC n nC C1 C1C i iC row rowC dec decC H HC) <= _)%nat) end.
 Qed.
 
-Lemma walk_k xw dec C1 : forall K i c k out H, (Z.to_nat (φ i) <= K)%nat ->
-  (φ k + φ i < wB)%Z -> (φ (fst (walk xw dec C1 i c k out H)) <= φ k + φ i)%Z.
+Lemma walk_k xv dec C1 : forall K i c k out H, (Z.to_nat (φ i) <= K)%nat ->
+  (φ k + φ i < wB)%Z -> (φ (fst (walk xv dec C1 i c k out H)) <= φ k + φ i)%Z.
 Proof.
   induction K as [|K IH]; intros i c k out H HK Hb; rewrite walk_eq;
     destruct (bdec (0 <? i)) as [Hi|Hi].
@@ -1107,16 +1156,16 @@ Ltac hide_bound H T X :=
   let C := fresh "loop_cost" in set (C := @cost T X) in *; clearbody C.
 
 Ltac gen_items :=
-  try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?f ?fc ?g ?gc ?h ?hc)] =>
-    change (@cost T (G a ac b bc c cc d dc e ec f fc g gc h hc)) with
-      (cost (extract (extract (extract (extract (extract (extract (extract
-        (items_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) f fc) g gc) h hc)) end;
+  try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?f ?fc ?h ?hc)] =>
+    change (@cost T (G a ac b bc c cc d dc e ec f fc h hc)) with
+      (cost (extract (extract (extract (extract (extract (extract
+        (items_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) f fc) h hc)) end;
   zero_partial items_loop_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (extract (extract (extract (extract
-      (items_loop_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?f ?fc) ?g ?gc) ?h ?hc =>
+    lazymatch X with extract (extract (extract (extract (extract (extract
+      (items_loop_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?f ?fc) ?h ?hc =>
       let HI := fresh "Hitems" in
-      have HI := (items_loop_time a ac b bc c cc d dc e ec f fc g gc h hc : (@cost T X <= _)%nat);
+      have HI := (items_loop_time a ac b bc c cc d dc e ec f fc h hc : (@cost T X <= _)%nat);
       hide_bound HI T X end end.
 
 Ltac gen_walk :=
@@ -1145,17 +1194,17 @@ Ltac gen_copy :=
       have HI := (copy_loop_time a ac b bc c cc d dc h hc : (@cost T X <= _)%nat);
       hide_bound HI T X end end.
 
-Lemma knapsack_time : exists c1 c2, forall (capacity_int : uint) (values_arr weights_arr : array uint),
-  (cost3 knapsack_cost capacity_int values_arr weights_arr <=
+Lemma knapsack_time : exists c1 c2, forall (capacity_int : uint) (values_arr : array (uint * uint)),
+  (cost2 knapsack_cost capacity_int values_arr <=
     c1 * ((Cost.size values_arr + 1) * (Cost.size capacity_int + 1)) + c2)%nat.
 Proof.
-  exists 1000%nat, 1000%nat. intros Cw xv xw.
+  exists 1000%nat, 1000%nat. intros Cw xv.
   assert (Hcap : (Z.to_nat (φ (Cw + 1)) <= Z.to_nat (φ Cw) + 1)%nat).
   { pose proof (to_Z_bounded Cw) as Hb. rewrite add_spec.
     change (φ 1) with 1%Z. pose proof (Z.mod_le (φ Cw + 1) wB) as Hmod.
     rewrite wB_val in Hmod. lia. }
   assert (Hlen : (φ (PArray.length xv) < wB)%Z) by apply (proj2 (to_Z_bounded _)).
-  unfold cost3, knapsack_cost, knapsack_impl_cost. cost_simpl.
+  unfold cost2, knapsack_cost, knapsack_impl_cost. cost_simpl.
   gen_items. gen_walk. gen_copy.
   zero_partial make_cost.
   repeat match goal with |- context [@cost ?T ?X] =>
@@ -1174,16 +1223,16 @@ Proof.
       cost_destruct_prep t; remember t as p' eqn:E';
       match goal with w : prod_cost _ _ _ _ _ p' |- _ => destruct w as [k kc out oc] end end.
   cbn [fst snd] in *. cost_simpl.
-  change (Cost.size xv) with (Z.to_nat (φ (PArray.length@{Set} xv))).
+  change (Cost.size xv) with (Z.to_nat (φ (PArray.length xv))).
   change (Cost.size Cw) with (Z.to_nat (φ Cw)).
   change (φ 0) with 0%Z in HK.
   pose proof (to_Z_bounded k).
   match goal with |- (?lhs <= _)%nat =>
-    change (lhs <= 1000 * ((Z.to_nat (φ (PArray.length@{Set} xv)) + 1) * (Z.to_nat (φ Cw) + 1)) + 1000)%nat end.
+    change (lhs <= 1000 * ((Z.to_nat (φ (PArray.length xv)) + 1) * (Z.to_nat (φ Cw) + 1)) + 1000)%nat end.
   cbv delta [uint] in *.
-  assert (HKnat : (Z.to_nat (φ k) <= Z.to_nat (φ (PArray.length@{Set} xv)))%nat).
+  assert (HKnat : (Z.to_nat (φ k) <= Z.to_nat (φ (PArray.length xv)))%nat).
   { apply Z2Nat.inj_le; lia. }
-  set (N := Z.to_nat (φ (PArray.length@{Set} xv))) in *; clearbody N.
+  set (N := Z.to_nat (φ (PArray.length xv))) in *; clearbody N.
   set (C := Z.to_nat (φ Cw)) in *; clearbody C.
   set (D := Z.to_nat (φ (Cw + 1))) in *; clearbody D.
   set (K := Z.to_nat (φ k)) in *; clearbody K.

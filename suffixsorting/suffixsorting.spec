@@ -100,13 +100,11 @@ Record valid_input (text : string) : Prop := {
     The output is a permutation of all starting positions that orders the corresponding
     suffixes lexicographically. *)
 Definition suffix_array_spec
-  (text : string)
-  (output : list N)
-  : Prop :=
+  (text : string) (output : list N) : Prop :=
   Permutation output (positions text) /\
   forall rank, rank + 1 < len output ->
     lex_lt (suffix text (get_list_N output rank))
-           (suffix text (get_list_N output (rank + 1))).
+      (suffix text (get_list_N output (rank + 1))).
 
 (** ** Complexity *)
 
@@ -153,7 +151,8 @@ Program suffix_array : PrimString.string -> array uint.
     [suffix_array_spec]. *)
 Specification suffix_array_correct :
   forall (text : string) (text_str : PrimString.string),
-  valid_input text -> repr text_str text ->
+  valid_input text ->
+  repr text_str text ->
   exists output : list N,
     repr (suffix_array text_str) output /\
     suffix_array_spec text output.
@@ -168,7 +167,8 @@ Complexity suffix_array_cost for suffix_array.
     quantified before the inputs, on every valid input. [@requirement suffix_array_time_spec] *)
 Specification suffix_array_time : exists c1 c2 : nat,
   forall (text : string) (text_str : PrimString.string),
-  valid_input text -> repr text_str text ->
+  valid_input text ->
+  repr text_str text ->
   suffix_array_time_spec c1 c2 (size text_str) (cost1 suffix_array_cost text_str).
 
 (** [@hide] The permitted kernel primitives and their

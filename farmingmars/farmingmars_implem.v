@@ -179,10 +179,14 @@ Definition blk (n : int) : int := loop n (fun _ b => b * b <? n) (fun _ b => b +
 Elpi complexity blk.
 Arguments blk_cost : simpl never.
 
-Definition mo_le (ls rs : array int) (B : int) (a b : int) : bool :=
-  let ba := (ls.[a] - 1) / B in
-  let bb := (ls.[b] - 1) / B in
-  if ba <? bb then true else if bb <? ba then false else rs.[a] <=? rs.[b].
+Definition query_array := array (uint * uint).
+
+Definition mo_le (qs : query_array) (B : int) (a b : int) : bool :=
+  let qa := qs.[a] in
+  let qb := qs.[b] in
+  let ba := (fst qa - 1) / B in
+  let bb := (fst qb - 1) / B in
+  if ba <? bb then true else if bb <? ba then false else snd qa <=? snd qb.
 Elpi complexity mo_le.
 
 (* -- The window -- *)
@@ -261,26 +265,27 @@ Fixpoint move (ids : array int) (tl tr L R : int) (cnt ge : array int)
 Elpi complexity move.
 Arguments move_cost : simpl never.
 
-Definition mo_step (ids ls rs Q : array int) (k : int)
+Definition mo_step (ids : array int) (qs : query_array) (Q : array int) (k : int)
     (st : int * int * array int * array int * array bool)
     : int * int * array int * array int * array bool :=
   let '(L, R, cnt, ge, ans) := st in
   let q := Q.[k] in
-  let tl := ls.[q] - 1 in
-  let tr := rs.[q] in
+  let query := qs.[q] in
+  let tl := fst query - 1 in
+  let tr := snd query in
   let '(L', R', cnt', ge') :=
     move ids tl tr L R cnt ge (Zwf_well_founded 0 (mmeas tl tr L R)) in
   (L', R', cnt', ge', ans.[q <- 0 <? ge'.[(tr - tl) / 2 + 1]]).
 Elpi complexity mo_step.
 Arguments mo_step_cost : simpl never.
 
-Definition farm (p : array float) (ls rs : array uint) : array bool :=
+Definition farm (p : array float) (qs : query_array) : array bool :=
   let n := PArray.length p in
-  let m := PArray.length ls in
+  let m := PArray.length qs in
   let P := msort (fun a b => (p.[a] <=? p.[b])%float) n in
   let ids := mk_ids p P n in
-  let Q := msort (mo_le ls rs (blk n)) m in
-  snd (loop m (fun _ _ => true) (mo_step ids ls rs Q) 0
+  let Q := msort (mo_le qs (blk n)) m in
+  snd (loop m (fun _ _ => true) (mo_step ids qs Q) 0
          (0, 0, PArray.make n 0, PArray.make (n + 1) 0, PArray.make m false)).
 Elpi complexity farm.
 Arguments farm_cost : simpl never.
@@ -1455,59 +1460,80 @@ End Bridge.
 Lemma cz_false : forall k, cz (fun _ => false) k = 0%Z.
 Proof. induction k as [| k IH]; simpl; [reflexivity | rewrite IH; reflexivity]. Qed.
 
-Lemma repr_u : forall (l : list N) (t : array uint) (a : int), repr t l ->
-  (to_Z a < Z.of_nat (List.length l))%Z ->
-  to_Z t.[a] = Z.of_N (get_list_N l (Z.to_N (to_Z a))).
+Lemma repr_query (qs : list (N * N)) (x : query_array) : repr x qs ->
+  forall q, (to_Z q < Z.of_nat (List.length qs))%Z ->
+  repr x.[q] (nth (Z.to_nat (to_Z q)) qs (0,0)%N).
 Proof.
-  intros l t a [_ H] Ha. pose proof (to_Z_bounded a).
-  destruct (H (Z.to_nat (to_Z a)) ltac:(lia)) as (v & E & R).
-  unfold get_list_N. rewrite Z_N_nat, (nth_error_nth _ _ _ E).
-  rewrite Z2Nat.id in R by lia. rewrite of_to_Z in R. unfold repr, repr_uint in R.
-  rewrite <- R. pose proof (to_Z_bounded t.[a]). lia.
+  intros [_ H] q Hq.
+  pose proof (to_Z_bounded q) as B.
+  assert (K : (Z.to_nat (to_Z q) < List.length qs)%nat) by
+    (apply Nat2Z.inj_lt; rewrite Z2Nat.id by lia; exact Hq).
+  destruct (H _ K) as (v & E & R).
+  rewrite Z2Nat.id in R by lia. rewrite of_to_Z in R.
+  rewrite (nth_error_nth _ _ _ E). exact R.
 Qed.
 
+(** The entry at zero-based index [k] in [values], or zero beyond the end. *)
+Local Definition get_list_N (values : list N) (k : N) : N :=
+  nth (N.to_nat k) values 0%N.
+
 Section Main.
-Variables (ph : list R) (ls rs : list N) (p : array float) (x y : array uint).
-Hypothesis Hv : valid_input ph ls rs.
+Variables (ph : list R) (queries : list (N * N)) (p : array float) (x : query_array).
+Let ls := map fst queries.
+Let rs := map snd queries.
+Hypothesis Hv : valid_input ph queries.
 Hypothesis Hp : repr p ph.
-Hypothesis Hx : repr x ls.
-Hypothesis Hy : repr y rs.
+Hypothesis Hx : repr x queries.
 
 Let n := PArray.length p.
 Let m := PArray.length x.
 
 Lemma n_bounds : (1 <= to_Z n <= 10000)%Z.
-Proof. pose proof (vi_n _ _ _ Hv). pose proof (len_ph ph p Hp). unfold len in H. fold n in H0. lia. Qed.
+Proof. pose proof (vi_n _ _ Hv). pose proof (len_ph ph p Hp). unfold len in H. fold n in H0. lia. Qed.
 
 Lemma m_len : Z.of_nat (List.length ls) = to_Z m.
-Proof. exact (proj1 Hx). Qed.
+Proof. unfold ls; rewrite length_map; exact (proj1 Hx). Qed.
 
 Lemma m_bounds : (1 <= to_Z m <= 10000)%Z.
-Proof. pose proof (vi_m _ _ _ Hv). pose proof m_len. unfold len in H. lia. Qed.
+Proof. pose proof (vi_m _ _ Hv). pose proof m_len. unfold len in H. unfold ls in H0. rewrite length_map in H0. lia. Qed.
 
 Lemma rs_len : Z.of_nat (List.length rs) = Z.of_nat (List.length ls).
-Proof. pose proof (vi_rs _ _ _ Hv). unfold len in H. lia. Qed.
+Proof. unfold ls, rs. now rewrite !length_map. Qed.
 
 Definition lq (q : int) : N := get_list_N ls (Z.to_N (to_Z q)).
 Definition rq (q : int) : N := get_list_N rs (Z.to_N (to_Z q)).
 
 Lemma query_facts : forall q, (to_Z q < to_Z m)%Z ->
   (1 <= lq q <= rq q)%N /\ (Z.of_N (rq q) <= to_Z n)%Z /\
-  to_Z x.[q] = Z.of_N (lq q) /\ to_Z y.[q] = Z.of_N (rq q).
+  to_Z (fst x.[q]) = Z.of_N (lq q) /\ to_Z (snd x.[q]) = Z.of_N (rq q).
 Proof.
   intros q Hq. pose proof m_len. pose proof rs_len. pose proof (to_Z_bounded q).
-  destruct (vi_lr _ _ _ Hv (Z.to_N (to_Z q)) ltac:(unfold len; lia)) as [A B].
+  assert (W : (1 <= lq q <= rq q /\ rq q <= len ph)%N).
+  { unfold lq, rq, get_list_N, ls, rs. rewrite Z_N_nat.
+    rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)).
+    pose proof (vi_lr _ _ Hv) as V. rewrite Forall_forall in V.
+    assert (K : (Z.to_nat (to_Z q) < List.length queries)%nat).
+    { unfold ls in H. rewrite length_map in H. lia. }
+    specialize (V _ (nth_In queries (0%N, 0%N) K)).
+    destruct (nth (Z.to_nat (to_Z q)) queries (0%N, 0%N)). exact V. }
+  destruct W as [A B].
   pose proof (len_ph ph p Hp). fold n in H2. unfold len in B.
-  unfold lq, rq. split; [exact A |]. split; [lia |].
-  split; [exact (repr_u ls x q Hx ltac:(lia)) | exact (repr_u rs y q Hy ltac:(lia))].
+  split; [exact A |]. split; [lia |]. unfold lq, rq.
+  assert (K : (to_Z q < Z.of_nat (List.length queries))%Z).
+  { unfold ls in H. rewrite length_map in H. lia. }
+  destruct (repr_query queries x Hx q K) as [E1 E2].
+  unfold repr, repr_uint in E1, E2.
+  unfold get_list_N, ls, rs. rewrite Z_N_nat.
+  rewrite (map_nth (@fst N N) queries (0,0)%N), (map_nth (@snd N N) queries (0,0)%N).
+  split; [rewrite <- E1 | rewrite <- E2]; symmetry; apply Z2N.id, to_Z_bounded.
 Qed.
 
-Let Q := msort (mo_le x y (blk n)) m.
+Let Q := msort (mo_le x (blk n)) m.
 
 Lemma Q_spec : (forall k, (to_Z k < to_Z m)%Z -> (to_Z Q.[k] < to_Z m)%Z) /\
   (forall j, (to_Z j < to_Z m)%Z -> exists k, (to_Z k < to_Z m)%Z /\ Q.[k] = j).
 Proof.
-  destruct (msort_spec (mo_le x y (blk n)) m ltac:(pose proof m_bounds; lia)) as (_ & A & B & _).
+  destruct (msort_spec (mo_le x (blk n)) m ltac:(pose proof m_bounds; lia)) as (_ & A & B & _).
   split; [exact A | exact B].
 Qed.
 
@@ -1517,7 +1543,7 @@ Definition MLI (k : int) (st : int * int * array int * array int * array bool) :
   forall j, (to_Z j < to_Z m)%Z -> (exists k', (to_Z k' < to_Z k)%Z /\ Q.[k'] = j) ->
     (ans.[j] = true <-> usable ph (lq j) (rq j)).
 
-Lemma main_loop : MLI m (loop m (fun _ _ => true) (mo_step (idsf p) x y Q) 0
+Lemma main_loop : MLI m (loop m (fun _ _ => true) (mo_step (idsf p) x Q) 0
   (0, 0, PArray.make n 0, PArray.make (n + 1) 0, PArray.make m false)).
 Proof.
   pose proof n_bounds as Bn. pose proof m_bounds as Bm.
@@ -1545,12 +1571,12 @@ Proof.
     pose proof (Qr k ltac:(lia)) as Hq.
     destruct (query_facts _ Hq) as (Hlr & Hrn & Ex & Ey).
     set (q := Q.[k]) in *.
-    assert (Ex' : to_Z (@PArray.get int x q) = Z.of_N (lq q)) by exact Ex.
-    assert (Ey' : to_Z (@PArray.get int y q) = Z.of_N (rq q)) by exact Ey.
+    assert (Ex' : to_Z (fst x.[q]) = Z.of_N (lq q)) by exact Ex.
+    assert (Ey' : to_Z (snd x.[q]) = Z.of_N (rq q)) by exact Ey.
     clear Ex Ey.
-    assert (Etl : to_Z (@PArray.get int x q - 1) = (Z.of_N (lq q) - 1)%Z)
+    assert (Etl : to_Z (fst x.[q] - 1) = (Z.of_N (lq q) - 1)%Z)
       by (rewrite small_sub; change (to_Z 1) with 1%Z; lia).
-    set (tl := @PArray.get int x q - 1) in *. set (tr := @PArray.get int y q) in *.
+    set (tl := fst x.[q] - 1) in *. set (tr := snd x.[q]) in *.
     pose proof (move_spec (idsf p) n Hn Il Ilt tl tr ltac:(lia) _ L R cnt ge
                   (Zwf_well_founded 0 (mmeas tl tr L R)) eq_refl HC) as MS.
     cbv zeta in MS.
@@ -1568,13 +1594,13 @@ Proof.
       apply ieq in E'. subst k'. exfalso. apply E. rewrite <- Ek'. reflexivity.
 Qed.
 
-Lemma farm_correct_main : exists o : list bool, repr (farm p x y) o /\ farmingmars_spec ph ls rs o.
+Lemma farm_correct_main : exists o : list bool, repr (farm p x) o /\ farmingmars_spec ph queries o.
 Proof.
   pose proof main_loop as ML.
-  assert (Ef : farm p x y = snd (loop m (fun _ _ => true) (mo_step (idsf p) x y Q) 0
+  assert (Ef : farm p x = snd (loop m (fun _ _ => true) (mo_step (idsf p) x Q) 0
             (0, 0, PArray.make n 0, PArray.make (n + 1) 0, PArray.make m false))) by reflexivity.
   rewrite Ef.
-  destruct (loop m (fun _ _ => true) (mo_step (idsf p) x y Q) 0
+  destruct (loop m (fun _ _ => true) (mo_step (idsf p) x Q) 0
             (0, 0, PArray.make n 0, PArray.make (n + 1) 0, PArray.make m false))
     as [[[[L R] cnt] ge] ans].
   simpl in ML |- *. destruct ML as (_ & Hal & Ha).
@@ -1591,15 +1617,26 @@ Proof.
   - split.
     + rewrite Lo, Lm. exact (f_equal to_Z (eq_sym Hal)).
     + intros k Hk. rewrite Lo in Hk. exists ans.[of_nat k]. split; [apply No; exact Hk | reflexivity].
-  - split.
-    + unfold len. rewrite Lo. reflexivity.
-    + intros j Hj. unfold len in Hj.
-      rewrite (nth_error_nth _ _ _ (No (N.to_nat j) ltac:(lia))).
-      assert (Ej : to_Z (of_nat (N.to_nat j)) = Z.of_N j) by (rewrite Ofn by lia; lia).
-      assert (U1 : lq (of_nat (N.to_nat j)) = get_list_N ls j) by (unfold lq; rewrite Ej, N2Z.id; reflexivity).
-      assert (U2 : rq (of_nat (N.to_nat j)) = get_list_N rs j) by (unfold rq; rewrite Ej, N2Z.id; reflexivity).
-      rewrite <- U1, <- U2.
-      pose proof (Ha (of_nat (N.to_nat j)) ltac:(lia) ltac:(apply Qm; lia)) as HH. exact HH.
+  - unfold farmingmars_spec.
+    assert (Lq : List.length ls = List.length queries) by (unfold ls; apply length_map).
+    assert (F : forall j row result, nth_error queries j = Some row ->
+      nth_error o j = Some result -> (let '(lo, hi) := row in fun b => b = true <-> usable ph lo hi) result).
+    { intros j [lo hi] result Er Eo.
+      assert (Hj : (j < List.length ls)%nat) by (rewrite Lq; apply nth_error_Some; congruence).
+      rewrite (No j Hj) in Eo. injection Eo as <-.
+      pose proof (Ha (of_nat j) ltac:(rewrite Ofn by exact Hj; lia)
+                       ltac:(apply Qm; rewrite Ofn by exact Hj; lia)) as HH.
+      unfold lq, rq, get_list_N, ls, rs in HH. rewrite Ofn in HH by exact Hj.
+      rewrite Z_N_nat, Nat2Z.id in HH.
+      rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)) in HH.
+      rewrite (nth_error_nth _ _ (0%N, 0%N) Er) in HH. exact HH. }
+    assert (E : List.length queries = List.length o) by lia.
+    clear - F E. clearbody o. revert o E F.
+    induction queries as [|row qs IH]; intros [|r rest] E F; try discriminate.
+    + constructor.
+    + constructor.
+      * exact (F 0%nat row r eq_refl eq_refl).
+      * apply IH; [simpl in E; lia|]. intros j q x A B. exact (F (S j) q x A B).
 Qed.
 
 End Main.
@@ -1608,13 +1645,13 @@ End Main.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition farmingmars : array float -> array uint -> array uint -> array bool := farm.
+Definition farmingmars : array float -> query_array -> array bool := farm.
 Elpi complexity farmingmars.
 
 Definition farmingmars_correct :
-  forall (ph : list R) (ls rs : list N) (p : array float) (x y : array uint),
-    valid_input ph ls rs -> repr p ph -> repr x ls -> repr y rs ->
-    exists o : list bool, repr (farmingmars p x y) o /\ farmingmars_spec ph ls rs o
+  forall (ph : list R) (queries : list (N * N)) (p : array float) (x : query_array),
+    valid_input ph queries -> repr p ph -> repr x queries ->
+    exists o : list bool, repr (farmingmars p x) o /\ farmingmars_spec ph queries o
   := farm_correct_main.
 
 (* ================================================================== *)
@@ -1725,10 +1762,10 @@ Ltac xarity H := lazymatch H with
   | lbound_cost _ _ _ => constr:((3%nat, 99%nat))
   | mk_ids_cost _ _ _ => constr:((2%nat, 99%nat))
   | move_cost _ _ _ => constr:((7%nat, 99%nat))
-  | mo_step_cost _ _ _ => constr:((5%nat, 99%nat))
+  | mo_step_cost _ _ _ => constr:((4%nat, 99%nat))
   | add_cost _ _ _ => constr:((3%nat, 99%nat))
   | rem_cost _ _ _ => constr:((3%nat, 99%nat))
-  | farm_cost _ _ _ => constr:((2%nat, 99%nat))
+  | farm_cost _ _ _ => constr:((1%nat, 99%nat))
   end.
 Ltac zero_layers := repeat match goal with |- context [@cost ?T ?X] =>
   let h := xhead X in let d := xdepth X in let a := xarity h in
@@ -2097,11 +2134,20 @@ Proof.
     + assert (~ (φ (b * b) < φ n)%Z) by (rewrite <- Uint63.ltb_spec; congruence). lia.
 Qed.
 
-Lemma mo_step_time ids idsC ls lsC rs rsC Q QC k kC L R cnt ge ans stC :
-  (cost (extract (extract (extract (extract (extract (mo_step_cost stepsCM ids idsC) ls lsC) rs rsC) Q QC) k kC) (L, R, cnt, ge, ans) stC)
-    <= Z.to_nat (mmeas (ls.[Q.[k]] - 1) rs.[Q.[k]] L R) * 100 + 200)%nat.
+Ltac unpack_query qs qsC i :=
+  let cellC := fresh "queryC" in let cell := fresh "query" in
+  set (cellC := array_elems qsC i) in *; clearbody cellC;
+  set (cell := @PArray.get (uint * uint) qs i) in *;
+  change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) cell) in cellC;
+  clearbody cell; destruct cellC;
+  cbn [fst_cost snd_cost fst snd extract projT1 projT2 cost] in *.
+
+Lemma mo_step_time ids idsC qs qsC Q QC k kC L R cnt ge ans stC :
+  (cost (extract (extract (extract (extract (mo_step_cost stepsCM ids idsC) qs qsC) Q QC) k kC) (L, R, cnt, ge, ans) stC)
+    <= Z.to_nat (mmeas ((fst qs.[Q.[k]]) - 1) (snd qs.[Q.[k]]) L R) * 100 + 200)%nat.
 Proof.
   seal_rhs. unfold mo_step_cost. cost_simpl. zero_layers.
+  unpack_query qs qsC (Q.[k]).
   match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (extract (move_cost stepsCM ?a ?b) ?c ?d) ?e ?f) ?g ?h) ?i ?j) ?k1 ?l) ?m1 ?n1) ?o ?p)] =>
     gen_bound T (extract (extract (extract (extract (extract (extract (extract (move_cost stepsCM a b) c d) e f) g h) i j) k1 l) m1 n1) o p)
       (move_time a b c d e f _ g h i j k1 l m1 n1 o p (le_n _)) end.
@@ -2111,22 +2157,22 @@ Proof.
 Qed.
 
 Section Sweep.
-Variables (ids ls rs Q : array int) (n m B : int).
+Variables (ids : array int) (qs : query_array) (Q : array int) (n m B : int).
 Hypothesis HB : (1 <= φ B)%Z.
 Hypothesis Hn : (1 <= φ n <= 10000)%Z.
 Hypothesis Hm : (1 <= φ m <= 10000)%Z.
-Hypothesis Hq : forall k, (φ k < φ m)%Z -> (1 <= φ ls.[Q.[k]] <= φ rs.[Q.[k]] /\ φ rs.[Q.[k]] <= φ n)%Z.
+Hypothesis Hq : forall k, (φ k < φ m)%Z -> (1 <= φ (fst qs.[Q.[k]]) <= φ (snd qs.[Q.[k]]) /\ φ (snd qs.[Q.[k]]) <= φ n)%Z.
 Hypothesis Hs : forall k, (φ k + 1 < φ m)%Z ->
-  ((φ ls.[Q.[k]] - 1) / φ B < (φ ls.[Q.[k + 1]] - 1) / φ B \/
-   ((φ ls.[Q.[k]] - 1) / φ B = (φ ls.[Q.[k + 1]] - 1) / φ B /\ φ rs.[Q.[k]] <= φ rs.[Q.[k + 1]]))%Z.
+  ((φ (fst qs.[Q.[k]]) - 1) / φ B < (φ (fst qs.[Q.[k + 1]]) - 1) / φ B \/
+   ((φ (fst qs.[Q.[k]]) - 1) / φ B = (φ (fst qs.[Q.[k + 1]]) - 1) / φ B /\ φ (snd qs.[Q.[k]]) <= φ (snd qs.[Q.[k + 1]])))%Z.
 
 Definition SwSt : Type := (int * int * array int * array int * array bool)%type.
 
 Definition SwP (k : int) (st : SwSt) : Prop :=
   let '(L, R, _, _, _) := st in
   (0 <= φ L < φ n)%Z /\ (φ R <= φ n)%Z /\
-  ((φ k < φ m)%Z -> ((φ L / φ B < (φ ls.[Q.[k]] - 1) / φ B) \/
-                     (φ L / φ B = (φ ls.[Q.[k]] - 1) / φ B /\ φ R <= φ rs.[Q.[k]]))%Z).
+  ((φ k < φ m)%Z -> ((φ L / φ B < (φ (fst qs.[Q.[k]]) - 1) / φ B) \/
+                     (φ L / φ B = (φ (fst qs.[Q.[k]]) - 1) / φ B /\ φ R <= φ (snd qs.[Q.[k]])))%Z).
 
 Definition SwPhi (k : int) (st : SwSt) : nat :=
   let '(L, R, _, _, _) := st in
@@ -2134,19 +2180,19 @@ Definition SwPhi (k : int) (st : SwSt) : nat :=
    Z.to_nat (100 * (φ n - φ R) + 300 * φ n * (φ n / φ B + 1 - φ L / φ B)))%nat.
 
 Lemma sweep_step k L R cnt ge ans : (φ k < φ m)%Z -> SwP k (L, R, cnt, ge, ans) ->
-  SwP (k + 1) (mo_step ids ls rs Q k (L, R, cnt, ge, ans)) /\
-  (Z.to_nat (mmeas (ls.[Q.[k]] - 1) rs.[Q.[k]] L R) * 100 + 200 + 10 + 30 + SwPhi (k + 1) (mo_step ids ls rs Q k (L, R, cnt, ge, ans))
+  SwP (k + 1) (mo_step ids qs Q k (L, R, cnt, ge, ans)) /\
+  (Z.to_nat (mmeas ((fst qs.[Q.[k]]) - 1) (snd qs.[Q.[k]]) L R) * 100 + 200 + 10 + 30 + SwPhi (k + 1) (mo_step ids qs Q k (L, R, cnt, ge, ans))
      <= SwPhi k (L, R, cnt, ge, ans))%nat.
 Proof.
   intros Hk [HL [HR Hlex]]. specialize (Hlex Hk).
   destruct (Hq k Hk) as [Hq1 Hq2].
   unfold mo_step.
   set (q := Q.[k]) in *.
-  set (tl := ls.[q] - 1). set (tr := rs.[q]).
+  set (tl := (fst qs.[q]) - 1). set (tr := (snd qs.[q])).
   destruct (move ids tl tr L R cnt ge (Zwf_well_founded 0 (mmeas tl tr L R))) as [[[L' R'] c'] g'] eqn:E.
   destruct (move_LR _ ids tl tr L R cnt ge (Zwf_well_founded 0 (mmeas tl tr L R)) eq_refl) as [E1 E2].
   rewrite E in E1, E2. cbn [fst snd] in E1, E2. subst L' R'.
-  assert (Etl : (φ tl = φ ls.[q] - 1)%Z) by (unfold tl; zify; Z.to_euclidean_division_equations; lia).
+  assert (Etl : (φ tl = φ (fst qs.[q]) - 1)%Z) by (unfold tl; zify; Z.to_euclidean_division_equations; lia).
   pose proof (to_Z_bounded k) as Bk.
   assert (Ek1 : (φ (k + 1) = φ k + 1)%Z) by (zify; Z.to_euclidean_division_equations; lia).
   pose proof (gap_succ m k Hk) as Eg.
@@ -2180,17 +2226,17 @@ Qed.
 
 Lemma sweep_time {StC : SwSt -> Type} mC
   (contC : forall j, int_cost stepsCM j -> @CostM stepsCM (forall t, StC t -> @CostM stepsCM (bool_cost stepsCM true)))
-  (fC : forall j, int_cost stepsCM j -> @CostM stepsCM (forall t, StC t -> @CostM stepsCM (StC (mo_step ids ls rs Q j t))))
+  (fC : forall j, int_cost stepsCM j -> @CostM stepsCM (forall t, StC t -> @CostM stepsCM (StC (mo_step ids qs Q j t))))
   (zC : int_cost stepsCM 0%uint63) (cnt0 ge0 : array int) (ans0 : array bool) (s0C : StC (0%uint63, 0%uint63, cnt0, ge0, ans0)) :
   (forall i iC s sC, (cost (contC i iC) + cost (extract (contC i iC) s sC) <= 10)%nat) ->
   (forall k kC L R cnt ge ans stC, (cost (fC k kC) + cost (extract (fC k kC) (L, R, cnt, ge, ans) stC)
-      <= Z.to_nat (mmeas (ls.[Q.[k]] - 1) rs.[Q.[k]] L R) * 100 + 200)%nat) ->
-  (cost (extract (extract (extract (extract (extract (loop_cost stepsCM SwSt StC) m mC) (fun _ _ => true) contC) (mo_step ids ls rs Q) fC) 0%uint63 zC) (0%uint63, 0%uint63, cnt0, ge0, ans0) s0C)
+      <= Z.to_nat (mmeas ((fst qs.[Q.[k]]) - 1) (snd qs.[Q.[k]]) L R) * 100 + 200)%nat) ->
+  (cost (extract (extract (extract (extract (extract (loop_cost stepsCM SwSt StC) m mC) (fun _ _ => true) contC) (mo_step ids qs Q) fC) 0%uint63 zC) (0%uint63, 0%uint63, cnt0, ge0, ans0) s0C)
     <= Z.to_nat (φ m) * (Z.to_nat (φ B) * 100 + 400) + Z.to_nat (100 * φ n + 300 * φ n * (φ n / φ B + 1)) + 50)%nat.
 Proof.
   intros Hc Hfc.
   eapply Nat.le_trans.
-  - refine (loop_time m mC (fun _ _ => true) contC (mo_step ids ls rs Q) fC SwP SwPhi 10 _ _ 0 zC _ s0C _).
+  - refine (loop_time m mC (fun _ _ => true) contC (mo_step ids qs Q) fC SwP SwPhi 10 _ _ 0 zC _ s0C _).
     + intros i iC s sC _ _. apply Hc.
     + intros k kC [[[[L R] cnt] ge] ans] sC Hp Hk _.
       destruct (sweep_step k L R cnt ge ans Hk Hp) as [HP' HC'].
@@ -2198,7 +2244,7 @@ Proof.
     + cbn [SwP]. change (φ 0) with 0%Z. split; [lia|]. split; [lia|].
       intros Hm0. destruct (Hq 0 Hm0) as [H1 H2].
       rewrite Z.div_0_l by lia.
-      assert (0 <= (φ ls.[Q.[0]] - 1) / φ B)%Z by (apply Z.div_pos; lia). lia.
+      assert (0 <= (φ (fst qs.[Q.[0]]) - 1) / φ B)%Z by (apply Z.div_pos; lia). lia.
   - cbn [SwPhi]. unfold gap. change (φ 0) with 0%Z. rewrite ?Z.sub_0_r, ?Z.div_0_l by lia. lia.
 Qed.
 End Sweep.
@@ -2206,17 +2252,17 @@ End Sweep.
 Ltac destr_bools := repeat (match goal with |- context [bool_w ?c] =>
   lazymatch c with true => fail | false => fail | _ => cost_destruct c end end; cost_simpl).
 
-Lemma farm_concrete (p : array PrimFloat.float) pC (x y : array repr.uint) xC yC :
+Lemma farm_concrete (p : array PrimFloat.float) pC (x : query_array) xC :
   let n := PArray.length p in
   let m := PArray.length x in
   let B := blk n in
-  let Q := msort (mo_le x y B) m in
+  let Q := msort (mo_le x B) m in
   (1 <= φ n <= 10000)%Z -> (1 <= φ m <= 10000)%Z -> (1 <= φ B)%Z ->
-  (forall k, (φ k < φ m)%Z -> (1 <= φ x.[Q.[k]] <= φ y.[Q.[k]] /\ φ y.[Q.[k]] <= φ n)%Z) ->
+  (forall k, (φ k < φ m)%Z -> (1 <= φ (fst x.[Q.[k]]) <= φ (snd x.[Q.[k]]) /\ φ (snd x.[Q.[k]]) <= φ n)%Z) ->
   (forall k, (φ k + 1 < φ m)%Z ->
-    ((φ x.[Q.[k]] - 1) / φ B < (φ x.[Q.[k + 1]] - 1) / φ B \/
-     ((φ x.[Q.[k]] - 1) / φ B = (φ x.[Q.[k + 1]] - 1) / φ B /\ φ y.[Q.[k]] <= φ y.[Q.[k + 1]]))%Z) ->
-  (cost (extract (extract (farm_cost stepsCM p pC) x xC) y yC) <=
+    ((φ (fst x.[Q.[k]]) - 1) / φ B < (φ (fst x.[Q.[k + 1]]) - 1) / φ B \/
+     ((φ (fst x.[Q.[k]]) - 1) / φ B = (φ (fst x.[Q.[k + 1]]) - 1) / φ B /\ φ (snd x.[Q.[k]]) <= φ (snd x.[Q.[k + 1]])))%Z) ->
+  (cost (extract (farm_cost stepsCM p pC) x xC) <=
      (Z.to_nat (φ n) * (11 + 120) + 60) * 100 + (Z.to_nat (φ n) * (Nat.log2 (Z.to_nat (φ n)) * 50 + 200) + 100) +
      (Z.to_nat (φ n) * 60 + 100) + (Z.to_nat (φ m) * (60 + 120) + 60) * 100 +
      (Z.to_nat (φ m) * (Z.to_nat (φ B) * 100 + 400) + Z.to_nat (100 * φ n + 300 * φ n * (φ n / φ B + 1)) + 50) + 300)%nat.
@@ -2225,24 +2271,28 @@ Proof.
   seal_rhs.
   unfold farm_cost. cost_simpl. zero_layers.
   lazymatch goal with |- context [blk_cost stepsCM ?lp _] => assert (EL : n = lp) by reflexivity end.
-  lazymatch goal with |- context [extract (msort_cost stepsCM (mo_le _ _ _) _) ?lx _] => assert (EM : m = lx) by reflexivity end.
+  lazymatch goal with |- context [extract (msort_cost stepsCM (mo_le _ _) _) ?lx _] => assert (EM : m = lx) by reflexivity end.
   assert (EB : B = blk n) by reflexivity.
   (* the sort of the acres *)
   lazymatch goal with |- context [@cost ?T (extract (msort_cost stepsCM (fun i j => PrimFloat.leb p.[i] p.[j]) ?leC) ?a ?b)] =>
     gen_bound T (extract (msort_cost stepsCM (fun i j => PrimFloat.leb p.[i] p.[j]) leC) a b)
       (msort_time (fun i j => PrimFloat.leb p.[i] p.[j]) leC 11%nat ltac:(intros; cbn; lia) a b ltac:(apply length_bound)) end.
   (* the sort of the queries *)
-  lazymatch goal with |- context [@cost ?T (extract (msort_cost stepsCM (mo_le ?u ?v ?w) ?leC) ?a ?b)] =>
-    gen_bound T (extract (msort_cost stepsCM (mo_le u v w) leC) a b)
-      (msort_time (mo_le u v w) leC 60%nat ltac:(intros; cost_simpl; destr_bools; zero_layers; lia) a b ltac:(apply length_bound)) end.
+  lazymatch goal with |- context [@cost ?T (extract (msort_cost stepsCM (mo_le ?u ?w) ?leC) ?a ?b)] =>
+    gen_bound T (extract (msort_cost stepsCM (mo_le u w) leC) a b)
+      (msort_time (mo_le u w) leC 60%nat
+        ltac:(intros i iC j jC; cost_simpl;
+          lazymatch goal with |- context [array_elems ?uC i] =>
+            unpack_query u uC i; unpack_query u uC j
+          end; destr_bools; zero_layers; lia) a b ltac:(apply length_bound)) end.
   lazymatch goal with |- context [@cost ?T (extract (extract (mk_ids_cost stepsCM ?a ?b) ?c ?d) ?e ?f)] =>
     gen_bound T (extract (extract (mk_ids_cost stepsCM a b) c d) e f) (mk_ids_time a b c d e f) end.
   lazymatch goal with |- context [@cost ?T (blk_cost stepsCM ?a ?b)] =>
     gen_bound T (blk_cost stepsCM a b) (blk_time a b) end.
-  lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (loop_cost stepsCM ?St ?StC) ?mm ?mC) ?cont ?contC) (mo_step ?ids ?ls ?rs ?QQ) ?fC) ?i ?iC) (?z1, ?z2, ?c0, ?g0, ?a0) ?sC)] =>
+  lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (loop_cost stepsCM ?St ?StC) ?mm ?mC) ?cont ?contC) (mo_step ?ids ?qs ?QQ) ?fC) ?i ?iC) (?z1, ?z2, ?c0, ?g0, ?a0) ?sC)] =>
     lazymatch goal with EL : n = ?lp |- _ =>
-    gen_bound T (extract (extract (extract (extract (extract (loop_cost stepsCM St StC) mm mC) cont contC) (mo_step ids ls rs QQ) fC) i iC) (z1, z2, c0, g0, a0) sC)
-      (sweep_time ids ls rs QQ lp mm (blk lp) ltac:(exact HB) ltac:(exact Hn) ltac:(exact Hm) ltac:(exact Hq) ltac:(exact Hs)
+    gen_bound T (extract (extract (extract (extract (extract (loop_cost stepsCM St StC) mm mC) cont contC) (mo_step ids qs QQ) fC) i iC) (z1, z2, c0, g0, a0) sC)
+      (sweep_time ids qs QQ lp mm (blk lp) ltac:(exact HB) ltac:(exact Hn) ltac:(exact Hm) ltac:(exact Hq) ltac:(exact Hs)
          mC contC fC iC c0 g0 a0 sC ltac:(intros; cbn; lia) ltac:(intros; zero_layers; rewrite Nat.add_0_l; apply mo_step_time)) end end.
   match goal with |- context [loop ?a ?b ?c ?d ?e] => cost_destruct (loop a b c d e) end. cbn.
   clear Hq Hs. clearbody Q B m n.
@@ -2252,18 +2302,18 @@ Proof.
   subst RHS. lia.
 Qed.
 
-Lemma mo_le_iff (ls rs : array int) (B a b : int) :
-  mo_le ls rs B a b = true <->
-  (φ ((ls.[a] - 1) / B) < φ ((ls.[b] - 1) / B) \/
-   (φ ((ls.[a] - 1) / B) = φ ((ls.[b] - 1) / B) /\ φ rs.[a] <= φ rs.[b]))%Z.
+Lemma mo_le_iff (qs : query_array) (B a b : int) :
+  mo_le qs B a b = true <->
+  (φ (((fst qs.[a]) - 1) / B) < φ (((fst qs.[b]) - 1) / B) \/
+   (φ (((fst qs.[a]) - 1) / B) = φ (((fst qs.[b]) - 1) / B) /\ φ (snd qs.[a]) <= φ (snd qs.[b])))%Z.
 Proof.
   unfold mo_le.
-  pose proof (Uint63.ltb_spec ((ls.[a] - 1) / B) ((ls.[b] - 1) / B)) as S1.
-  pose proof (Uint63.ltb_spec ((ls.[b] - 1) / B) ((ls.[a] - 1) / B)) as S2.
-  pose proof (Uint63.leb_spec rs.[a] rs.[b]) as S3.
+  pose proof (Uint63.ltb_spec (((fst qs.[a]) - 1) / B) (((fst qs.[b]) - 1) / B)) as S1.
+  pose proof (Uint63.ltb_spec (((fst qs.[b]) - 1) / B) (((fst qs.[a]) - 1) / B)) as S2.
+  pose proof (Uint63.leb_spec (snd qs.[a]) (snd qs.[b])) as S3.
   revert S1 S2 S3.
-  generalize ((ls.[a] - 1) / B <? (ls.[b] - 1) / B) ((ls.[b] - 1) / B <? (ls.[a] - 1) / B) (rs.[a] <=? rs.[b])
-    (φ ((ls.[a] - 1) / B)) (φ ((ls.[b] - 1) / B)) (φ rs.[a]) (φ rs.[b]).
+  generalize (((fst qs.[a]) - 1) / B <? ((fst qs.[b]) - 1) / B) (((fst qs.[b]) - 1) / B <? ((fst qs.[a]) - 1) / B) ((snd qs.[a]) <=? (snd qs.[b]))
+    (φ (((fst qs.[a]) - 1) / B)) (φ (((fst qs.[b]) - 1) / B)) (φ (snd qs.[a])) (φ (snd qs.[b])).
   intros b1 b2 b3 u v r1 r2 S1 S2 S3.
   destruct b1, b2, b3; split; intros H; try reflexivity; try discriminate;
     first [ destruct S1 as [S1a S1b]; destruct S2 as [S2a S2b]; destruct S3 as [S3a S3b];
@@ -2273,14 +2323,14 @@ Proof.
                                                  | assert (r1 <= r2)%Z by lia; specialize (S3b H0); discriminate ] ] ].
 Qed.
 
-Lemma mo_le_ST (ls rs : array int) (B m : int) : ST (mo_le ls rs B) m.
+Lemma mo_le_ST (qs : query_array) (B m : int) : ST (mo_le qs B) m.
 Proof.
   split.
   - intros a b _ _ H. apply mo_le_iff.
-    assert (H0 : ~ (mo_le ls rs B a b = true)) by congruence. rewrite mo_le_iff in H0. revert H0.
-    generalize (φ ((ls.[a] - 1) / B)) (φ ((ls.[b] - 1) / B)) (φ rs.[a]) (φ rs.[b]). intros. lia.
+    assert (H0 : ~ (mo_le qs B a b = true)) by congruence. rewrite mo_le_iff in H0. revert H0.
+    generalize (φ (((fst qs.[a]) - 1) / B)) (φ (((fst qs.[b]) - 1) / B)) (φ (snd qs.[a])) (φ (snd qs.[b])). intros. lia.
   - intros a b c _ _ _ H1 H2. apply mo_le_iff. apply mo_le_iff in H1. apply mo_le_iff in H2. revert H1 H2.
-    generalize (φ ((ls.[a] - 1) / B)) (φ ((ls.[b] - 1) / B)) (φ ((ls.[c] - 1) / B)) (φ rs.[a]) (φ rs.[b]) (φ rs.[c]).
+    generalize (φ (((fst qs.[a]) - 1) / B)) (φ (((fst qs.[b]) - 1) / B)) (φ (((fst qs.[c]) - 1) / B)) (φ (snd qs.[a])) (φ (snd qs.[b])) (φ (snd qs.[c])).
     intros. lia.
 Qed.
 
@@ -2304,13 +2354,13 @@ Proof.
   pose proof (to_Z_bounded u). apply Z.mod_small. lia.
 Qed.
 
-Lemma lex_of_sorted (ls rs Q : array int) (B m : int) :
+Lemma lex_of_sorted (qs : query_array) (Q : array int) (B m : int) :
   (φ m <= 10000)%Z ->
-  (forall k, (φ k < φ m)%Z -> (1 <= φ ls.[Q.[k]])%Z) ->
-  sorted_on (mo_le ls rs B) Q 0 (φ m) ->
+  (forall k, (φ k < φ m)%Z -> (1 <= φ (fst qs.[Q.[k]]))%Z) ->
+  sorted_on (mo_le qs B) Q 0 (φ m) ->
   forall k, (φ k + 1 < φ m)%Z ->
-    ((φ ls.[Q.[k]] - 1) / φ B < (φ ls.[Q.[k + 1]] - 1) / φ B \/
-     ((φ ls.[Q.[k]] - 1) / φ B = (φ ls.[Q.[k + 1]] - 1) / φ B /\ φ rs.[Q.[k]] <= φ rs.[Q.[k + 1]]))%Z.
+    ((φ (fst qs.[Q.[k]]) - 1) / φ B < (φ (fst qs.[Q.[k + 1]]) - 1) / φ B \/
+     ((φ (fst qs.[Q.[k]]) - 1) / φ B = (φ (fst qs.[Q.[k + 1]]) - 1) / φ B /\ φ (snd qs.[Q.[k]]) <= φ (snd qs.[Q.[k + 1]])))%Z.
 Proof.
   intros Hm Hl Hsort k Hk. pose proof (to_Z_bounded k) as Bk.
   assert (Ek : (φ (k + 1) = φ k + 1)%Z).
@@ -2349,44 +2399,39 @@ Proof.
 Qed.
 
 Theorem farmingmars_time : exists c1 c2 : nat,
-  forall (ph_values : list R) (left_ends right_ends : list
-  N)
-  (ph_values_arr : array float)
-  (left_ends_arr right_ends_arr : array uint),
-  valid_input ph_values left_ends right_ends ->
-  repr ph_values_arr ph_values ->
-  repr left_ends_arr left_ends ->
-  repr right_ends_arr right_ends ->
-  (cost3 farmingmars_cost ph_values_arr left_ends_arr right_ends_arr <= c1 * ((size ph_values_arr + size left_ends_arr + 1) * (Nat.sqrt (size ph_values_arr) + Nat.log2 (size ph_values_arr + size left_ends_arr) + 1)) + c2)%nat.
+  forall (ph : list R) (queries : list (N * N)) (p : array float) (x : query_array),
+  valid_input ph queries -> repr p ph -> repr x queries ->
+  farmingmars_time_spec c1 c2 (size p) (size x) (cost2 farmingmars_cost p x).
 Proof.
   exists (200 * 100)%nat, 1000%nat.
-  intros ph ls rs p x y Hv Hp Hx Hy.
-  pose proof (n_bounds ph ls rs p x Hv Hp) as Hn.
-  pose proof (m_bounds ph ls rs p x Hv Hx) as Hm.
+  intros ph queries p x Hv Hp Hx.
+  unfold farmingmars_time_spec.
+  pose proof (n_bounds ph queries p x Hv Hp) as Hn.
+  pose proof (m_bounds ph queries p x Hv Hx) as Hm.
   pose proof (blk_spec (PArray.length p) ltac:(lia)) as [HB _].
   pose proof (blk_sqrt (PArray.length p) ltac:(lia)) as [HS1 HS2].
-  destruct (Q_spec ph ls rs p x y Hv Hx) as [HQ _].
-  destruct (msort_spec (mo_le x y (blk (PArray.length p))) (PArray.length x) ltac:(lia)) as (_ & _ & _ & Hsort).
-  specialize (Hsort (mo_le_ST _ _ _ _)).
-  pose proof (farm_concrete p (witness p) x y (witness x) (witness y)) as HF.
+  destruct (Q_spec ph queries p x Hv Hx) as [HQ _].
+  destruct (msort_spec (mo_le x (blk (PArray.length p))) (PArray.length x) ltac:(lia)) as (_ & _ & _ & Hsort).
+  specialize (Hsort (mo_le_ST _ _ _)).
+  pose proof (farm_concrete p (witness p) x (witness x)) as HF.
   cbv zeta in HF.
   specialize (HF Hn Hm HB).
   assert (Hq' : forall k : int, (φ k < φ (PArray.length x))%Z ->
-     (1 <= φ x.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k]] <= φ y.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k]] /\
-      φ y.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k]] <= φ (PArray.length p))%Z).
+     (1 <= φ (fst x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k]]) <= φ (snd x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k]]) /\
+      φ (snd x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k]]) <= φ (PArray.length p))%Z).
   { intros k Hk. pose proof (HQ k Hk) as HQk.
-    destruct (query_facts ph ls rs p x y Hv Hp Hx Hy _ HQk) as [[A1 A2] [A3 [A4 A5]]].
+    destruct (query_facts ph queries p x Hv Hp Hx _ HQk) as [[A1 A2] [A3 [A4 A5]]].
     lia. }
   specialize (HF Hq').
   assert (Hs' : forall k : int, (φ k + 1 < φ (PArray.length x))%Z ->
-     ((φ x.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k]] - 1) / φ (blk (PArray.length p)) <
-      (φ x.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k + 1]] - 1) / φ (blk (PArray.length p)) \/
-     ((φ x.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k]] - 1) / φ (blk (PArray.length p)) =
-      (φ x.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k + 1]] - 1) / φ (blk (PArray.length p)) /\
-      φ y.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k]] <= φ y.[(msort (mo_le x y (blk (PArray.length p))) (PArray.length x)).[k + 1]]))%Z).
-  { exact (lex_of_sorted x y _ (blk (PArray.length p)) (PArray.length x) ltac:(lia) (fun k Hk => proj1 (proj1 (Hq' k Hk))) Hsort). }
+     ((φ (fst x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k]]) - 1) / φ (blk (PArray.length p)) <
+      (φ (fst x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k + 1]]) - 1) / φ (blk (PArray.length p)) \/
+     ((φ (fst x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k]]) - 1) / φ (blk (PArray.length p)) =
+      (φ (fst x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k + 1]]) - 1) / φ (blk (PArray.length p)) /\
+      φ (snd x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k]]) <= φ (snd x.[(msort (mo_le x (blk (PArray.length p))) (PArray.length x)).[k + 1]])))%Z).
+  { exact (lex_of_sorted x _ (blk (PArray.length p)) (PArray.length x) ltac:(lia) (fun k Hk => proj1 (proj1 (Hq' k Hk))) Hsort). }
   specialize (HF Hs'). 
-  unfold cost3, call_cost3, call_cost2.
+  unfold cost2, call_cost2.
   change (farmingmars_cost stepsCM) with (farm_cost stepsCM). 
   zero_layers.
   rewrite !Nat.add_0_l. eapply Nat.le_trans; [exact HF|]. clear HF.

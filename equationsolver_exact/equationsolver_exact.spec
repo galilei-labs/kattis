@@ -48,8 +48,8 @@ inconsistent
 
 (** ** [@hide] Environment *)
 (* @function        solve
-   @signature       uint -> array (array float) -> array float
-                    -> outcome (array float)
+   @signature       uint -> array (array float) -> array float ->
+                    outcome (array float)
    @math_signature  N -> list (list R) -> list R -> outcome (list R)
    @summary         [solve unknown_count matrix right_sides] decides the
                     linear system matrix x = right_sides over the reals,
@@ -109,8 +109,7 @@ Definition len {A} (l : list A) : N :=
 Fixpoint dot (row vector : list R) : R :=
   match row, vector with
   | coefficient :: coefficients, component :: components =>
-      (coefficient * component + dot coefficients
-        components)%R
+      (coefficient * component + dot coefficients components)%R
   | _, _ => 0%R
   end.
 
@@ -118,19 +117,16 @@ Fixpoint dot (row vector : list R) : R :=
     real-valued linear system with matrix [matrix] and right-hand side
     [right_sides]. *)
 Definition solves (unknown_count : N)
-  (matrix : list (list R))
-    (right_sides solution : list R) : Prop :=
+  (matrix : list (list R)) (right_sides solution : list R) : Prop :=
   len solution = unknown_count /\
-  Forall2 (fun row right_side => dot row solution =
-    right_side)
-    matrix right_sides.
+  Forall2 (fun row right_side => dot row solution = right_side) matrix
+    right_sides.
 
 (** Some machine floating-point value approximates [target] with absolute error at
     most $10^{-3}$. The accuracy requirement applies only where this is
     representable; large magnitudes may have no sufficiently close float. *)
 Definition attainable (target : R) : Prop :=
-  exists float_value : R, representable (A :=
-    float) float_value /\
+  exists float_value : R, representable (A := float) float_value /\
     (Rabs (float_value - target) <= 1 / 1000)%R.
 
 (** Each component of [approximation] has absolute error at most $10^{-3}$ from
@@ -138,20 +134,18 @@ Definition attainable (target : R) : Prop :=
 Definition approximates
   (approximation solution : list R) : Prop :=
   Forall2 (fun estimate true_value =>
-             attainable true_value ->
-             (Rabs (estimate - true_value) <= 1 / 1000)%R)
+    attainable true_value ->
+    (Rabs (estimate - true_value) <= 1 / 1000)%R)
     approximation solution.
 
 (** [@inside solve_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (unknown_count : N)
-  (matrix : list (list R))
-    (right_sides : list R) : Prop := {
+  (matrix : list (list R)) (right_sides : list R) : Prop := {
   (* 1 <= n <= 100 *)
   vi_n : 1 <= unknown_count <= 100;
   (* n rows of n coefficients *)
   vi_rows : len matrix = unknown_count;
-  vi_row : Forall (fun row => len row = unknown_count)
-    matrix;
+  vi_row : Forall (fun row => len row = unknown_count) matrix;
   (* n right-hand sides *)
   vi_b : len right_sides = unknown_count;
   (* "floating point numbers" : the statement bounds
@@ -166,25 +160,21 @@ Record valid_input (unknown_count : N)
     solvable. A unique solution is approximated within 0.001 wherever that accuracy is
     representable. *)
 Definition solve_spec (unknown_count : N)
-  (matrix : list (list R))
-    (right_sides : list R) (output : outcome (list R)) :
-      Prop :=
+  (matrix : list (list R)) (right_sides : list R) (output : outcome (list R)) :
+  Prop :=
   match output with
   | Unique approximation =>
-      exists solution, solves unknown_count matrix
-        right_sides solution /\
-        (forall other, solves unknown_count matrix
-          right_sides other ->
+      exists solution, solves unknown_count matrix right_sides solution /\
+        (forall other, solves unknown_count matrix right_sides other ->
            other = solution) /\
         approximates approximation solution
   | Multiple =>
       exists solution other,
         solves unknown_count matrix right_sides solution /\
-        solves unknown_count matrix right_sides other /\
-          solution <> other
+         solves unknown_count matrix right_sides other /\
+        solution <> other
   | Inconsistent =>
-      forall solution, ~ solves unknown_count matrix
-        right_sides solution
+      forall solution, ~ solves unknown_count matrix right_sides solution
   end.
 
 (** ** Interface *)
@@ -197,8 +187,7 @@ Definition solve_spec (unknown_count : N)
     - Input [right_sides]: Right-hand-side vector of the linear system.
     - Output [output]: The output classifies the system as inconsistent, underdetermined or uniquely solvable. A unique solution is approximated within 0.001 wherever that accuracy is representable. *)
 Program solve : uint -> array
-  (array float) -> array float ->
-                  outcome (array float).
+  (array float) -> array float -> outcome (array float).
 
 (** [@example solve]
     - Sample: 1
@@ -242,18 +231,15 @@ Program solve : uint -> array
     valid represented inputs, [solve] returns a represented output
     satisfying [solve_spec]. *)
 Specification solve_correct :
-  forall (unknown_count : N) (matrix : list (list R))
-    (right_sides : list R)
-         (unknown_count_int : uint) (matrix_arr : array
-           (array float))
+  forall (unknown_count : N) (matrix : list (list R)) (right_sides : list R)
+         (unknown_count_int : uint) (matrix_arr : array (array float))
          (right_sides_arr : array float),
   valid_input unknown_count matrix right_sides ->
   repr unknown_count_int unknown_count ->
-    repr matrix_arr matrix ->
+  repr matrix_arr matrix ->
   repr right_sides_arr right_sides ->
   exists output : outcome (list R),
-    repr (solve unknown_count_int matrix_arr
-      right_sides_arr) output /\
+    repr (solve unknown_count_int matrix_arr right_sides_arr) output /\
     solve_spec unknown_count matrix right_sides output.
 
 (** [@hide] The kernel primitives (int, array, float, string) and their

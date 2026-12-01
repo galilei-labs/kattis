@@ -71,8 +71,7 @@ Definition suit_chars : String.string := "shdc".
 (** [character] occurs in [text]. *)
 Definition char_in (character : ascii)
   (text : String.string) : Prop :=
-  exists position, String.get position text = Some
-    character.
+  exists position, String.get position text = Some character.
 
 (** The zero-based position of the first occurrence of [character] in [text]. *)
 Fixpoint pos (character : ascii)
@@ -119,16 +118,15 @@ Fixpoint moves (move_count : nat)
 Definition suits_grouped
   (hand : list String.string) : Prop :=
   forall i j k first last, (i < j < k)%nat ->
-    nth_error hand i = Some first
-      -> nth_error hand k = Some last ->
+    nth_error hand i = Some first ->
+      nth_error hand k = Some last ->
     suit first = suit last ->
     exists middle, nth_error hand j = Some middle
       /\ suit middle = suit first.
 
 (** The ranks of the cards of suit [suit_char], in hand order. *)
 Definition ranks_of_suit (suit_char : ascii)
-  (hand : list String.string)
-  : list nat :=
+  (hand : list String.string) : list nat :=
   map rank (filter (fun card => Ascii.eqb
     (suit card) suit_char) hand).
 
@@ -156,13 +154,11 @@ Record valid_input (hand : list String.string) : Prop := {
   (* the first character is a digit from 2 to 9 or one of T,
     J, Q, K, A *)
   vi_rank : Forall (fun card =>
-    exists rank_char, String.get 0 card =
-                    Some rank_char
+    exists rank_char, String.get 0 card = Some rank_char
                       /\ char_in rank_char rank_order) hand;
   (* the second character is from the set {s, h, d, c} *)
   vi_suit : Forall (fun card =>
-    exists suit_char, String.get 1 card =
-                    Some suit_char
+    exists suit_char, String.get 1 card = Some suit_char
                       /\ char_in suit_char suit_chars) hand;
   (* n pairwise distinct cards *)
   vi_distinct : NoDup hand;
@@ -174,14 +170,13 @@ Record valid_input (hand : list String.string) : Prop := {
     The output is the minimum number of remove-and-reinsert moves required to group each
     suit contiguously with monotone ranks within each group. *)
 Definition min_moves_spec (hand : list String.string)
-  (output : N)
-  : Prop :=
+  (output : N) : Prop :=
   (exists final_hand,
      moves (N.to_nat output) hand final_hand
        /\ sorted_hand final_hand) /\
   (forall other_count final_hand',
-     moves other_count hand final_hand'
-       -> sorted_hand final_hand' ->
+     moves other_count hand final_hand' ->
+       sorted_hand final_hand' ->
      output <= N.of_nat other_count).
 
 (** ** Complexity *)
@@ -212,12 +207,12 @@ Program min_moves : array PrimString.string -> uint.
     the program returns a represented output satisfying
     [min_moves_spec]. *)
 Specification min_moves_correct :
-  forall (hand : list String.string)
-    (hand_arr : array PrimString.string),
-  valid_input hand -> repr hand_arr hand ->
+  forall (hand : list String.string) (hand_arr : array PrimString.string),
+  valid_input hand ->
+  repr hand_arr hand ->
   exists output : N,
-    repr (min_moves hand_arr) output
-      /\ min_moves_spec hand output.
+    repr (min_moves hand_arr) output /\
+    min_moves_spec hand output.
 
 (** ** Complexity *)
 
@@ -228,9 +223,9 @@ Complexity min_moves_cost for min_moves.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1)^2 + c2 steps of the cost model on a valid input, n the number of cards (one longest-common-subsequence table per target order, a fixed number of them), for two constants
     quantified before the inputs, on every valid input. [@requirement min_moves_time_spec] *)
 Specification min_moves_time : exists c1 c2 : nat,
-  forall (hand : list String.string)
-  (hand_arr : array PrimString.string),
-  valid_input hand -> repr hand_arr hand ->
+  forall (hand : list String.string) (hand_arr : array PrimString.string),
+  valid_input hand ->
+  repr hand_arr hand ->
   min_moves_time_spec c1 c2 (size hand_arr) (cost1 min_moves_cost hand_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

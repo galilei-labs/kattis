@@ -70,7 +70,7 @@ Definition rotate (k : nat) (sequence : list Z) : list Z :=
 (** Every nonempty prefix of [sequence] has a nonnegative sum. *)
 Definition nonneg_prefix_sums (sequence : list Z) : bool :=
   forallb (fun i => 0 <=? sum_Z (firstn i sequence))
-          (seq 1 (List.length sequence)).
+    (seq 1 (List.length sequence)).
 
 (** Test whether rotating [sequence] by [k] positions makes every prefix sum
     nonnegative. *)
@@ -80,16 +80,14 @@ Definition good_shift (sequence : list Z)
 
 (** The zero-based rotation offsets that make every nonempty prefix sum nonnegative. *)
 Definition good_shifts (sequence : list Z) : list nat :=
-  filter (good_shift sequence) (seq 0 (List.length
-    sequence)).
+  filter (good_shift sequence) (seq 0 (List.length sequence)).
 
 (** [@inside count_good_shifts_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (sequence : list Z) : Prop := {
   (* 1 <= n <= 10^6 *)
   vi_length : (1 <= len sequence <= 10 ^ 6)%N;
   (* -10^3 <= a_i <= 10^3 *)
-  vi_values : Forall (fun element => - 1000 <= element <=
-    1000) sequence;
+  vi_values : Forall (fun element => - 1000 <= element <= 1000) sequence;
 }.
 
 (** ** Correctness *)
@@ -97,8 +95,7 @@ Record valid_input (sequence : list Z) : Prop := {
 (** [@requirement]
     The output counts cyclic shifts for which every prefix sum is nonnegative. *)
 Definition count_good_shifts_spec (sequence : list Z)
-  (output : N)
-    : Prop :=
+  (output : N) : Prop :=
   output = len (good_shifts sequence).
 
 (** ** Complexity *)
@@ -143,7 +140,8 @@ Program count_good_shifts : array sint -> uint.
     [count_good_shifts_spec]. *)
 Specification count_good_shifts_correct :
   forall (sequence : list Z) (sequence_arr : array sint),
-  valid_input sequence -> repr sequence_arr sequence ->
+  valid_input sequence ->
+  repr sequence_arr sequence ->
   exists output : N,
     repr (count_good_shifts sequence_arr) output /\
     count_good_shifts_spec sequence output.
@@ -158,7 +156,8 @@ Complexity count_good_shifts_cost for count_good_shifts.
     quantified before the inputs, on every valid input. [@requirement count_good_shifts_time_spec] *)
 Specification count_good_shifts_time : exists c1 c2 : nat,
   forall (sequence : list Z) (sequence_arr : array sint),
-  valid_input sequence -> repr sequence_arr sequence ->
+  valid_input sequence ->
+  repr sequence_arr sequence ->
   count_good_shifts_time_spec c1 c2 (size sequence_arr) (cost1 count_good_shifts_cost sequence_arr).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their

@@ -271,19 +271,20 @@ Definition answer1 (xd : array pstring) (n N16 : int)
     | _ => answer2 xd n N16 cls hd cn wl wb wn s0 tgt
     end.
 
-Fixpoint qloop (xd xs xt : array pstring) (n N16 : int)
+Fixpoint qloop (xd : array pstring) (qs : array (pstring * pstring)) (n N16 : int)
     (cls hd cn wl wb wn : array int) (nq q : int)
     (out : array (option (array pstring)))
     (H : Acc (Zwf 0) (gap nq q)) {struct H} : array (option (array pstring)) :=
   match bdec (q <? nq) with
   | left Hq =>
-      qloop xd xs xt n N16 cls hd cn wl wb wn nq (q + 1)
-        out.[q <- answer1 xd n N16 cls hd cn wl wb wn xs.[q] xt.[q]]
+      let p := qs.[q] in
+      qloop xd qs n N16 cls hd cn wl wb wn nq (q + 1)
+        out.[q <- answer1 xd n N16 cls hd cn wl wb wn (fst p) (snd p)]
         (Acc_inv H (dec_step nq q Hq))
   | right _ => out
   end.
 
-Definition doublets_impl (xd xs xt : array pstring)
+Definition doublets_impl (xd : array pstring) (qs : array (pstring * pstring))
     : array (option (array pstring)) :=
   let n := PArray.length xd in
   let N16 := n * 16 in
@@ -294,8 +295,8 @@ Definition doublets_impl (xd xs xt : array pstring)
     build xd N16 0 (PArray.make N16 0) (PArray.make M_key 0)
       (PArray.make N16 0) (PArray.make N16 0) (PArray.make N16 0)
       (Zwf_well_founded 0 (gap N16 0)) in
-  let nq := PArray.length xs in
-  qloop xd xs xt n N16 cls hd cn wl wb wn nq 0 (PArray.make nq None)
+  let nq := PArray.length qs in
+  qloop xd qs n N16 cls hd cn wl wb wn nq 0 (PArray.make nq None)
     (Zwf_well_founded 0 (gap nq 0)).
 
 (* ================================================================== *)
@@ -2066,25 +2067,25 @@ End Query.
 (* All the queries                                                     *)
 (* ------------------------------------------------------------------ *)
 
-Lemma qloop_eq : forall xd xs xt n N16 cls hd cn wl wb wn nq q out H,
-  qloop xd xs xt n N16 cls hd cn wl wb wn nq q out H =
+Lemma qloop_eq : forall xd qs n N16 cls hd cn wl wb wn nq q out H,
+  qloop xd qs n N16 cls hd cn wl wb wn nq q out H =
   match bdec (q <? nq) with
   | left Hq =>
-      qloop xd xs xt n N16 cls hd cn wl wb wn nq (q + 1)
-        out.[q <- answer1 xd n N16 cls hd cn wl wb wn xs.[q] xt.[q]]
+      qloop xd qs n N16 cls hd cn wl wb wn nq (q + 1)
+        out.[q <- answer1 xd n N16 cls hd cn wl wb wn (fst qs.[q]) (snd qs.[q])]
         (Acc_inv H (dec_step nq q Hq))
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma qloop_spec : forall xd xs xt n N16 cls hd cn wl wb wn nq z q out H,
+Lemma qloop_spec : forall xd qs n N16 cls hd cn wl wb wn nq z q out H,
   gap nq q = z -> ((φ q) <= (φ nq))%Z -> PArray.length out = nq ->
-  (forall k, ((φ k) < (φ q))%Z -> out.[k] = answer1 xd n N16 cls hd cn wl wb wn xs.[k] xt.[k]) ->
-  let r := qloop xd xs xt n N16 cls hd cn wl wb wn nq q out H in
+  (forall k, ((φ k) < (φ q))%Z -> out.[k] = answer1 xd n N16 cls hd cn wl wb wn (fst qs.[k]) (snd qs.[k])) ->
+  let r := qloop xd qs n N16 cls hd cn wl wb wn nq q out H in
   PArray.length r = nq /\
-  forall k, ((φ k) < (φ nq))%Z -> r.[k] = answer1 xd n N16 cls hd cn wl wb wn xs.[k] xt.[k].
+  forall k, ((φ k) < (φ nq))%Z -> r.[k] = answer1 xd n N16 cls hd cn wl wb wn (fst qs.[k]) (snd qs.[k]).
 Proof.
-  intros xd xs xt n N16 cls hd cn wl wb wn nq z.
+  intros xd qs n N16 cls hd cn wl wb wn nq z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros q out H Hz Hq Hl Hc r. subst r. rewrite qloop_eq.
   destruct (bdec (q <? nq)) as [Hlt | Hge].
@@ -2124,14 +2125,15 @@ Proof.
 Qed.
 
 Lemma doublets_impl_correct :
-  forall (dict src tgt : list string) (xd xs xt : array PrimString.string),
-  valid_input dict src tgt -> repr xd dict -> repr xs src -> repr xt tgt ->
+  forall (dict : list string) (queries : list (string * string))
+         (xd : array pstring) (qs : array (pstring * pstring)),
+  valid_input dict queries -> repr xd dict -> repr qs queries ->
   exists o : list (option (list string)),
-    repr (doublets_impl xd xs xt) o /\ doublets_spec dict src tgt o.
+    repr (doublets_impl xd qs) o /\ doublets_spec dict queries o.
 Proof.
-  intros dict src tgt xd xs xt Hv Hd Hs Ht.
-  destruct Hv as [Vd Vw _ Vq Vp _ _].
-  pose proof (dict_len dict xd Hd) as HL0. unfold len in Vd, Vq, Vp.
+  intros dict queries xd qs Hv Hd Hqs.
+  destruct Hv as [Vd Vw _ Vq _].
+  pose proof (dict_len dict xd Hd) as HL0. unfold len in Vd, Vq.
   assert (HL : (φ (PArray.length@{Set} xd)) = Z.of_nat (List.length dict)) by exact HL0.
   assert (Hn : ((φ (PArray.length@{Set} xd)) <= 25143)%Z) by lia.
   assert (Hlen : forall i, ((φ i) < (φ (PArray.length@{Set} xd)))%Z ->
@@ -2173,30 +2175,29 @@ Proof.
   cbv zeta in F. change (PArray.length@{Set} xd * 16) with (N16 xd).
   destruct (build xd (N16 xd) 0 _ _ _ _ _ _) as [[cls hd] cn] eqn:Eb. simpl in F.
   (* the queries *)
-  pose proof (dict_len src xs Hs) as HLs0. pose proof (dict_len tgt xt Ht) as HLt.
-  assert (HLs : (φ (PArray.length@{Set} xs)) = Z.of_nat (List.length src)) by exact HLs0.
-  assert (Lo : PArray.length (PArray.make@{Set} (PArray.length@{Set} xs) (@None (array pstring))) = PArray.length@{Set} xs)
+  assert (HLs : (φ (PArray.length@{Set} qs)) = Z.of_nat (List.length queries))
+    by (symmetry; exact (proj1 Hqs)).
+  assert (Lo : PArray.length (PArray.make@{Set} (PArray.length@{Set} qs) (@None (array pstring))) = PArray.length@{Set} qs)
     by (apply lmk_o; lia).
-  destruct (qloop_spec xd xs xt (PArray.length@{Set} xd) (N16 xd) cls hd cn wl wb wn (PArray.length@{Set} xs)
-              _ 0 _ (Zwf_well_founded 0 (gap (PArray.length@{Set} xs) 0)) eq_refl
-              ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded (PArray.length@{Set} xs)); lia) Lo
+  destruct (qloop_spec xd qs (PArray.length@{Set} xd) (N16 xd) cls hd cn wl wb wn (PArray.length@{Set} qs)
+              _ 0 _ (Zwf_well_founded 0 (gap (PArray.length@{Set} qs) 0)) eq_refl
+              ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded (PArray.length@{Set} qs)); lia) Lo
               ltac:(intros k Hk; change (φ 0) with 0%Z in Hk; pose proof (to_Z_bounded k); lia))
     as (RL & RC).
-  set (out := qloop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _) in *.
-  assert (Hof : forall k, (k < List.length src)%nat -> (φ (of_Z (Z.of_nat k))) = Z.of_nat k).
+  set (out := qloop _ _ _ _ _ _ _ _ _ _ _ _ _ _) in *.
+  assert (Hof : forall k, (k < List.length queries)%nat -> (φ (of_Z (Z.of_nat k))) = Z.of_nat k).
   { intros k Hk. rewrite of_Z_spec. apply Z.mod_small. change wB with 9223372036854775808%Z.
-    pose proof (len_bound _ xs). lia. }
+    pose proof (len_bound _ qs). lia. }
   destruct (choice_list (fun k r => repr out.[of_Z (Z.of_nat k)] r /\
-                          answer dict (nth k src EmptyString) (nth k tgt EmptyString) r)
-              None (List.length src)) as (o & Ho & Hoc).
+                          answer dict (fst (nth k queries (EmptyString, EmptyString)))
+                                      (snd (nth k queries (EmptyString, EmptyString))) r)
+              None (List.length queries)) as (o & Ho & Hoc).
   { intros k Hk.
-    destruct (dict_at src xs Hs (of_Z (Z.of_nat k)) ltac:(rewrite Hof by exact Hk; lia)) as (a & Ha & Hra).
-    destruct (dict_at tgt xt Ht (of_Z (Z.of_nat k)) ltac:(rewrite Hof by exact Hk; lia)) as (b & Hb & Hrb).
-    rewrite Hof, Nat2Z.id in Ha, Hb by exact Hk.
+    destruct (proj2 Hqs k Hk) as ([a b] & E & Hra & Hrb).
     destruct (answer1_correct dict xd cls hd cn wl wb wn Hd Hn Hlen W F _ a _ b Hra Hrb) as (r & Hr1 & Hr2).
     exists r. split.
     - rewrite RC by (rewrite Hof by exact Hk; lia). exact Hr1.
-    - rewrite (nth_error_nth _ _ _ Ha), (nth_error_nth _ _ _ Hb). exact Hr2. }
+    - rewrite (nth_error_nth _ _ _ E). exact Hr2. }
   exists o. split.
   - split.
     + transitivity (φ (PArray.length out)); [rewrite Ho, RL; lia | reflexivity].
@@ -2205,9 +2206,8 @@ Proof.
       * rewrite Ho in Hk. exact (proj1 (Hoc k Hk)).
   - unfold doublets_spec.
     apply (Forall2_by_nth _ _ _ (EmptyString, EmptyString) None).
-    + rewrite length_combine, Ho. lia.
-    + intros k Hk. rewrite length_combine in Hk.
-      rewrite combine_nth by lia. simpl. apply (Hoc k). lia.
+    + symmetry. exact Ho.
+    + intros k Hk. exact (proj2 (Hoc k Hk)).
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -2215,14 +2215,14 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Definition doublets :
-  array PrimString.string -> array PrimString.string ->
-  array PrimString.string -> array (option (array PrimString.string))
+  array PrimString.string -> array (PrimString.string * PrimString.string) ->
+  array (option (array PrimString.string))
   := doublets_impl.
 
 Definition doublets_correct :
-  forall (dict src tgt : list string)
-         (xd xs xt : array PrimString.string),
-  valid_input dict src tgt -> repr xd dict -> repr xs src -> repr xt tgt ->
+  forall (dict : list string) (queries : list (string * string))
+         (xd : array pstring) (qs : array (pstring * pstring)),
+  valid_input dict queries -> repr xd dict -> repr qs queries ->
   exists o : list (option (list string)),
-    repr (doublets xd xs xt) o /\ doublets_spec dict src tgt o
+    repr (doublets xd qs) o /\ doublets_spec dict queries o
   := doublets_impl_correct.

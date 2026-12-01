@@ -3,7 +3,7 @@
    rows of a layered graph.
 
    Code.
-   - Names.  Every name of the n given lines goes through [intern]: a hash
+   - Names.  Every name of the n column_given lines goes through [intern]: a hash
      table with chaining, in flat arrays.  [hkeys.[i]] is the name of id i,
      [hnxt.[i]] the next id of its chain (encoded i+1, 0 = end of chain),
      [hhead.[b]] the first id of bucket b (encoded).  A new name gets the
@@ -13,7 +13,7 @@
      line l are stored in [ia.[l]], [ib.[l]].
    - Closure.  k distinct names give a layered graph on N = 2k vertices:
      vertex a (a < k) is "name a, no has-a step yet", vertex a+k is "name
-     a, a has-a step used".  A given line "a is-a b" gives the edges
+     a, a has-a step used".  A column_given line "a is-a b" gives the edges
      a -> b and a+k -> b+k, a line "a has-a b" the edges a -> b+k and
      a+k -> b+k.  One flat table of N rows of W = ceil(N/63) Uint63 words
      each, 63 bits per word, bit v of row u at word u*W + v/63, bit v mod 63.
@@ -146,14 +146,26 @@ Definition intern (st : ht) (s : pstr) : ht * int :=
   else (st, p - 1).
 Elpi complexity intern.
 
+Definition src_at (xf : relation_array) i := subject xf.[i].
+Definition kind_at (xf : relation_array) i := relationship_kind xf.[i].
+Definition dst_at (xf : relation_array) i := object xf.[i].
+Elpi complexity fst.
+Elpi complexity snd.
+Elpi complexity src_at.
+Elpi complexity kind_at.
+Elpi complexity dst_at.
+Arguments src_at_cost : simpl never.
+Arguments dst_at_cost : simpl never.
+Arguments kind_at_cost : simpl never.
+
 (* lines i .. n-1: intern both names, record their ids *)
-Fixpoint iloop (xsrc xdst : array pstr) (n i : int) (st : ht) (ia ib : array int)
+Fixpoint iloop (xf : relation_array) (n i : int) (st : ht) (ia ib : array int)
     (H : Acc (Zwf 0) (gap n i)) {struct H} : ht * array int * array int :=
   match bdec (i <? n) with
   | left Hi =>
-      let (st1, a) := intern st xsrc.[i] in
-      let (st2, b) := intern st1 xdst.[i] in
-      iloop xsrc xdst n (i + 1) st2 ia.[i <- a] ib.[i <- b]
+      let (st1, a) := intern st (src_at xf i) in
+      let (st2, b) := intern st1 (dst_at xf i) in
+      iloop xf n (i + 1) st2 ia.[i <- a] ib.[i <- b]
         (Acc_inv H (dec_step n i Hi))
   | right _ => (st, ia, ib)
   end.
@@ -175,17 +187,17 @@ Definition setbit (T : array int) (W u v : int) : array int :=
 Elpi complexity setbit.
 
 (* the edges of lines l .. n-1 *)
-Fixpoint eloop (xrs : array relkind) (ia ib : array int) (k W n l : int)
+Fixpoint eloop (xf : relation_array) (ia ib : array int) (k W n l : int)
     (T : array int) (H : Acc (Zwf 0) (gap n l)) {struct H} : array int :=
   match bdec (l <? n) with
   | left Hl =>
       let a := ia.[l] in
       let b := ib.[l] in
-      let T' := match xrs.[l] with
+      let T' := match (kind_at xf l) with
                 | IsA => setbit (setbit T W a b) W (a + k) (b + k)
                 | HasA => setbit (setbit T W a (b + k)) W (a + k) (b + k)
                 end in
-      eloop xrs ia ib k W n (l + 1) T' (Acc_inv H (dec_step n l Hl))
+      eloop xf ia ib k W n (l + 1) T' (Acc_inv H (dec_step n l Hl))
   | right _ => T
   end.
 Elpi complexity eloop.
@@ -248,23 +260,21 @@ Definition answer (st : ht) (T : array int) (W k : int) (s1 s2 : pstr)
        end.
 Elpi complexity answer.
 
-Definition isahasa_impl (xsrc : array pstr) (xrs : array relkind)
-    (xdst : array pstr) (xqsrc : array pstr) (xqrs : array relkind)
-    (xqdst : array pstr) : array bool :=
-  let n := PArray.length xsrc in
+Definition isahasa_impl (xf xq : relation_array) : array bool :=
+  let n := PArray.length xf in
   let cap := n + n in
   let st0 := mkht (PArray.make@{Set} cap ""%pstring) (PArray.make@{Set} cap 0)
                   (PArray.make@{Set} 1024 0) 0 in
-  let '(st, ia, ib) := iloop xsrc xdst n 0 st0 (PArray.make@{Set} n 0) (PArray.make@{Set} n 0)
+  let '(st, ia, ib) := iloop xf n 0 st0 (PArray.make@{Set} n 0) (PArray.make@{Set} n 0)
                          (Zwf_well_founded 0 (gap n 0)) in
   let k := hcnt st in
   let N := k + k in
   let W := (N + 62) / 63 in
-  let T0 := eloop xrs ia ib k W n 0 (PArray.make@{Set} (N * W) 0)
+  let T0 := eloop xf ia ib k W n 0 (PArray.make@{Set} (N * W) 0)
               (Zwf_well_founded 0 (gap n 0)) in
   let T := fw_outer T0 N W 0 (Zwf_well_founded 0 (gap N 0)) in
-  let m := PArray.length xqsrc in
-  fill (fun j => answer st T W k xqsrc.[j] xqdst.[j] xqrs.[j]) m 0
+  let m := PArray.length xq in
+  fill (fun j => answer st T W k (src_at xq j) (dst_at xq j) (kind_at xq j)) m 0
     (PArray.make@{Set} m false) (Zwf_well_founded 0 (gap m 0)).
 Elpi complexity isahasa_impl.
 
@@ -475,17 +485,17 @@ Lemma fw_outer_eq : forall T N W w H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma eloop_eq : forall xrs ia ib k W n l T H,
-  eloop xrs ia ib k W n l T H =
+Lemma eloop_eq : forall xf ia ib k W n l T H,
+  eloop xf ia ib k W n l T H =
   match bdec (l <? n) with
   | left Hl =>
       let a := ia.[l] in
       let b := ib.[l] in
-      let T' := match xrs.[l] with
+      let T' := match (kind_at xf l) with
                 | IsA => setbit (setbit T W a b) W (a + k) (b + k)
                 | HasA => setbit (setbit T W a (b + k)) W (a + k) (b + k)
                 end in
-      eloop xrs ia ib k W n (l + 1) T' (Acc_inv H (dec_step n l Hl))
+      eloop xf ia ib k W n (l + 1) T' (Acc_inv H (dec_step n l Hl))
   | right _ => T
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -515,13 +525,13 @@ Lemma walk_eq : forall s keys nxt p H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma iloop_eq : forall xsrc xdst n i st ia ib H,
-  iloop xsrc xdst n i st ia ib H =
+Lemma iloop_eq : forall xf n i st ia ib H,
+  iloop xf n i st ia ib H =
   match bdec (i <? n) with
   | left Hi =>
-      let (st1, a) := intern st xsrc.[i] in
-      let (st2, b) := intern st1 xdst.[i] in
-      iloop xsrc xdst n (i + 1) st2 ia.[i <- a] ib.[i <- b]
+      let (st1, a) := intern st (src_at xf i) in
+      let (st2, b) := intern st1 (dst_at xf i) in
+      iloop xf n (i + 1) st2 ia.[i <- a] ib.[i <- b]
         (Acc_inv H (dec_step n i Hi))
   | right _ => (st, ia, ib)
   end.
@@ -786,7 +796,7 @@ Qed.
 Section Layered.
   Local Open Scope Z_scope.
 
-  (* k ids; ei a b / eh a b: a given is-a / has-a line from id a to id b *)
+  (* k ids; ei a b / eh a b: a column_given is-a / has-a line from id a to id b *)
   Variable k : Z.
   Variables ei eh : Z -> Z -> Prop.
   Hypothesis Hei : forall a b, ei a b -> (0 <= a < k /\ 0 <= b < k)%Z.
@@ -1291,26 +1301,26 @@ Qed.
 (* Interning every name                                                *)
 (* ------------------------------------------------------------------ *)
 
-Definition LineInv (xsrc xdst : array pstr) (i : int) (st : ht) (ia ib : array int) : Prop :=
+Definition LineInv (xf : relation_array) (i : int) (st : ht) (ia ib : array int) : Prop :=
   forall l, ((φ l) < (φ i))%Z ->
-    ((φ (ia.[l])) < (φ (hcnt st)))%Z /\ (hkeys st).[ia.[l]] = xsrc.[l] /\
-    ((φ (ib.[l])) < (φ (hcnt st)))%Z /\ (hkeys st).[ib.[l]] = xdst.[l].
+    ((φ (ia.[l])) < (φ (hcnt st)))%Z /\ (hkeys st).[ia.[l]] = (src_at xf l) /\
+    ((φ (ib.[l])) < (φ (hcnt st)))%Z /\ (hkeys st).[ib.[l]] = (dst_at xf l).
 
-Definition NameInv (xsrc xdst : array pstr) (i : int) (st : ht) : Prop :=
+Definition NameInv (xf : relation_array) (i : int) (st : ht) : Prop :=
   forall j, ((φ j) < (φ (hcnt st)))%Z ->
-    exists l, ((φ l) < (φ i))%Z /\ ((hkeys st).[j] = xsrc.[l] \/ (hkeys st).[j] = xdst.[l]).
+    exists l, ((φ l) < (φ i))%Z /\ ((hkeys st).[j] = (src_at xf l) \/ (hkeys st).[j] = (dst_at xf l)).
 
-Lemma iloop_spec : forall xsrc xdst n cap,
+Lemma iloop_spec : forall xf n cap,
   ((φ n) <= 10000)%Z -> (φ cap) = ((φ n) + (φ n))%Z ->
   forall z i st ia ib H, gap n i = z -> ((φ i) <= (φ n))%Z ->
   (φ (PArray.length ia)) = (φ n) -> (φ (PArray.length ib)) = (φ n) ->
   HTinv st cap -> ((φ (hcnt st)) <= (φ i) + (φ i))%Z ->
-  LineInv xsrc xdst i st ia ib -> NameInv xsrc xdst i st ->
-  forall st' ia' ib', iloop xsrc xdst n i st ia ib H = (st', ia', ib') ->
+  LineInv xf i st ia ib -> NameInv xf i st ->
+  forall st' ia' ib', iloop xf n i st ia ib H = (st', ia', ib') ->
   HTinv st' cap /\ ((φ (hcnt st')) <= (φ n) + (φ n))%Z /\
-  LineInv xsrc xdst n st' ia' ib' /\ NameInv xsrc xdst n st'.
+  LineInv xf n st' ia' ib' /\ NameInv xf n st'.
 Proof.
-  intros xsrc xdst n cap Hn Hcap z.
+  intros xf n cap Hn Hcap z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i st ia ib H Hz Hi Hla Hlb I Hc LI NI st' ia' ib' Hres.
   rewrite iloop_eq in Hres.
@@ -1318,8 +1328,8 @@ Proof.
   - pose proof Hin as Hin'. rewrite ltb_spec in Hin'.
     pose proof (to_Z_bounded i) as Bi.
     assert (Hi1 : (φ (i + 1)) = ((φ i) + 1)%Z) by (apply succ_spec; lia).
-    destruct (intern st xsrc.[i]) as [st1 a] eqn:E1.
-    destruct (intern st1 xdst.[i]) as [st2 b] eqn:E2.
+    destruct (intern st (src_at xf i)) as [st1 a] eqn:E1.
+    destruct (intern st1 (dst_at xf i)) as [st2 b] eqn:E2.
     cbv beta iota in Hres.
     destruct (intern_spec st cap _ st1 a I ltac:(lia) E1)
       as (I1 & Ha & Ka & Hc1 & Old1 & New1).
@@ -1361,26 +1371,26 @@ Qed.
 (* The edges                                                           *)
 (* ------------------------------------------------------------------ *)
 
-Definition edge_of (xrs : array relkind) (ia ib : array int) (k : Z) (l : int) (u v : Z) : Prop :=
-  match xrs.[l] with
+Definition edge_of (xf : relation_array) (ia ib : array int) (k : Z) (l : int) (u v : Z) : Prop :=
+  match (kind_at xf l) with
   | IsA => (u = (φ (ia.[l])) /\ v = (φ (ib.[l]))) \/ (u = (φ (ia.[l])) + k /\ v = (φ (ib.[l])) + k)
   | HasA => (u = (φ (ia.[l])) /\ v = (φ (ib.[l])) + k) \/ (u = (φ (ia.[l])) + k /\ v = (φ (ib.[l])) + k)
   end%Z.
 
-Lemma eloop_spec : forall xrs ia ib k W n N, geom N W ->
+Lemma eloop_spec : forall xf ia ib k W n N, geom N W ->
   (φ N) = ((φ k) + (φ k))%Z -> ((φ k) <= 500)%Z ->
   (forall l, ((φ l) < (φ n))%Z -> ((φ (ia.[l])) < (φ k) /\ (φ (ib.[l])) < (φ k))%Z) ->
   forall z l T H, gap n l = z -> ((φ l) <= (φ n))%Z ->
   (φ (PArray.length T)) = ((φ N) * (φ W))%Z ->
   (forall u v, ((φ u) < (φ N))%Z -> ((φ v) < (φ N))%Z ->
      (getbit T W u v = true <->
-      exists l', ((φ l') < (φ l))%Z /\ edge_of xrs ia ib (φ k) l' (φ u) (φ v))) ->
-  (φ (PArray.length (eloop xrs ia ib k W n l T H))) = ((φ N) * (φ W))%Z /\
+      exists l', ((φ l') < (φ l))%Z /\ edge_of xf ia ib (φ k) l' (φ u) (φ v))) ->
+  (φ (PArray.length (eloop xf ia ib k W n l T H))) = ((φ N) * (φ W))%Z /\
   (forall u v, ((φ u) < (φ N))%Z -> ((φ v) < (φ N))%Z ->
-     (getbit (eloop xrs ia ib k W n l T H) W u v = true <->
-      exists l', ((φ l') < (φ n))%Z /\ edge_of xrs ia ib (φ k) l' (φ u) (φ v))).
+     (getbit (eloop xf ia ib k W n l T H) W u v = true <->
+      exists l', ((φ l') < (φ n))%Z /\ edge_of xf ia ib (φ k) l' (φ u) (φ v))).
 Proof.
-  intros xrs ia ib k W n N G HN Hk Hid z.
+  intros xf ia ib k W n N G HN Hk Hid z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros l T H Hz Hl HL Inv.
   rewrite eloop_eq.
@@ -1398,13 +1408,13 @@ Proof.
     assert (Step : forall T1, (φ (PArray.length T1)) = ((φ N) * (φ W))%Z ->
       (forall u v, ((φ u) < (φ N))%Z -> ((φ v) < (φ N))%Z ->
         (getbit T1 W u v = true <->
-         (exists l', ((φ l') < (φ l))%Z /\ edge_of xrs ia ib (φ k) l' (φ u) (φ v)) \/
-         edge_of xrs ia ib (φ k) l (φ u) (φ v))) ->
-      (φ (PArray.length (eloop xrs ia ib k W n (l + 1) T1 (Acc_inv H (dec_step n l Hln)))))
+         (exists l', ((φ l') < (φ l))%Z /\ edge_of xf ia ib (φ k) l' (φ u) (φ v)) \/
+         edge_of xf ia ib (φ k) l (φ u) (φ v))) ->
+      (φ (PArray.length (eloop xf ia ib k W n (l + 1) T1 (Acc_inv H (dec_step n l Hln)))))
         = ((φ N) * (φ W))%Z /\
       (forall u v, ((φ u) < (φ N))%Z -> ((φ v) < (φ N))%Z ->
-        (getbit (eloop xrs ia ib k W n (l + 1) T1 (Acc_inv H (dec_step n l Hln))) W u v = true <->
-         exists l', ((φ l') < (φ n))%Z /\ edge_of xrs ia ib (φ k) l' (φ u) (φ v)))).
+        (getbit (eloop xf ia ib k W n (l + 1) T1 (Acc_inv H (dec_step n l Hln))) W u v = true <->
+         exists l', ((φ l') < (φ n))%Z /\ edge_of xf ia ib (φ k) l' (φ u) (φ v)))).
     { intros T1 HL1 Inv1.
       eapply IH; [ | reflexivity | lia | exact HL1 | ].
       - rewrite <- Hz. apply dec_step. exact Hln.
@@ -1416,7 +1426,7 @@ Proof.
           * right. assert (l' = l) by (apply to_Z_inj; exact E). subst l'. exact Ed.
           * left. exists l'. split; [lia | exact Ed]. }
     unfold edge_of in Step at 2. fold a b in Step.
-    destruct (xrs.[l]) eqn:Er; apply Step.
+    destruct ((kind_at xf l)) eqn:Er; apply Step.
     + rewrite !SL. exact HL.
     + intros u v Hu Hv.
       rewrite (getbit_setbit N W) by (try rewrite SL; first [exact G | exact HL | lia]).
@@ -1524,22 +1534,24 @@ Qed.
 Lemma to_of_small : forall z : Z, (0 <= z < 9223372036854775808)%Z -> (φ (of_Z z)) = z.
 Proof. intros z Hz. rewrite of_Z_spec. apply Z.mod_small. rewrite wB_val. exact Hz. Qed.
 
-Lemma repr_str_int : forall (xa : array pstr) (la : list String.string), repr xa la ->
-  forall l : int, ((φ l) < Z.of_nat (List.length la))%Z ->
-    nth_error la (Z.to_nat (φ l)) = Some (to_math xa.[l]).
+Lemma field_cell {A B : Type} (xf : relation_array) (rows : list relation_record)
+    (f : relation_cell -> A) (g : relation_record -> B) (decode : A -> B) :
+  repr xf rows -> (forall x y, repr x y -> decode (f x) = g y) ->
+  (φ (PArray.length xf) = Z.of_nat (List.length (map g rows)))%Z /\
+  forall j, (j < List.length (map g rows))%nat ->
+    nth_error (map g rows) j = Some (decode (f xf.[of_Z (Z.of_nat j)])).
 Proof.
-  intros xa la H l Hl. destruct (repr_arr_str xa la H) as [Hlen Hc].
-  pose proof (to_Z_bounded l).
-  rewrite Hc by lia. rewrite of_to_nat. reflexivity.
+  intros [L H] F. rewrite length_map. split; [symmetry; exact L|].
+  intros j Hj. destruct (H j Hj) as (m & E & R).
+  rewrite nth_error_map, E. cbn. apply f_equal. symmetry. exact (F _ _ R).
 Qed.
 
-Lemma repr_rel_int : forall (xa : array relkind) (la : list relkind), repr xa la ->
-  forall l : int, ((φ l) < Z.of_nat (List.length la))%Z ->
-    nth_error la (Z.to_nat (φ l)) = Some xa.[l].
+Lemma field_int {B : Type} (rows : list B) (f : int -> B) :
+  (forall j, (j < List.length rows)%nat -> nth_error rows j = Some (f (of_Z (Z.of_nat j)))) ->
+  forall l, (φ l < Z.of_nat (List.length rows))%Z -> nth_error rows (Z.to_nat (φ l)) = Some (f l).
 Proof.
-  intros xa la H l Hl. destruct (repr_arr_rel xa la H) as [Hlen Hc].
-  pose proof (to_Z_bounded l).
-  rewrite Hc by lia. rewrite of_to_nat. reflexivity.
+  intros H l Hl. pose proof (to_Z_bounded l). rewrite H by lia.
+  rewrite of_to_nat. reflexivity.
 Qed.
 
 Lemma count_bound : forall (keys : array pstr) (c : int) (names : list String.string),
@@ -1585,44 +1597,168 @@ Qed.
 (* Correctness                                                         *)
 (* ------------------------------------------------------------------ *)
 
+Local Notation string := String.string.
+Local Notation EmptyString := String.EmptyString.
+Definition sources (xs : list relation_record) := map subject xs.
+Definition kinds (xs : list relation_record) := map relationship_kind xs.
+Definition targets (xs : list relation_record) := map object xs.
+(** An input line states the relationship of kind [kind] from [from_class] to
+    [to_class]. *)
+Definition column_given (given_sources : list string)
+  (given_kinds : list relkind)
+    (given_targets : list string) (kind : relkind)
+    (from_class to_class : string) : Prop :=
+  exists i, nth_error given_sources i = Some from_class /\
+            nth_error given_kinds i = Some kind /\
+            nth_error given_targets i = Some to_class.
+
+(** An input relationship of either kind goes from [from_class] to [to_class]. *)
+Definition column_any_given given_sources given_kinds given_targets
+    (from_class to_class : string) : Prop :=
+  column_given given_sources given_kinds given_targets IsA
+    from_class to_class \/
+  column_given given_sources given_kinds given_targets HasA
+    from_class to_class.
+
+(** A chain of zero or more column_given is-a relationships leads from [from_class] to
+    [to_class]. *)
+Definition column_is_a given_sources given_kinds given_targets :
+  relation string :=
+  clos_refl_trans string (column_given given_sources given_kinds
+    given_targets IsA).
+
+(** A chain of column_given relationships leads from [from_class] to [to_class] and
+    contains at least one has-a step. *)
+Definition column_has_a given_sources given_kinds given_targets
+    (from_class to_class : string) : Prop :=
+  exists has_owner has_part,
+    clos_refl_trans string
+      (column_any_given given_sources given_kinds given_targets)
+      from_class has_owner /\
+    column_given given_sources given_kinds given_targets HasA
+      has_owner has_part /\
+    clos_refl_trans string
+      (column_any_given given_sources given_kinds given_targets)
+      has_part to_class.
+
+(** The relationship of kind [kind] from [from_class] to [to_class] column_follows from the
+    column_given relationships. *)
+Definition column_follows given_sources given_kinds given_targets
+  (kind : relkind)
+    (from_class to_class : string) : Prop :=
+  match kind with
+  | IsA => column_is_a given_sources given_kinds given_targets
+    from_class to_class
+  | HasA => column_has_a given_sources given_kinds given_targets
+    from_class to_class
+  end.
+
+Definition isahasa_columns_spec (given_sources : list string)
+    (given_kinds : list relkind) (given_targets : list
+      string)
+    (query_sources : list string) (query_kinds : list
+      relkind)
+    (query_targets : list string) (output : list bool) :
+      Prop :=
+  len output = len query_sources /\
+  forall j : nat, (j < List.length query_sources)%nat ->
+    (nth j output false = true <->
+     column_follows given_sources given_kinds given_targets (nth j
+       query_kinds IsA)
+             (nth j query_sources EmptyString)
+             (nth j query_targets EmptyString)).
+
+Lemma name_fields rows name : In name (class_names rows) <-> In name (sources rows ++ targets rows).
+Proof.
+  unfold class_names, sources, targets. rewrite in_flat_map, in_app_iff, !in_map_iff.
+  split.
+  - intros ([a r b] & I & [E | [E | []]]); [left|right]; exists (Relationship a r b); split; [exact E|exact I|exact E|exact I].
+  - intros [([a r b] & E & I) | ([a r b] & E & I)]; exists (Relationship a r b); split; [exact I|left; exact E|exact I|right; left; exact E].
+Qed.
+
+Lemma given_fields facts kind a b : column_given (sources facts) (kinds facts) (targets facts) kind a b <-> given facts kind a b.
+Proof.
+  unfold column_given, given, sources, kinds, targets. split.
+  - intros (j & A & K & B). rewrite nth_error_map in A, K, B.
+    destruct (nth_error facts j) as [[x r y]|] eqn:E;
+      try setoid_rewrite E in A; try setoid_rewrite E in K; try setoid_rewrite E in B;
+      cbn in A,K,B; [|discriminate A].
+    injection A as <-. injection K as <-. injection B as <-. exact (nth_error_In _ _ E).
+  - intro H. apply In_nth_error in H as (j & E). exists j.
+    rewrite !nth_error_map. setoid_rewrite E. repeat split.
+Qed.
+
+Lemma follows_fields facts kind a b : column_follows (sources facts) (kinds facts) (targets facts) kind a b <-> follows facts kind a b.
+Proof.
+  assert (C : forall u v, clos_refl_trans string (column_given (sources facts) (kinds facts) (targets facts) IsA) u v <->
+    clos_refl_trans string (given facts IsA) u v).
+  { intros u v. split; intro H; induction H;
+     try (apply rt_step; now apply given_fields); try apply rt_refl; eapply rt_trans; eassumption. }
+  assert (A : forall u v, column_any_given (sources facts) (kinds facts) (targets facts) u v <-> any_given facts u v).
+  { intros. unfold column_any_given, any_given. now rewrite !given_fields. }
+  assert (B : forall u v, clos_refl_trans string (column_any_given (sources facts) (kinds facts) (targets facts)) u v <->
+    clos_refl_trans string (any_given facts) u v).
+  { intros u v. split; intro H; induction H;
+     try (apply rt_step; now apply A); try apply rt_refl; eapply rt_trans; eassumption. }
+  destruct kind; cbn [column_follows follows]; [exact (C a b)|].
+  unfold column_has_a, has_a. setoid_rewrite B. setoid_rewrite given_fields. reflexivity.
+Qed.
+
+Lemma output_fields facts queries out : isahasa_columns_spec (sources facts) (kinds facts) (targets facts) (sources queries) (kinds queries) (targets queries) out -> isahasa_spec facts queries out.
+Proof.
+  intros [L H]. unfold isahasa_spec. split.
+  - unfold len, sources in L. now rewrite length_map in L.
+  - intros j [a r b] E.
+    assert (J : (j < List.length queries)%nat).
+    { apply nth_error_Some. intro O. discriminate (eq_trans (eq_sym E) O). }
+    specialize (H j ltac:(unfold sources; now rewrite length_map)).
+    assert (A : nth_error (sources queries) j = Some a) by (unfold sources; rewrite nth_error_map; setoid_rewrite E; reflexivity).
+    assert (B : nth_error (targets queries) j = Some b) by (unfold targets; rewrite nth_error_map; setoid_rewrite E; reflexivity).
+    assert (K : nth_error (kinds queries) j = Some r) by (unfold kinds; rewrite nth_error_map; setoid_rewrite E; reflexivity).
+    rewrite (nth_error_nth _ _ _ A), (nth_error_nth _ _ _ B), (nth_error_nth _ _ _ K) in H.
+    rewrite follows_fields in H. exact H.
+Qed.
+
 Section Correct.
 
-  Variables (src : list string) (rs : list relkind) (dst qsrc : list string)
-            (qrs : list relkind) (qdst : list string).
-  Variables (xsrc : array pstr) (xrs : array relkind) (xdst xqsrc : array pstr)
-            (xqrs : array relkind) (xqdst : array pstr).
-  Hypothesis Hv : valid_input src rs dst qsrc qrs qdst.
-  Hypothesis Rsrc : repr xsrc src.
-  Hypothesis Rrs : repr xrs rs.
-  Hypothesis Rdst : repr xdst dst.
-  Hypothesis Rqsrc : repr xqsrc qsrc.
-  Hypothesis Rqrs : repr xqrs qrs.
-  Hypothesis Rqdst : repr xqdst qdst.
+  Variables (facts queries : list relation_record) (xf xq : relation_array).
+  Let src := sources facts. Let rs := kinds facts. Let dst := targets facts.
+  Let qsrc := sources queries. Let qrs := kinds queries. Let qdst := targets queries.
+  Hypothesis Hv : valid_input facts queries.
+  Hypothesis Rf : repr xf facts.
+  Hypothesis Rq : repr xq queries.
 
-  Definition nn : int := PArray.length xsrc.
+  Let S := field_cell xf facts subject subject to_math Rf
+    (fun x y R => eq_sym (repr_to_math _ _ (proj1 R))).
+  Let DstCell := field_cell xf facts object object to_math Rf
+    (fun x y R => eq_sym (repr_to_math _ _ (proj2 (proj2 R)))).
+  Let K := field_cell xf facts relationship_kind relationship_kind (fun r => r) Rf
+    (fun x y R => proj1 (proj2 R)).
 
-  (* a given line of kind r from id a to id b *)
+  Definition nn : int := PArray.length xf.
+
+  (* a column_given line of kind r from id a to id b *)
   Definition eir (ia ib : array int) (r : relkind) (a b : Z) : Prop :=
-    exists l, ((φ l) < (φ nn))%Z /\ xrs.[l] = r /\ (φ (ia.[l])) = a /\ (φ (ib.[l])) = b.
+    exists l, ((φ l) < (φ nn))%Z /\ (kind_at xf l) = r /\ (φ (ia.[l])) = a /\ (φ (ib.[l])) = b.
 
   (* the name of id a *)
   Definition keyz (st : ht) (a : Z) : string := to_math (hkeys st).[of_Z a].
 
   Lemma Ln : (φ nn) = Z.of_nat (List.length src).
-  Proof. exact (proj1 (repr_arr_str _ _ Rsrc)). Qed.
+  Proof. exact (proj1 S). Qed.
 
   Lemma Lrs : (φ nn) = Z.of_nat (List.length rs).
   Proof.
-    rewrite Ln. destruct Hv as [_ H _ _ _ _ _ _ _ _]. unfold len in H. lia.
+    exact (proj1 K).
   Qed.
 
   Lemma Ldst : (φ nn) = Z.of_nat (List.length dst).
   Proof.
-    rewrite Ln. destruct Hv as [_ _ H _ _ _ _ _ _ _]. unfold len in H. lia.
+    exact (proj1 DstCell).
   Qed.
 
-  Lemma given_iff : forall st ia ib, LineInv xsrc xdst nn st ia ib ->
-    forall r X Y, given src rs dst r X Y <->
+  Lemma given_iff : forall st ia ib, LineInv xf nn st ia ib ->
+    forall r X Y, column_given src rs dst r X Y <->
       exists a b, eir ia ib r a b /\ keyz st a = X /\ keyz st b = Y.
   Proof.
     intros st ia ib LI r X Y. pose proof Ln as L1. pose proof Lrs as L2. pose proof Ldst as L3.
@@ -1633,9 +1769,9 @@ Section Correct.
       set (l := of_Z (Z.of_nat i)).
       assert (El : (φ l) = Z.of_nat i) by (apply to_of_small; lia).
       assert (Ei : Z.to_nat (φ l) = i) by lia.
-      rewrite <- Ei, (repr_str_int _ _ Rsrc l ltac:(lia)) in H1.
-      rewrite <- Ei, (repr_rel_int _ _ Rrs l ltac:(lia)) in H2.
-      rewrite <- Ei, (repr_str_int _ _ Rdst l ltac:(lia)) in H3.
+      rewrite <- Ei, (field_int src (fun i => to_math (src_at xf i)) (proj2 S) l ltac:(lia)) in H1.
+      rewrite <- Ei, (field_int rs (kind_at xf) (proj2 K) l ltac:(lia)) in H2.
+      rewrite <- Ei, (field_int dst (fun i => to_math (dst_at xf i)) (proj2 DstCell) l ltac:(lia)) in H3.
       injection H1 as <-. injection H2 as <-. injection H3 as <-.
       destruct (LI l ltac:(lia)) as (A1 & A2 & A3 & A4).
       exists (φ (ia.[l])), (φ (ib.[l])). split; [exists l; repeat split; lia|].
@@ -1643,13 +1779,13 @@ Section Correct.
     - intros (a & b & (l & Hl & Hr & Ha & Hb) & Ka & Kb).
       destruct (LI l Hl) as (A1 & A2 & A3 & A4).
       exists (Z.to_nat (φ l)).
-      rewrite (repr_str_int _ _ Rsrc l ltac:(lia)), (repr_rel_int _ _ Rrs l ltac:(lia)),
-              (repr_str_int _ _ Rdst l ltac:(lia)).
+      rewrite (field_int src (fun i => to_math (src_at xf i)) (proj2 S) l ltac:(lia)), (field_int rs (kind_at xf) (proj2 K) l ltac:(lia)),
+              (field_int dst (fun i => to_math (dst_at xf i)) (proj2 DstCell) l ltac:(lia)).
       unfold keyz in Ka, Kb. rewrite <- Ha, of_to_Z, A2 in Ka. rewrite <- Hb, of_to_Z, A4 in Kb.
       refine (conj (f_equal Some Ka) (conj (f_equal Some Hr) (f_equal Some Kb))).
   Qed.
 
-  Lemma eir_bound : forall st ia ib, LineInv xsrc xdst nn st ia ib ->
+  Lemma eir_bound : forall st ia ib, LineInv xf nn st ia ib ->
     forall r a b, eir ia ib r a b ->
       (0 <= a < (φ (hcnt st)) /\ 0 <= b < (φ (hcnt st)))%Z.
   Proof.
@@ -1668,17 +1804,17 @@ Section Correct.
     apply (f_equal to_Z) in E. rewrite !to_of_small in E by lia. exact E.
   Qed.
 
-  Lemma any_iff : forall st ia ib, LineInv xsrc xdst nn st ia ib ->
-    forall X Y, any_given src rs dst X Y <->
+  Lemma any_iff : forall st ia ib, LineInv xf nn st ia ib ->
+    forall X Y, column_any_given src rs dst X Y <->
       exists a b, ea (eir ia ib IsA) (eir ia ib HasA) a b /\ keyz st a = X /\ keyz st b = Y.
   Proof.
-    intros st ia ib LI X Y. unfold any_given, ea.
+    intros st ia ib LI X Y. unfold column_any_given, ea.
     rewrite !(given_iff st ia ib LI). split.
     - intros [(a & b & A & B & C) | (a & b & A & B & C)]; exists a, b; auto.
     - intros (a & b & [A | A] & B & C); [left | right]; exists a, b; auto.
   Qed.
 
-  Lemma name_found : forall st ia ib, LineInv xsrc xdst nn st ia ib ->
+  Lemma name_found : forall st ia ib, LineInv xf nn st ia ib ->
     forall s, In (to_math s) (src ++ dst) ->
     exists j, ((φ j) < (φ (hcnt st)))%Z /\ (hkeys st).[j] = s.
   Proof.
@@ -1690,7 +1826,7 @@ Section Correct.
       set (l := of_Z (Z.of_nat i)).
       assert (El : (φ l) = Z.of_nat i) by (apply to_of_small; lia).
       replace i with (Z.to_nat (φ l)) in Hi by lia.
-      rewrite (repr_str_int _ _ Rsrc l ltac:(lia)) in Hi. injection Hi as Hi.
+      rewrite (field_int src (fun i => to_math (src_at xf i)) (proj2 S) l ltac:(lia)) in Hi. injection Hi as Hi.
       apply to_math_inj in Hi.
       destruct (LI l ltac:(lia)) as (A1 & A2 & _ & _).
       exists (ia.[l]). split; [exact A1 | rewrite A2; exact Hi].
@@ -1699,13 +1835,13 @@ Section Correct.
       set (l := of_Z (Z.of_nat i)).
       assert (El : (φ l) = Z.of_nat i) by (apply to_of_small; lia).
       replace i with (Z.to_nat (φ l)) in Hi by lia.
-      rewrite (repr_str_int _ _ Rdst l ltac:(lia)) in Hi. injection Hi as Hi.
+      rewrite (field_int dst (fun i => to_math (dst_at xf i)) (proj2 DstCell) l ltac:(lia)) in Hi. injection Hi as Hi.
       apply to_math_inj in Hi.
       destruct (LI l ltac:(lia)) as (_ & _ & A3 & A4).
       exists (ib.[l]). split; [exact A3 | rewrite A4; exact Hi].
   Qed.
 
-  Lemma lookup_key : forall st cap ia ib, HTinv st cap -> LineInv xsrc xdst nn st ia ib ->
+  Lemma lookup_key : forall st cap ia ib, HTinv st cap -> LineInv xf nn st ia ib ->
     forall s, In (to_math s) (src ++ dst) ->
     lookup st s <> 0 /\ (0 <= (φ (lookup st s - 1)) < (φ (hcnt st)))%Z /\
     keyz st (φ (lookup st s - 1)) = to_math s.
@@ -1720,12 +1856,12 @@ Section Correct.
 
   Lemma edge_Elay : forall (ia ib : array int) (c : Z),
     (forall l, ((φ l) < (φ nn))%Z -> ((φ (ia.[l])) < c /\ (φ (ib.[l])) < c)%Z) ->
-    forall u v, (exists l, ((φ l) < (φ nn))%Z /\ edge_of xrs ia ib c l u v) <->
+    forall u v, (exists l, ((φ l) < (φ nn))%Z /\ edge_of xf ia ib c l u v) <->
       Elay c (eir ia ib IsA) (eir ia ib HasA) u v.
   Proof.
     intros ia ib c Hid u v. unfold Elay, ea. split.
     - intros (l & Hl & Ed). unfold edge_of in Ed.
-      destruct (xrs.[l]) eqn:Er; destruct Ed as [[-> ->] | [-> ->]].
+      destruct ((kind_at xf l)) eqn:Er; destruct Ed as [[-> ->] | [-> ->]].
       + left. exists l. auto.
       + right; right; left. exists l. repeat split; auto; lia.
       + right; left. exists l. repeat split; auto; lia.
@@ -1736,13 +1872,13 @@ Section Correct.
   Qed.
 
   Lemma answer_ok : forall st cap ia ib T W N,
-    HTinv st cap -> LineInv xsrc xdst nn st ia ib -> geom N W ->
+    HTinv st cap -> LineInv xf nn st ia ib -> geom N W ->
     (φ N) = ((φ (hcnt st)) + (φ (hcnt st)))%Z ->
     (forall u v, ((φ u) < (φ N))%Z -> ((φ v) < (φ N))%Z ->
        (getbit T W u v = true <->
         clos_trans Z (Elay (φ (hcnt st)) (eir ia ib IsA) (eir ia ib HasA)) (φ u) (φ v))) ->
     forall s1 s2 r, In (to_math s1) (src ++ dst) -> In (to_math s2) (src ++ dst) ->
-    (answer st T W (hcnt st) s1 s2 r = true <-> follows src rs dst r (to_math s1) (to_math s2)).
+    (answer st T W (hcnt st) s1 s2 r = true <-> column_follows src rs dst r (to_math s1) (to_math s2)).
   Proof.
     intros st cap ia ib T W N I LI G HN HT s1 s2 r In1 In2.
     destruct (lookup_key st cap ia ib I LI s1 In1) as (A1 & B1 & K1).
@@ -1758,8 +1894,8 @@ Section Correct.
     assert (Hx : x = (φ (a - 1))) by reflexivity. assert (Hy : y = (φ (b - 1))) by reflexivity.
     clearbody x y a b.
     destruct r; simpl.
-    - unfold is_a.
-      rewrite (crt_key c (keyz st) (given src rs dst IsA) (eir ia ib IsA)
+    - unfold column_is_a.
+      rewrite (crt_key c (keyz st) (column_given src rs dst IsA) (eir ia ib IsA)
                  (keyz_inj st cap I) (BI) (given_iff st ia ib LI IsA) x y B1 B2).
       rewrite <- (isa_iff c (eir ia ib IsA) (eir ia ib HasA) BI BH x y B1 B2).
       pose proof (HT (a - 1) (b - 1) ltac:(lia) ltac:(lia)) as HTab. rewrite <- Hx, <- Hy in HTab.
@@ -1772,7 +1908,7 @@ Section Correct.
       rewrite Eab. destruct (Z.eqb_spec x y) as [E | E].
       + split; [intros _; left; exact E | intros _; reflexivity].
       + split; [intros H; right; exact H | intros [H | H]; [contradiction | exact H]].
-    - unfold has_a.
+    - unfold column_has_a.
       assert (Ebk : (φ (b - 1 + hcnt st)) = (y + c)%Z)
         by (rewrite Hy; unfold c; apply add_small; pose proof (to_Z_bounded (hcnt st)); lia).
       rewrite (HT (a - 1) (b - 1 + hcnt st)) by lia. rewrite Ebk, <- Hx.
@@ -1780,7 +1916,7 @@ Section Correct.
       assert (BA : forall p q, ea (eir ia ib IsA) (eir ia ib HasA) p q ->
                      (0 <= p < c /\ 0 <= q < c)%Z)
         by (intros p q [E | E]; [apply (BI p q E) | apply (BH p q E)]).
-      pose proof (crt_key c (keyz st) (any_given src rs dst)
+      pose proof (crt_key c (keyz st) (column_any_given src rs dst)
                     (ea (eir ia ib IsA) (eir ia ib HasA))
                     (keyz_inj st cap I) BA (any_iff st ia ib LI)) as CK.
       split.
@@ -1797,17 +1933,33 @@ Section Correct.
   Qed.
 
   Theorem impl_correct : exists o : list bool,
-    repr (isahasa_impl xsrc xrs xdst xqsrc xqrs xqdst) o /\
-    isahasa_spec src rs dst qsrc qrs qdst o.
+    repr (isahasa_impl xf xq) o /\
+    isahasa_spec facts queries o.
   Proof.
-    pose proof Hv as [Vn Vrs Vdst Vm Vqrs Vqdst Vw Vdist Vq Vac].
+    pose proof Hv as [Vn Vm _ D Q _].
+    assert (Vdist : exists names : list string, (len names <= 500)%N /\
+      forall name, In name (src ++ dst ++ qsrc ++ qdst) -> In name names).
+    { destruct D as (names & L & H). exists names. split; [exact L|].
+      intros name I. apply H. rewrite in_app_iff, !name_fields.
+      change (In name (src ++ dst) \/ In name (qsrc ++ qdst)).
+      apply in_app_iff in I as [A|I]; [left; apply in_or_app; now left|].
+      apply in_app_iff in I as [A|A]; [left; apply in_or_app; now right|now right]. }
+    assert (Vq : forall name, In name (qsrc ++ qdst) -> In name (src ++ dst)).
+    { intros name I. apply name_fields, Q, name_fields, I. }
+    assert (Vrs : len rs = len src) by (unfold len, rs, src, kinds, sources; now rewrite !length_map).
+    assert (Vdst : len dst = len src) by (unfold len, dst, src, targets, sources; now rewrite !length_map).
+    assert (Vqrs : len qrs = len qsrc) by (unfold len, qrs, qsrc, kinds, sources; now rewrite !length_map).
+    assert (Vqdst : len qdst = len qsrc) by (unfold len, qdst, qsrc, targets, sources; now rewrite !length_map).
+    unfold len in Vn, Vm. rewrite <- (length_map (@subject String.string)) in Vn, Vm.
+    change (1 <= N.of_nat (List.length src) <= 10000)%N in Vn.
+    change (1 <= N.of_nat (List.length qsrc) <= 10000)%N in Vm.
     unfold len in Vn, Vrs, Vdst, Vm, Vqrs, Vqdst.
     pose proof Ln as L1.
     unfold isahasa_impl. cbv zeta.
-    set (n := PArray.length xsrc).
+    set (n := PArray.length xf).
     assert (Hn : (φ n) = Z.of_nat (List.length src)) by exact L1.
     assert (Hn2 : (φ (n + n)) = ((φ n) + (φ n))%Z) by (apply add_small; lia).
-    destruct (iloop xsrc xdst n 0 _ _ _ _) as [[st ia] ib] eqn:Eil.
+    destruct (iloop xf n 0 _ _ _ _) as [[st ia] ib] eqn:Eil.
     cbv beta iota.
     (* the empty table *)
     assert (I0 : HTinv (mkht (PArray.make@{Set} (n + n) ""%pstring) (PArray.make@{Set} (n + n) 0)
@@ -1824,7 +1976,7 @@ Section Correct.
         change (φ 0) with 0%Z. lia.
       - intros j Hj. change (φ 0) with 0%Z in Hj. pose proof (to_Z_bounded j). lia.
       - intros j1 j2 Hj. change (φ 0) with 0%Z in Hj. pose proof (to_Z_bounded j1). lia. }
-    destruct (iloop_spec xsrc xdst n (n + n) ltac:(lia) Hn2 _ 0 _
+    destruct (iloop_spec xf n (n + n) ltac:(lia) Hn2 _ 0 _
                 (PArray.make@{Set} n 0) (PArray.make@{Set} n 0) (Zwf_well_founded 0 (gap n 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; lia)
                 ltac:(apply glength_make; lia) ltac:(apply glength_make; lia) I0
@@ -1833,7 +1985,7 @@ Section Correct.
                 ltac:(intros j Hj; simpl in Hj; change (φ 0) with 0%Z in Hj;
                       pose proof (to_Z_bounded j); lia)
                 st ia ib Eil) as (I & Hcnt & LI & NI).
-    assert (LI' : LineInv xsrc xdst nn st ia ib) by exact LI.
+    assert (LI' : LineInv xf nn st ia ib) by exact LI.
     set (k := hcnt st) in *.
     pose proof (to_Z_bounded k) as Bk.
     (* at most 500 names *)
@@ -1843,10 +1995,10 @@ Section Correct.
       apply (count_bound (hkeys st)); [exact (hi_inj _ _ I)|].
       intros j Hj. apply Hnames. destruct (NI j Hj) as (l & Hl & [E | E]); rewrite E.
       - apply in_or_app. left. apply (nth_error_In _ (Z.to_nat (φ l))).
-        exact (repr_str_int _ _ Rsrc l ltac:(lia)).
+        exact (field_int src (fun i => to_math (src_at xf i)) (proj2 S) l ltac:(lia)).
       - apply in_or_app. right. apply in_or_app. left.
         apply (nth_error_In _ (Z.to_nat (φ l))).
-        pose proof Ldst as L3. exact (repr_str_int _ _ Rdst l ltac:(unfold nn in *; lia)). }
+        pose proof Ldst as L3. exact (field_int dst (fun i => to_math (dst_at xf i)) (proj2 DstCell) l ltac:(unfold nn in *; lia)). }
     (* the table geometry *)
     assert (HN : (φ (k + k)) = ((φ k) + (φ k))%Z) by (apply add_small; lia).
     set (N := k + k) in *.
@@ -1862,7 +2014,7 @@ Section Correct.
     (* the edges *)
     assert (Hid : forall l, ((φ l) < (φ n))%Z -> ((φ (ia.[l])) < (φ k) /\ (φ (ib.[l])) < (φ k))%Z)
       by (intros l Hl; destruct (LI l Hl) as (A1 & _ & A3 & _); split; assumption).
-    destruct (eloop_spec xrs ia ib k W n N G HN Hk Hid _ 0 (PArray.make@{Set} (N * W) 0)
+    destruct (eloop_spec xf ia ib k W n N G HN Hk Hid _ 0 (PArray.make@{Set} (N * W) 0)
                 (Zwf_well_founded 0 (gap n 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; lia)
                 ltac:(rewrite glength_make; lia)
@@ -1870,7 +2022,7 @@ Section Correct.
                       intros (l' & Hl' & _); change (φ 0) with 0%Z in Hl';
                       pose proof (to_Z_bounded l'); lia))
       as [HL1 HB1].
-    set (T1 := eloop xrs ia ib k W n 0 _ _) in *.
+    set (T1 := eloop xf ia ib k W n 0 _ _) in *.
     set (E := Elay (φ k) (eir ia ib IsA) (eir ia ib HasA)).
     assert (HidZ : forall l, ((φ l) < (φ nn))%Z -> ((φ (ia.[l])) < (φ k) /\ (φ (ib.[l])) < (φ k))%Z)
       by exact Hid.
@@ -1890,12 +2042,12 @@ Section Correct.
                       (eir_bound st ia ib LI' IsA) (eir_bound st ia ib LI' HasA) p q Hpq).
         lia. }
     (* the queries *)
-    destruct (repr_arr_str _ _ Rqsrc) as [Lq Cq].
-    destruct (repr_arr_str _ _ Rqdst) as [_ Cqd].
-    destruct (repr_arr_rel _ _ Rqrs) as [_ Cqr].
-    set (m := PArray.length xqsrc).
+    destruct (field_cell xq queries subject subject to_math Rq (fun x y R => eq_sym (repr_to_math _ _ (proj1 R)))) as [Lq Cq].
+    destruct (field_cell xq queries object object to_math Rq (fun x y R => eq_sym (repr_to_math _ _ (proj2 (proj2 R))))) as [_ Cqd].
+    destruct (field_cell xq queries relationship_kind relationship_kind (fun r => r) Rq (fun x y R => proj1 (proj2 R))) as [_ Cqr].
+    set (m := PArray.length xq).
     assert (Hm : (φ m) = Z.of_nat (List.length qsrc)) by exact Lq.
-    set (f := fun j => answer st T W k xqsrc.[j] xqdst.[j] xqrs.[j]).
+    set (f := fun j => answer st T W k (src_at xq j) (dst_at xq j) (kind_at xq j)).
     destruct (fill_spec f m _ 0 (PArray.make@{Set} m false) (Zwf_well_founded 0 (gap m 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; lia)
                 ltac:(apply glength_make; lia)
@@ -1922,20 +2074,21 @@ Section Correct.
         * rewrite nth_error_map, nth_error_seq.
           destruct (Nat.ltb_spec j (List.length qsrc)); [reflexivity | lia].
         * reflexivity.
-    - split.
+    - apply output_fields. unfold isahasa_columns_spec. fold src rs dst qsrc qrs qdst. split.
       + unfold len. rewrite Hlen. reflexivity.
       + intros j Hj. rewrite Hnth by exact Hj.
-        pose proof (Vqrs) as Lqr. pose proof (Vqdst) as Lqd.
+        assert (J : (j < List.length queries)%nat) by
+          (unfold qsrc, sources in Hj; rewrite length_map in Hj; exact Hj).
         rewrite (nth_error_nth qsrc j EmptyString (Cq j Hj)).
-        rewrite (nth_error_nth qdst j EmptyString (Cqd j ltac:(lia))).
-        rewrite (nth_error_nth qrs j IsA (Cqr j ltac:(lia))).
+        rewrite (nth_error_nth qdst j EmptyString (Cqd j ltac:(rewrite length_map; exact J))).
+        rewrite (nth_error_nth qrs j IsA (Cqr j ltac:(rewrite length_map; exact J))).
         unfold f.
         apply (answer_ok st (n + n) ia ib T W N I LI' G HN HT).
         * apply Vq. apply in_or_app. left. rewrite <- (nth_error_nth qsrc j EmptyString (Cq j Hj)).
           apply nth_In. exact Hj.
         * apply Vq. apply in_or_app. right.
-          rewrite <- (nth_error_nth qdst j EmptyString (Cqd j ltac:(lia))).
-          apply nth_In. lia.
+           rewrite <- (nth_error_nth qdst j EmptyString (Cqd j ltac:(rewrite length_map; exact J))).
+           apply nth_In. unfold qdst, targets. now rewrite length_map.
   Qed.
 
 End Correct.
@@ -1944,25 +2097,9 @@ End Correct.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition isahasa :
-  array PrimString.string -> array relkind -> array PrimString.string ->
-  array PrimString.string -> array relkind -> array PrimString.string ->
-  array bool := isahasa_impl.
+Definition isahasa : relation_array -> relation_array -> array bool := isahasa_impl.
 Elpi complexity isahasa.
-
-Lemma isahasa_correct :
-  forall (src : list string) (rs : list relkind) (dst : list string)
-         (qsrc : list string) (qrs : list relkind) (qdst : list string)
-         (xsrc : array PrimString.string) (xrs : array relkind)
-         (xdst : array PrimString.string) (xqsrc : array PrimString.string)
-         (xqrs : array relkind) (xqdst : array PrimString.string),
-  valid_input src rs dst qsrc qrs qdst ->
-  repr xsrc src -> repr xrs rs -> repr xdst dst ->
-  repr xqsrc qsrc -> repr xqrs qrs -> repr xqdst qdst ->
-  exists o : list bool,
-    repr (isahasa xsrc xrs xdst xqsrc xqrs xqdst) o /\
-    isahasa_spec src rs dst qsrc qrs qdst o.
-Proof. intros. eapply impl_correct; eassumption. Qed.
+Definition isahasa_correct := impl_correct.
 
 (* ------------------------------------------------------------------ *)
 (* Cost                                                                *)
@@ -2159,10 +2296,10 @@ Ltac gen_small ::= repeat match goal with |- context [@cost ?T ?X] =>
 Fixpoint ssum (f : nat -> nat) (s k : nat) : nat :=
   match k with O => O | S k' => (f s + ssum f (S s) k')%nat end.
 
-Definition wl (t : array pstr) (j : nat) : nat :=
-  Cost.size t.[Uint63.of_Z (Z.of_nat j)].
+Definition wl (source : bool) (t : relation_array) (j : nat) : nat :=
+  Cost.size ((if source then src_at else dst_at) t (Uint63.of_Z (Z.of_nat j))).
 
-Lemma wl_at t k : wl t (Z.to_nat (φ k)) = Cost.size t.[k].
+Lemma wl_at source t k : wl source t (Z.to_nat (φ k)) = Cost.size ((if source then src_at else dst_at) t k).
 Proof.
   unfold wl. rewrite Z2Nat.id by (pose proof (to_Z_bounded k); lia). rewrite of_to_Z. reflexivity.
 Qed.
@@ -2193,32 +2330,62 @@ Proof.
   intros I. pose proof (hi_head _ _ I (hash s) (hash_bound s)). pose proof (hi_cnt _ _ I). lia.
 Qed.
 
-Lemma iloop_time xsrc xsrcC xdst xdstC n nC i iC st stC ia iaC ib ibC H HC cap :
+Ltac unpack_relation xf xfC i :=
+  let w := fresh "rowC" in let row := fresh "row" in
+  set (w := array_elems xfC i) in *; clearbody w;
+  set (row := @PArray.get relation_cell xf i) in *;
+  change (relationship_cost stepsCM pstr (string_cost stepsCM) row) in w;
+  clearbody row; destruct w;
+  cbn [subject_cost relationship_kind_cost object_cost extract projT1 projT2 cost] in *.
+
+Lemma src_at_time xf xfC i iC :
+  (cost (extract (src_at_cost stepsCM xf xfC) i iC) <= 12)%nat.
+Proof. unfold src_at_cost. cost_simpl. unpack_relation xf xfC i. lia. Qed.
+
+Lemma dst_at_time xf xfC i iC :
+  (cost (extract (dst_at_cost stepsCM xf xfC) i iC) <= 12)%nat.
+Proof. unfold dst_at_cost. cost_simpl. unpack_relation xf xfC i. lia. Qed.
+
+Lemma kind_at_time xf xfC i iC :
+  (cost (extract (kind_at_cost stepsCM xf xfC) i iC) <= 12)%nat.
+Proof. unfold kind_at_cost. cost_simpl. unpack_relation xf xfC i. lia. Qed.
+
+Ltac gen_fields := repeat match goal with |- context [@cost ?T ?X] =>
+  lazymatch X with
+  | extract (src_at_cost stepsCM ?a ?aC) ?i ?iC => gen_bound T X (src_at_time a aC i iC)
+  | extract (dst_at_cost stepsCM ?a ?aC) ?i ?iC => gen_bound T X (dst_at_time a aC i iC)
+  | extract (kind_at_cost stepsCM ?a ?aC) ?i ?iC => gen_bound T X (kind_at_time a aC i iC)
+  | src_at_cost _ _ _ => change (@cost T X) with 0%nat
+  | dst_at_cost _ _ _ => change (@cost T X) with 0%nat
+  | kind_at_cost _ _ _ => change (@cost T X) with 0%nat
+  end end.
+
+Lemma iloop_time xf xfC n nC i iC st stC ia iaC ib ibC H HC cap :
   (φ n <= 10000)%Z -> φ cap = (φ n + φ n)%Z -> (φ i <= φ n)%Z ->
   HTinv st cap -> (φ (hcnt st) <= φ i + φ i)%Z ->
-  (cost (extract (extract (extract (extract (extract (extract (extract (iloop_cost stepsCM xsrc xsrcC) xdst xdstC) n nC) i iC) st stC) ia iaC) ib ibC) H HC)
-     <= ssum (wl xsrc) (Z.to_nat (φ i)) (Z.to_nat (gap n i)) * 30
-      + ssum (wl xdst) (Z.to_nat (φ i)) (Z.to_nat (gap n i)) * 30
-      + Z.to_nat (gap n i) * (Z.to_nat (φ cap) * 80 + 300) + 20)%nat.
+  (cost (extract (extract (extract (extract (extract (extract (iloop_cost stepsCM xf xfC) n nC) i iC) st stC) ia iaC) ib ibC) H HC)
+     <= ssum (wl true xf) (Z.to_nat (φ i)) (Z.to_nat (gap n i)) * 30
+      + ssum (wl false xf) (Z.to_nat (φ i)) (Z.to_nat (gap n i)) * 30
+      + Z.to_nat (gap n i) * (Z.to_nat (φ cap) * 80 + 360) + 20)%nat.
 Proof.
   intros Hn Hcap.
   unfold iloop_cost. cbn.
-  match goal with |- context [@cost ?Ty (?G xsrc xsrcC xdst xdstC n nC i iC st stC ia iaC ib ibC H HC)] =>
+  match goal with |- context [@cost ?Ty (?G xf xfC n nC i iC st stC ia iaC ib ibC H HC)] =>
     assert (HG : forall m i iC st stC ia iaC ib ibC H HC, Z.to_nat (gap n i) = m ->
        (φ i <= φ n)%Z -> HTinv st cap -> (φ (hcnt st) <= φ i + φ i)%Z ->
-       (cost (G xsrc xsrcC xdst xdstC n nC i iC st stC ia iaC ib ibC H HC)
-         <= ssum (wl xsrc) (Z.to_nat (φ i)) m * 30 + ssum (wl xdst) (Z.to_nat (φ i)) m * 30
-            + m * (Z.to_nat (φ cap) * 80 + 300) + 20)%nat) end.
+       (cost (G xf xfC n nC i iC st stC ia iaC ib ibC H HC)
+         <= ssum (wl true xf) (Z.to_nat (φ i)) m * 30 + ssum (wl false xf) (Z.to_nat (φ i)) m * 30
+            + m * (Z.to_nat (φ cap) * 80 + 360) + 20)%nat) end.
   { induction m as [|m IH]; intros i' iC' st' stC' ia' iaC' ib' ibC' [g] HC' Hm Hi I Hc.
-    { remember (ssum (wl xsrc) (Z.to_nat (φ i')) 0 * 30 + ssum (wl xdst) (Z.to_nat (φ i')) 0 * 30
-            + 0 * (Z.to_nat (φ cap) * 80 + 300) + 20)%nat as R eqn:HR.
+    { remember (ssum (wl true xf) (Z.to_nat (φ i')) 0 * 30 + ssum (wl false xf) (Z.to_nat (φ i')) 0 * 30
+            + 0 * (Z.to_nat (φ cap) * 80 + 360) + 20)%nat as R eqn:HR.
       cost_simpl.
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB.
       cost_destruct (bdec (i' <? n)).
       - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
       - cost_simpl. subst R. lia. }
-    remember (ssum (wl xsrc) (Z.to_nat (φ i')) (S m) * 30 + ssum (wl xdst) (Z.to_nat (φ i')) (S m) * 30
-            + S m * (Z.to_nat (φ cap) * 80 + 300) + 20)%nat as R eqn:HR.
+    remember (ssum (wl true xf) (Z.to_nat (φ i')) (S m) * 30 + ssum (wl false xf) (Z.to_nat (φ i')) (S m) * 30
+            + S m * (Z.to_nat (φ cap) * 80 + 360) + 20)%nat as R eqn:HR.
     cost_simpl.
     pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB.
     cost_destruct (bdec (i' <? n)).
@@ -2226,25 +2393,33 @@ Proof.
       pose proof (gap_step_eq n i' m e Hm) as Hm'.
       pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hin.
       gen_small.
-      pose proof (head_le st' cap xsrc.[i'] I) as Hh1.
-      cost_destruct_witness (intern st' xsrc.[i']) as [st1 st1C a aC] eqn:E1.
+      pose proof (head_le st' cap (src_at xf i') I) as Hh1.
+      cost_destruct_witness (intern st' (src_at xf i')) as [st1 st1C a aC] eqn:E1.
       cost_simpl. gen_small.
       destruct (intern_spec st' cap _ st1 a I ltac:(lia) E1) as (I1 & _ & _ & Ic1 & _ & _).
-      pose proof (head_le st1 cap xdst.[i'] I1) as Hh2.
-      cost_destruct_witness (intern st1 xdst.[i']) as [st2 st2C b bC] eqn:E2.
+      pose proof (head_le st1 cap (dst_at xf i') I1) as Hh2.
+      cost_destruct_witness (intern st1 (dst_at xf i')) as [st2 st2C b bC] eqn:E2.
       cost_simpl. gen_small.
       destruct (intern_spec st1 cap _ st2 b I1 ltac:(lia) E2) as (I2 & _ & _ & Ic2 & _ & _).
       assert (Hi1 : φ (i' + 1) = (φ i' + 1)%Z) by (zify; Z.to_euclidean_division_equations; lia).
-      match goal with |- context [@cost ?Ty (?F xsrc xsrcC xdst xdstC n nC ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?h ?e)] =>
-        gen_bound Ty (F xsrc xsrcC xdst xdstC n nC a1 a2 a3 a4 a5 a6 a7 a8 h e)
+      match goal with |- context [@cost ?Ty (?F xf xfC n nC ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?h ?e)] =>
+        gen_bound Ty (F xf xfC n nC a1 a2 a3 a4 a5 a6 a7 a8 h e)
           (IH a1 a2 a3 a4 a5 a6 a7 a8 h e Hm' ltac:(lia) I2 ltac:(lia)) end.
       subst R. rewrite !(ssum_step _ n i' m e), !wl_at.
       clear Hi1 E1 E2 I I1 I2.
-      lia.
+      gen_fields. clear - HB Hc0 Hc1 Hc2 Hc3 Hc4 Hh1 Hh2.
+      rewrite (Nat.mul_succ_l m), !Nat.mul_add_distr_r.
+      match goal with
+      | Hc0 : (_ <= ?a * 30 + _ + _)%nat, Hc1 : (_ <= ?b * 30 + _ + _)%nat
+        |- (?l <= _)%nat =>
+        change (l <= a * 30 + ssum (wl true xf) (to_nat (i' + 1)) m * 30
+                  + (b * 30 + ssum (wl false xf) (to_nat (i' + 1)) m * 30)
+                  + (m * (to_nat cap * 80 + 360) + (to_nat cap * 80 + 360)) + 20)%nat
+      end. lia.
     - cost_simpl. subst R. lia. }
   intros Hi I Hc.
-  match goal with |- context [@cost ?Ty (?G xsrc xsrcC xdst xdstC n nC i iC st stC ia iaC ib ibC H HC)] =>
-    exact (HG _ i iC st stC ia iaC ib ibC H HC eq_refl Hi I Hc : (@cost Ty (G xsrc xsrcC xdst xdstC n nC i iC st stC ia iaC ib ibC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?Ty (?G xf xfC n nC i iC st stC ia iaC ib ibC H HC)] =>
+    exact (HG _ i iC st stC ia iaC ib ibC H HC eq_refl Hi I Hc : (@cost Ty (G xf xfC n nC i iC st stC ia iaC ib ibC H HC) <= _)%nat) end.
 Qed.
 Arguments iloop_cost : simpl never.
 
@@ -2294,9 +2469,9 @@ Ltac loop_head t := cost_unfold_fix; cbn beta iota zeta; rewrite ?cost_cast, ?co
 
 Definition eloop_fix := ltac:(fix_of eloop_cost).
 
-Lemma eloop_fix_time xrs xrsC ia iaC ib ibC k kC W WC n nC :
+Lemma eloop_fix_time xf xfC ia iaC ib ibC k kC W WC n nC :
   forall m l lC T TC H HC, (Z.to_nat (gap n l) <= m)%nat ->
-  (cost (eloop_fix xrs xrsC ia iaC ib ibC k kC W WC n nC l lC T TC H HC) <= m * 200 + 20)%nat.
+  (cost (eloop_fix xf xfC ia iaC ib ibC k kC W WC n nC l lC T TC H HC) <= m * 200 + 20)%nat.
 Proof.
   induction m as [|m IH]; intros l' lC' T' TC' [g] HC' Hm.
   { loop_head (bdec (l' <? n)).
@@ -2306,17 +2481,17 @@ Proof.
   - pose proof (gap_step n l' e m Hm) as Hm'.
     cost_simpl.
     gen_bits.
-    match goal with |- context [@cost ?Ty (?F xrs xrsC ia iaC ib ibC k kC W WC n nC ?a1 ?a2 ?a3 ?a4 ?h ?e)] =>
-        gen_bound Ty (F xrs xrsC ia iaC ib ibC k kC W WC n nC a1 a2 a3 a4 h e) (IH a1 a2 a3 a4 h e Hm') end.
-    generalize (array_elems xrsC l'). destruct (xrs.[l']); intros _; cbn [cost]; lia.
+    match goal with |- context [@cost ?Ty (?F xf xfC ia iaC ib ibC k kC W WC n nC ?a1 ?a2 ?a3 ?a4 ?h ?e)] =>
+        gen_bound Ty (F xf xfC ia iaC ib ibC k kC W WC n nC a1 a2 a3 a4 h e) (IH a1 a2 a3 a4 h e Hm') end.
+     gen_fields. cost_destruct (kind_at xf l'); cost_simpl; gen_fields; gen_bits; lia.
   - cost_simpl. lia.
 Qed.
 
-Lemma eloop_time xrs xrsC ia iaC ib ibC k kC W WC n nC l lC T TC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract (eloop_cost stepsCM xrs xrsC) ia iaC) ib ibC) k kC) W WC) n nC) l lC) T TC) H HC)
+Lemma eloop_time xf xfC ia iaC ib ibC k kC W WC n nC l lC T TC H HC :
+  (cost (extract (extract (extract (extract (extract (extract (extract (extract (eloop_cost stepsCM xf xfC) ia iaC) ib ibC) k kC) W WC) n nC) l lC) T TC) H HC)
      <= Z.to_nat (gap n l) * 200 + 20)%nat.
 Proof.
-  change (cost (eloop_fix xrs xrsC ia iaC ib ibC k kC W WC n nC l lC T TC H HC) <= Z.to_nat (gap n l) * 200 + 20)%nat.
+  change (cost (eloop_fix xf xfC ia iaC ib ibC k kC W WC n nC l lC T TC H HC) <= Z.to_nat (gap n l) * 200 + 20)%nat.
   apply eloop_fix_time. lia.
 Qed.
 Arguments eloop_cost : simpl never.
@@ -2496,15 +2671,15 @@ Proof.
   - intros j1 j2 Hj. change (φ 0) with 0%Z in Hj. pose proof (to_Z_bounded j1). lia.
 Qed.
 
-Lemma iloop_post xsrc xdst n st ia ib H :
+Lemma iloop_post xf n st ia ib H :
   (φ n <= 10000)%Z ->
-  iloop xsrc xdst n 0 (mkht (PArray.make@{Set} (n + n) ""%pstring) (PArray.make@{Set} (n + n) 0)
+  iloop xf n 0 (mkht (PArray.make@{Set} (n + n) ""%pstring) (PArray.make@{Set} (n + n) 0)
               (PArray.make@{Set} 1024 0) 0) (PArray.make@{Set} n 0) (PArray.make@{Set} n 0) H = (st, ia, ib) ->
   HTinv st (n + n) /\ (φ (hcnt st) <= φ n + φ n)%Z.
 Proof.
   intros Hn Eil.
   assert (Hn2 : (φ (n + n)) = ((φ n) + (φ n))%Z) by (apply add_small; lia).
-  destruct (iloop_spec xsrc xdst n (n + n) Hn Hn2 _ 0 _
+  destruct (iloop_spec xf n (n + n) Hn Hn2 _ 0 _
                 (PArray.make@{Set} n 0) (PArray.make@{Set} n 0) H eq_refl
                 ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded n); lia)
                 ltac:(apply glength_make; lia) ltac:(apply glength_make; lia) (HT0 n Hn)
@@ -2538,14 +2713,14 @@ Proof.
   apply Nat.add_le_mono_r. apply Nat.mul_le_mono_r. exact Hy.
 Qed.
 
-Lemma isahasa_impl_time xsrc xsrcC xrs xrsC xdst xdstC xqsrc xqsrcC xqrs xqrsC xqdst xqdstC :
-  (φ (PArray.length xsrc) <= 10000)%Z ->
-  (cost (extract (extract (extract (extract (extract (isahasa_impl_cost stepsCM xsrc xsrcC) xrs xrsC) xdst xdstC) xqsrc xqsrcC) xqrs xqrsC) xqdst xqdstC)
-   <= ssum (wl xsrc) 0 (Cost.size xsrc) * 30 + ssum (wl xdst) 0 (Cost.size xsrc) * 30
-    + ssum (wl xqsrc) 0 (Cost.size xqsrc) * 30 + ssum (wl xqdst) 0 (Cost.size xqsrc) * 30
-    + Cost.size xsrc * (Cost.size xsrc * 160 + 600)
-    + (Cost.size xsrc * 4) * ((Cost.size xsrc * 4) * ((Cost.size xsrc * 4 + 1) * 80 + 100) + 100)
-    + Cost.size xqsrc * (Cost.size xsrc * 160 + 500) + 1000)%nat.
+Lemma isahasa_impl_time xf xfC xq xqC :
+  (φ (PArray.length xf) <= 10000)%Z ->
+  (cost (extract (isahasa_impl_cost stepsCM xf xfC) xq xqC)
+   <= ssum (wl true xf) 0 (Cost.size xf) * 30 + ssum (wl false xf) 0 (Cost.size xf) * 30
+    + ssum (wl true xq) 0 (Cost.size xq) * 30 + ssum (wl false xq) 0 (Cost.size xq) * 30
+    + Cost.size xf * (Cost.size xf * 160 + 660)
+    + (Cost.size xf * 4) * ((Cost.size xf * 4) * ((Cost.size xf * 4 + 1) * 80 + 100) + 100)
+    + Cost.size xq * (Cost.size xf * 160 + 500) + 1000)%nat.
 Proof.
   intros Hn.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:HRHS end.
@@ -2555,29 +2730,29 @@ Proof.
     assert (HB : (B <= 10)%nat) by (cost_simpl; gen_small; lia);
     assert (HC : (C <= 20)%nat) by (cost_simpl; gen_small; lia);
     revert HA HB HC; generalize A B C; intros a b c HA HB HC end.
-  match goal with |- context [@PArray.length ?A xsrc] => set (n := @PArray.length A xsrc) in * end.
+  match goal with |- context [@PArray.length ?A xf] => set (n := @PArray.length A xf) in * end.
   assert (Hn2 : φ (n + n) = (φ n + φ n)%Z) by (apply add_small; lia).
   pose proof (HT0 n Hn) as I0.
   match goal with |- (a + (b + (c + (?D + ?E))) <= _)%nat =>
-    assert (HD : (D <= ssum (wl xsrc) 0 (Z.to_nat (φ n)) * 30 + ssum (wl xdst) 0 (Z.to_nat (φ n)) * 30
-                      + Z.to_nat (φ n) * (Z.to_nat (φ n) * 160 + 300) + 100)%nat);
+    assert (HD : (D <= ssum (wl true xf) 0 (Z.to_nat (φ n)) * 30 + ssum (wl false xf) 0 (Z.to_nat (φ n)) * 30
+                      + Z.to_nat (φ n) * (Z.to_nat (φ n) * 160 + 360) + 100)%nat);
     [ | revert HD; generalize D; intros d HD] end.
   { cost_simpl. gen_small.
-    match goal with |- context [@cost ?Ty (extract (extract (extract (extract (extract (extract (extract (iloop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hc)] =>
-      gen_bound Ty (extract (extract (extract (extract (extract (extract (extract (iloop_cost stepsCM a aC) b bC) c cC) d dC) e eC) f fC) g gC) h hc)
-        (iloop_time a aC b bC c cC d dC e eC f fC g gC h hc (n + n) Hn Hn2 ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded n); lia) I0 ltac:(cbn [hcnt]; change (φ 0) with 0%Z; lia)) end.
+    match goal with |- context [@cost ?Ty (extract (extract (extract (extract (extract (extract (iloop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?h ?hc)] =>
+      gen_bound Ty (extract (extract (extract (extract (extract (extract (iloop_cost stepsCM a aC) b bC) c cC) d dC) e eC) f fC) h hc)
+        (iloop_time a aC b bC c cC d dC e eC f fC h hc (n + n) Hn Hn2 ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded n); lia) I0 ltac:(cbn [hcnt]; change (φ 0) with 0%Z; lia)) end.
     zero_costs iloop_cost.
     rewrite gap0 in Hc. change (φ 0) with 0%Z in Hc. change (Z.to_nat 0) with 0%nat in Hc. rewrite Hn2 in Hc.
     unfold n in *. lia. }
   rewrite cost_expr_step.
-  match goal with |- context [iloop ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8] =>
-    cost_destruct_witness (iloop a1 a2 a3 a4 a5 a6 a7 a8) as [p pC ib ibC] eqn:Eil end.
+  match goal with |- context [iloop ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7] =>
+    cost_destruct_witness (iloop a1 a2 a3 a4 a5 a6 a7) as [p pC ib ibC] eqn:Eil end.
   destruct pC as [st stC ia iaC].
-  destruct (iloop_post _ _ _ _ _ _ _ Hn Eil) as [I Hk].
+  destruct (iloop_post _ _ _ _ _ _ Hn Eil) as [I Hk].
   cbn beta iota zeta. rewrite ?cost_expr_seq, ?extract_expr_seq, ?cost_expr_step.
   cbv beta iota zeta delta [projT1].
   repeat (rewrite ?cost_expr_seq, ?extract_expr_seq, ?cost_expr_step; cbv beta iota zeta delta [projT1]).
-  match goal with |- context [@PArray.length ?A xqsrc] => set (m := @PArray.length A xqsrc) in * end.
+  match goal with |- context [@PArray.length ?A xq] => set (m := @PArray.length A xq) in * end.
   match goal with |- (a + (b + (c + (d + (1 + (?S1 + (1 + (?S2 + (?S3 + (?S4 + (?S5 + (?S6 + (?S7 + ?S8)))))))))))) <= _)%nat =>
     assert (H1 : (S1 <= 5)%nat) by (cost_simpl; lia);
     assert (H2 : (S2 <= 10)%nat) by (cost_simpl; gen_small; lia);
@@ -2586,7 +2761,7 @@ Proof.
     assert (H7 : (S7 <= 10)%nat) by (cost_simpl; gen_small; lia);
     assert (H5 : (S5 <= Z.to_nat (φ n) * 200 + 100)%nat);
     [ | assert (H6 : (S6 <= Z.to_nat (φ (hcnt st + hcnt st)) * (Z.to_nat (φ (hcnt st + hcnt st)) * (Z.to_nat (φ ((hcnt st + hcnt st + 62) / 63)) * 80 + 100) + 100) + 100)%nat);
-    [ | assert (H8 : (S8 <= ssum (wl xqsrc) 0 (Z.to_nat (φ m)) * 30 + ssum (wl xqdst) 0 (Z.to_nat (φ m)) * 30 + Z.to_nat (φ m) * (Z.to_nat (φ (n + n)) * 80 + 500) + 100)%nat);
+    [ | assert (H8 : (S8 <= ssum (wl true xq) 0 (Z.to_nat (φ m)) * 30 + ssum (wl false xq) 0 (Z.to_nat (φ m)) * 30 + Z.to_nat (φ m) * (Z.to_nat (φ (n + n)) * 80 + 500) + 100)%nat);
     [ | revert H1 H2 H3 H4 H5 H6 H7 H8; generalize S1 S2 S3 S4 S5 S6 S7 S8; intros s1 s2 s3 s4 s5 s6 s7 s8 H1 H2 H3 H4 H5 H6 H7 H8 ] ] ] end.
   { cost_simpl. gen_small.
     match goal with |- context [@cost ?Ty (extract (extract (extract (extract (extract (extract (extract (extract (eloop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?i ?iC) ?h ?hc)] =>
@@ -2602,18 +2777,22 @@ Proof.
     rewrite gap0 in Hc. lia. }
   { unfold n, m in *. cost_simpl. gen_small.
     match goal with |- context [@cost ?Ty (extract (extract (extract (extract (fill_cost stepsCM ?f ?fC) ?a ?aC) ?b ?bC) ?c ?cC) ?h ?hc)] =>
-      assert (Hf : forall j jC, (cost (fC j jC) <= (fun j => wl xqsrc j * 30 + wl xqdst j * 30 + (Z.to_nat (φ (PArray.length xsrc + PArray.length xsrc)) * 80 + 400)) (Z.to_nat (φ j)))%nat) end.
+      assert (Hf : forall j jC, (cost (fC j jC) <= (fun j => wl true xq j * 30 + wl false xq j * 30 + (Z.to_nat (φ (PArray.length xf + PArray.length xf)) * 80 + 400)) (Z.to_nat (φ j)))%nat) end.
     { intros j jC. cbn beta. cost_simpl. gen_small.
       match goal with |- context [@cost ?Ty (extract (extract (extract (extract (extract (extract (answer_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC)] =>
         gen_bound Ty (extract (extract (extract (extract (extract (extract (answer_cost stepsCM a aC) b bC) c cC) d dC) e eC) f fC) g gC)
           (answer_time a aC b bC c cC d dC e eC f fC g gC _ I) end.
       zero_costs answer_cost.
-      rewrite !wl_at. lia. }
+       gen_fields. rewrite !wl_at.
+       match goal with
+       | Hc : (_ <= ?a * 30 + ?b * 30 + ?c * 80 + 300)%nat |- (?l <= _)%nat =>
+           change (l <= a * 30 + b * 30 + (c * 80 + 400))%nat
+       end. lia. }
     match goal with |- context [@cost ?Ty (extract (extract (extract (extract (fill_cost stepsCM ?f ?fC) ?a ?aC) ?b ?bC) ?c ?cC) ?h ?hc)] =>
       gen_bound Ty (extract (extract (extract (extract (fill_cost stepsCM f fC) a aC) b bC) c cC) h hc)
         (fill_time f fC a aC b bC c cC h hc _ Hf) end.
     zero_costs fill_cost. clear Hf.
-    rewrite (ssum_lin (wl xqsrc) (wl xqdst)) in Hc. rewrite gap0 in Hc. change (φ 0) with 0%Z in Hc.
+    rewrite (ssum_lin (wl true xq) (wl false xq)) in Hc. rewrite gap0 in Hc. change (φ 0) with 0%Z in Hc.
     change (Z.to_nat 0) with 0%nat in Hc. lia. }
   (* the table geometry: k <= 2n names, N = 2k rows, W = ceil(N/63) words *)
   pose proof (to_Z_bounded (hcnt st)) as Bk.
@@ -2627,74 +2806,71 @@ Proof.
   assert (E2 : Z.to_nat (φ (n + n)) = (Z.to_nat (φ n) * 2)%nat) by (rewrite Hn2; lia).
   rewrite E2 in H8.
   clear -H1 H2 H3 H4 H5 H6 H7 H8 HA HB HC HD HM HRHS.
-  subst RHS. change (Cost.size xsrc) with (Z.to_nat (φ n)). change (Cost.size xqsrc) with (Z.to_nat (φ m)). lia.
+  subst RHS. change (Cost.size xf) with (Z.to_nat (φ n)). change (Cost.size xq) with (Z.to_nat (φ m)). lia.
 Qed.
 Arguments isahasa_impl_cost : simpl never.
 
-Lemma fold_ssum (f : nat -> nat) s k a :
-  fold_left (fun acc i => (acc + f i)%nat) (seq s k) a = (a + ssum f s k)%nat.
+Lemma name_sizes_sum a source s k :
+  name_sizes_from a source s k = ssum (wl source a) s k.
 Proof.
-  revert s a. induction k as [|k IHk]; intros s a.
-  - cbn. rewrite ssum_O. lia.
-  - cbn [seq fold_left]. rewrite IHk, ssum_S. lia.
+  revert s. induction k as [|k IH]; intros s.
+  - rewrite ssum_O. reflexivity.
+  - cbn [name_sizes_from]. rewrite ssum_S, IH.
+    destruct source; reflexivity.
 Qed.
 
-Lemma sizes_ssum (t : array PrimString.string) : sizes t = ssum (wl t) 0 (Cost.size t).
-Proof. exact (fold_ssum (wl t) 0 (Cost.size t) 0). Qed.
 
 Lemma final_arith (n m s : nat) :
-  (s * 30 + n * (n * 160 + 600) + (n * 4) * ((n * 4) * ((n * 4 + 1) * 80 + 100) + 100)
+  (s * 30 + n * (n * 160 + 660) + (n * 4) * ((n * 4) * ((n * 4 + 1) * 80 + 100) + 100)
    + m * (n * 160 + 500) + 1000
    <= (100 * 100) * ((n + m + 1) * (n + 1) * (n + 1) + s + 1) + 1000)%nat.
 Proof. nia. Qed.
 
 Theorem isahasa_time : exists c1 c2 : nat,
-  forall (given_sources : list string) (given_kinds : list
-  relkind)
-  (given_targets : list string) (query_sources : list
-  string)
-  (query_kinds : list relkind) (query_targets : list
-  string)
-  (given_sources_arr : array PrimString.string)
-  (given_kinds_arr : array relkind)
-  (given_targets_arr : array PrimString.string)
-  (query_sources_arr : array PrimString.string)
-  (query_kinds_arr : array relkind)
-  (query_targets_arr : array PrimString.string),
-  valid_input given_sources given_kinds given_targets
-  query_sources
-  query_kinds query_targets ->
-  repr given_sources_arr given_sources ->
-  repr given_kinds_arr given_kinds ->
-  repr given_targets_arr given_targets ->
-  repr query_sources_arr query_sources ->
-  repr query_kinds_arr query_kinds ->
-  repr query_targets_arr query_targets ->
-  (cost6 isahasa_cost given_sources_arr given_kinds_arr given_targets_arr query_sources_arr query_kinds_arr query_targets_arr <= c1 * ((size given_sources_arr + size query_sources_arr + 1) * (size given_sources_arr + 1) * (size given_sources_arr + 1) + sizes given_sources_arr + sizes given_targets_arr + sizes query_sources_arr + sizes query_targets_arr + 1) + c2)%nat.
+  forall (facts queries : list relation_record) (xf xq : relation_array),
+  valid_input facts queries -> repr xf facts -> repr xq queries ->
+  isahasa_time_spec c1 c2 (size xf) (size xq)
+    (name_sizes xf true) (name_sizes xf false) (name_sizes xq true) (name_sizes xq false)
+    (cost2 isahasa_cost xf xq).
 Proof.
   exists (100 * 100)%nat, 1000%nat.
-  intros src rs dst qsrc qrs qdst x1 x2 x3 x4 x5 x6 Hv R1 R2 R3 R4 R5 R6.
-  pose proof Hv as [Vn Vrs Vdst Vm Vqrs Vqdst _ _ _ _].
-  unfold len in Vn, Vrs, Vdst, Vm, Vqrs, Vqdst.
-  pose proof (proj1 (repr_arr_str _ _ R1)) as L1.
-  pose proof (proj1 (repr_arr_str _ _ R3)) as L3.
-  pose proof (proj1 (repr_arr_str _ _ R4)) as L4.
-  pose proof (proj1 (repr_arr_str _ _ R6)) as L6.
-  unfold pstr in L1, L3, L4, L6.
-  rewrite !sizes_ssum.
-  assert (S3 : Cost.size x3 = Cost.size x1).
-  { change (Z.to_nat (φ (PArray.length x3)) = Z.to_nat (φ (PArray.length x1))). lia. }
-  assert (S6 : Cost.size x6 = Cost.size x4).
-  { change (Z.to_nat (φ (PArray.length x6)) = Z.to_nat (φ (PArray.length x4))). lia. }
-  rewrite S3, S6.
-  assert (Hn : (φ (PArray.length x1) <= 10000)%Z) by lia.
+  intros facts queries xf xq Hv Rf Rq.
+  destruct Hv as [Vn _ _ _ _ _].
+  unfold len in Vn.
+  assert (L : φ (PArray.length xf) = Z.of_nat (List.length facts)) by (symmetry; exact (proj1 Rf)).
+  assert (Hn : (φ (PArray.length xf) <= 10000)%Z).
+  { pose proof (proj1 (N2Z.inj_le _ _) (proj2 Vn)) as B.
+    rewrite nat_N_Z in B.
+    exact (eq_ind_r (fun z => (z <= 10000)%Z) B L). }
+  unfold isahasa_time_spec, name_sizes.
+  repeat rewrite name_sizes_sum.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:HRHS end.
-  unfold cost6. cbn zeta. unfold isahasa_cost. cost_simpl.
-  pose proof (isahasa_impl_time x1 (witness x1) x2 (witness x2) x3 (witness x3) x4 (witness x4) x5 (witness x5) x6 (witness x6) Hn) as Hb.
+  unfold cost2. rewrite call_cost2_eq. unfold isahasa_cost. cost_simpl.
+  pose proof (isahasa_impl_time xf (witness xf) xq (witness xq) Hn) as Hb.
   cost_align Hb.
   revert Hb. match goal with |- (?A <= _)%nat -> _ => generalize A end. intros cb Hb.
   zero_costs isahasa_impl_cost.
-  pose proof (final_arith (Cost.size x1) (Cost.size x4)
-    (ssum (wl x1) 0 (Cost.size x1) + ssum (wl x3) 0 (Cost.size x1) + ssum (wl x4) 0 (Cost.size x4) + ssum (wl x6) 0 (Cost.size x4))) as FA.
-  subst RHS. clear -Hb FA. unfold pstr in Hb. lia.
+  pose proof (final_arith (Cost.size xf) (Cost.size xq)
+    (ssum (wl true xf) 0 (Cost.size xf) + ssum (wl false xf) 0 (Cost.size xf) +
+     ssum (wl true xq) 0 (Cost.size xq) + ssum (wl false xq) 0 (Cost.size xq))) as FA.
+  subst RHS.
+  change (0 + cb <= 100 * 100 *
+    ((size xf + size xq + 1) * (size xf + 1) * (size xf + 1)
+     + ssum (wl true xf) 0 (size xf) + ssum (wl false xf) 0 (size xf)
+     + ssum (wl true xq) 0 (size xq) + ssum (wl false xq) 0 (size xq) + 1)
+    + 1000)%nat.
+  clear -Hb FA. rewrite Nat.add_0_l.
+  eapply Nat.le_trans; [exact Hb|].
+  match type of FA with
+  | (?lhs <= ?rhs)%nat =>
+      eapply Nat.le_trans with (m := lhs);
+      [ match goal with |- (?actual <= _)%nat =>
+          replace lhs with actual by (rewrite !Nat.mul_add_distr_r; reflexivity);
+          apply Nat.le_refl
+        end
+      | match goal with |- (_ <= ?target)%nat =>
+          replace target with rhs by (repeat rewrite Nat.add_assoc; reflexivity);
+          exact FA
+        end ]
+  end.
 Qed.

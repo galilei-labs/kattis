@@ -12,6 +12,124 @@ Import ListNotations.
 Open Scope uint63_scope.
 Open Scope array_scope.
 
+Local Open Scope N_scope.
+(** [k] is a valid zero-based index into the edge lists. *)
+Definition edge_index (edge_sources : list N)
+  (k : N) : Prop :=
+  k < len edge_sources.
+
+(** The undirected edge at index [k] column_joins [endpoint] and [endpoint']. *)
+Definition column_joins (edge_sources edge_targets : list N)
+    (k endpoint endpoint' : N) : Prop :=
+  (get_list_N edge_sources k = endpoint /\
+   get_list_N edge_targets k = endpoint') \/
+  (get_list_N edge_sources k = endpoint' /\
+   get_list_N edge_targets k = endpoint).
+
+(** [column_linked edge_sources edge_targets selected origin destination] means that
+    [origin] and [destination] are connected by a walk in the graph given by the
+    endpoint lists, using only edge indices that satisfy [selected]. *)
+Inductive column_linked (edge_sources edge_targets : list N)
+  (selected : N -> Prop)
+    (origin : N) : N -> Prop :=
+  | column_linked_here : column_linked edge_sources edge_targets selected
+    origin origin
+  | column_linked_hop : forall middle k reached,
+      column_linked edge_sources edge_targets selected origin
+        middle ->
+      edge_index edge_sources k -> selected k ->
+      column_joins edge_sources edge_targets k middle reached ->
+      column_linked edge_sources edge_targets selected origin
+        reached.
+
+(** Allow every edge when testing connectivity. *)
+Definition every_edge : N -> Prop := fun _ => True.
+
+(** Every pair of valid vertices is connected using the input edges. *)
+Definition graph_connected (vertex_count : N)
+    (edge_sources edge_targets : list N) : Prop :=
+  forall node other, vertex vertex_count node ->
+    vertex vertex_count other ->
+    column_linked edge_sources edge_targets every_edge node other.
+
+(** Every index in [tree] names an input edge. *)
+Definition tree_edges (edge_sources : list N)
+  (tree : list N) : Prop :=
+  Forall (edge_index edge_sources) tree.
+
+(** [tree] contains no repeated edge index. *)
+Definition tree_distinct (tree : list N) : Prop :=
+  NoDup tree.
+
+(** [tree] contains exactly [vertex_count - 1] edges. *)
+Definition tree_size (vertex_count : N)
+  (tree : list N) : Prop :=
+  len tree = vertex_count - 1.
+
+(** The edges selected by [tree] connect every pair of valid vertices. *)
+Definition tree_spans (vertex_count : N)
+    (edge_sources edge_targets : list N) (tree : list N) :
+      Prop :=
+  forall node other, vertex vertex_count node ->
+    vertex vertex_count other ->
+    column_linked edge_sources edge_targets (fun k => In k tree)
+      node other.
+
+(** [tree] contains [vertex_count - 1] distinct input edges connecting all vertices. *)
+Record column_spanning_tree (vertex_count : N)
+  (edge_sources edge_targets : list N)
+    (tree : list N) : Prop := {
+  st_edges : tree_edges edge_sources tree;
+  st_distinct : tree_distinct tree;
+  st_size : tree_size vertex_count tree;
+  st_spans : tree_spans vertex_count edge_sources
+    edge_targets tree;
+}.
+
+(** The sum of the weights of the edges selected by [tree]. *)
+Fixpoint column_total_weight (edge_weights : list Z)
+  (tree : list N) : Z :=
+  match tree with
+  | [] => 0%Z
+  | k :: rest => (get_list_Z edge_weights k + column_total_weight
+    edge_weights rest)%Z
+  end.
+
+(** [tree] is a spanning tree with total weight [tree_weight], and no spanning tree
+    has smaller total weight. *)
+Definition minimum_spanning_tree (vertex_count : N)
+    (edge_sources edge_targets : list N) (edge_weights :
+      list Z)
+    (tree_weight : Z) (tree : list N) : Prop :=
+  column_spanning_tree vertex_count edge_sources edge_targets tree
+    /\
+  tree_weight = column_total_weight edge_weights tree /\
+  forall tree', column_spanning_tree vertex_count edge_sources
+    edge_targets tree' ->
+    (column_total_weight edge_weights tree <= column_total_weight
+      edge_weights tree')%Z.
+
+(** ** Correctness *)
+
+Definition mst_columns_spec (vertex_count : N)
+  (edge_sources edge_targets : list N)
+    (edge_weights : list Z) (output : option (Z * list N)) :
+      Prop :=
+  match output with
+  | None => ~ graph_connected vertex_count edge_sources
+    edge_targets
+  | Some (tree_weight, tree) =>
+      minimum_spanning_tree vertex_count edge_sources
+        edge_targets
+        edge_weights tree_weight tree
+  end.
+
+Definition sources (es : list edge_record) := map (fun e => fst (fst e)) es.
+Definition targets (es : list edge_record) := map (fun e => snd (fst e)) es.
+Definition weights (es : list edge_record) := map snd es.
+Local Close Scope N_scope.
+
+
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
@@ -75,13 +193,18 @@ Arguments iota_cost : simpl never.
 
 (* Merge src[i..iend) and src[j..jend) into dst[k..kend), by signed
    weight ws.[_] of the indices. *)
-Fixpoint merge_loop (ws src : array int) (iend jend kend : int)
+Definition edge_array := array (uint * uint * sint).
+Elpi complexity edge_array.
+Elpi complexity fst.
+Elpi complexity snd.
+
+Fixpoint merge_loop (ws : edge_array) (src : array int) (iend jend kend : int)
     (i j k : int) (dst : array int)
     (H : Acc (Zwf 0) (gap kend k)) {struct H} : array int :=
   match bdec (k <? kend) with
   | left Hk =>
       if (if i <? iend then
-            (if j <? jend then Sint63.leb ws.[src.[i]] ws.[src.[j]] else true)
+            (if j <? jend then Sint63.leb (snd ws.[src.[i]]) (snd ws.[src.[j]]) else true)
           else false)
       then merge_loop ws src iend jend kend (i + 1) j (k + 1) dst.[k <- src.[i]]
              (Acc_inv H (dec_step kend k Hk))
@@ -106,7 +229,7 @@ Proof.
 Qed.
 
 (* One pass: merge the consecutive runs of width w of src, from lo on. *)
-Fixpoint pass_loop (ws src : array int) (m w lo : int) (dst : array int)
+Fixpoint pass_loop (ws : edge_array) (src : array int) (m w lo : int) (dst : array int)
     (H : Acc (Zwf 0) (gap m lo)) {struct H} : array int :=
   match bdec (lo <? m) with
   | left Hlo =>
@@ -126,7 +249,7 @@ Elpi complexity pass_loop.
 Arguments pass_loop_cost : simpl never.
 
 (* Bottom-up merge sort: widths w, 2w, 4w, ... *)
-Fixpoint sort_loop (ws : array int) (m w : int) (src dst : array int)
+Fixpoint sort_loop (ws : edge_array) (m w : int) (src dst : array int)
     (H : Acc (Zwf 0) (gap m w)) {struct H} : array int :=
   match bdec (w <? m) with
   | left Hw =>
@@ -142,7 +265,7 @@ Fixpoint sort_loop (ws : array int) (m w : int) (src dst : array int)
 Elpi complexity sort_loop.
 Arguments sort_loop_cost : simpl never.
 
-Definition sort_edges (ws : array int) (m : int) : array int :=
+Definition sort_edges (ws : edge_array) (m : int) : array int :=
   sort_loop ws m 1 (iota m) (PArray.make m 0) (Zwf_well_founded 0 (gap m 1)).
 Elpi complexity sort_edges.
 Arguments sort_edges_cost : simpl never.
@@ -166,38 +289,38 @@ Elpi complexity findr.
 Arguments findr_cost : simpl never.
 
 (* The scan of the sorted edges ord.[q], ord.[q+1], ... *)
-Fixpoint scan (n : int) (us vs ws ord : array int) (m : int)
+Fixpoint scan (n : int) (xe : edge_array) (ord : array int) (m : int)
     (q : int) (par rk out : array int) (cnt cost : int)
     (H : Acc (Zwf 0) (gap m q)) {struct H} : option (int * array int) :=
   match bdec (q <? m) with
   | left Hq =>
       let e := ord.[q] in
-      let a := findr par rk us.[e] in
-      let b := findr par rk vs.[e] in
+      let a := findr par rk (fst (fst xe.[e])) in
+      let b := findr par rk (snd (fst xe.[e])) in
       if a =? b then
-        scan n us vs ws ord m (q + 1) par rk out cnt cost
+        scan n xe ord m (q + 1) par rk out cnt cost
           (Acc_inv H (dec_step m q Hq))
       else
         let ra := rk.[a] in
         let rb := rk.[b] in
         if ra <? rb then
-          scan n us vs ws ord m (q + 1) par.[a <- b] rk out.[cnt <- e]
-            (cnt + 1) (cost + ws.[e]) (Acc_inv H (dec_step m q Hq))
+          scan n xe ord m (q + 1) par.[a <- b] rk out.[cnt <- e]
+            (cnt + 1) (cost + (snd xe.[e])) (Acc_inv H (dec_step m q Hq))
         else if rb <? ra then
-          scan n us vs ws ord m (q + 1) par.[b <- a] rk out.[cnt <- e]
-            (cnt + 1) (cost + ws.[e]) (Acc_inv H (dec_step m q Hq))
+          scan n xe ord m (q + 1) par.[b <- a] rk out.[cnt <- e]
+            (cnt + 1) (cost + (snd xe.[e])) (Acc_inv H (dec_step m q Hq))
         else
-          scan n us vs ws ord m (q + 1) par.[a <- b] rk.[b <- rb + 1]
-            out.[cnt <- e] (cnt + 1) (cost + ws.[e])
+          scan n xe ord m (q + 1) par.[a <- b] rk.[b <- rb + 1]
+            out.[cnt <- e] (cnt + 1) (cost + (snd xe.[e]))
             (Acc_inv H (dec_step m q Hq))
   | right _ => if cnt =? n - 1 then Some (cost, out) else None
   end.
 Elpi complexity scan.
 Arguments scan_cost : simpl never.
 
-Definition mst_impl (n : int) (us vs ws : array int) : option (int * array int) :=
-  let m := PArray.length us in
-  scan n us vs ws (sort_edges ws m) m 0 (iota n) (PArray.make n 0)
+Definition mst_impl (n : int) (xe : edge_array) : option (int * array int) :=
+  let m := PArray.length xe in
+  scan n xe (sort_edges xe m) m 0 (iota n) (PArray.make n 0)
     (PArray.make (n - 1) 0) 0 0 (Zwf_well_founded 0 (gap m 0)).
 Elpi complexity mst_impl.
 Arguments mst_impl_cost : simpl never.
@@ -404,10 +527,10 @@ Proof. intros i m H. pose proof (to_Z_bounded m). sia. Qed.
 (* Merge                                                               *)
 (* ------------------------------------------------------------------ *)
 
-Definition keyf (ws : array int) (x : int) : Z := Sint63.to_Z ws.[x].
+Definition keyf (ws : edge_array) (x : int) : Z := Sint63.to_Z (snd ws.[x]).
 
 (* adjacent cells of a in [lo, hi) are ordered by weight *)
-Definition sorted_seg (ws a : array int) (lo hi : Z) : Prop :=
+Definition sorted_seg (ws : edge_array) (a : array int) (lo hi : Z) : Prop :=
   forall p : Z, (lo <= p)%Z -> (p + 1 < hi)%Z ->
     (keyf ws a.[of_Z p] <= keyf ws a.[of_Z (p + 1)])%Z.
 
@@ -416,7 +539,7 @@ Lemma merge_loop_eq : forall ws src iend jend kend i j k dst H,
   match bdec (k <? kend) with
   | left Hk =>
       if (if i <? iend then
-            (if j <? jend then Sint63.leb ws.[src.[i]] ws.[src.[j]] else true)
+            (if j <? jend then Sint63.leb (snd ws.[src.[i]]) (snd ws.[src.[j]]) else true)
           else false)
       then merge_loop ws src iend jend kend (i + 1) j (k + 1) dst.[k <- src.[i]]
              (Acc_inv H (dec_step kend k Hk))
@@ -465,7 +588,7 @@ Proof.
     assert (Hkm1 : (φ (k + 1 - 1)) = (φ k)) by sia.
     assert (Ekm1 : k + 1 - 1 = k) by (apply int_eq_Z; exact Hkm1).
     destruct (if i <? iend then
-                (if j <? jend then Sint63.leb ws.[src.[i]] ws.[src.[j]] else true)
+                (if j <? jend then Sint63.leb (snd ws.[src.[i]]) (snd ws.[src.[j]]) else true)
               else false) eqn:Etake.
     + (* take src.[i] *)
       assert (Hii : ((φ i) < (φ iend))%Z).
@@ -562,7 +685,7 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 (* adjacent cells of a below m are ordered, except across a multiple of w *)
-Definition runs (ws a : array int) (w m : Z) : Prop :=
+Definition runs (ws : edge_array) (a : array int) (w m : Z) : Prop :=
   forall p : Z, (0 <= p)%Z -> (p + 1 < m)%Z -> ((p + 1) mod w <> 0)%Z ->
     (keyf ws a.[of_Z p] <= keyf ws a.[of_Z (p + 1)])%Z.
 
@@ -869,7 +992,7 @@ Proof.
   rewrite sumZ_incl by assumption. apply sumZ_one.
 Qed.
 
-Lemma total_weight_sumZ : forall ws t, total_weight ws t = sumZ (get_list_Z ws) t.
+Lemma total_weight_sumZ : forall ws t, column_total_weight ws t = sumZ (get_list_Z ws) t.
 Proof. intros ws t. induction t as [|a t IH]; simpl; [reflexivity|]. rewrite IH. reflexivity. Qed.
 
 (* Abel summation: a sorted sequence of weights, and a difference of
@@ -1069,32 +1192,32 @@ Hypothesis Hn : (1 <= n)%N.
 
 Local Notation eu k := (get_list_N us k).
 Local Notation ev k := (get_list_N vs k).
-Local Notation lk := (linked us vs).
+Local Notation lk := (column_linked us vs).
 
 Lemma lk_trans : forall sel a b c, lk sel a b -> lk sel b c -> lk sel a c.
 Proof.
   intros sel a b c H1 H2. induction H2 as [|b' k c' H IH Hk Hs Hj]; [exact H1|].
-  eapply linked_hop; eauto.
+  eapply column_linked_hop; eauto.
 Qed.
 
-Lemma lk_edge : forall sel k a b, edge_index us k -> sel k -> joins us vs k a b ->
+Lemma lk_edge : forall sel k a b, edge_index us k -> sel k -> column_joins us vs k a b ->
   lk sel a b.
-Proof. intros sel k a b Hk Hs Hj. eapply linked_hop; [apply linked_here | exact Hk | exact Hs | exact Hj]. Qed.
+Proof. intros sel k a b Hk Hs Hj. eapply column_linked_hop; [apply column_linked_here | exact Hk | exact Hs | exact Hj]. Qed.
 
-Lemma joins_sym : forall k a b, joins us vs k a b -> joins us vs k b a.
-Proof. unfold joins. tauto. Qed.
+Lemma joins_sym : forall k a b, column_joins us vs k a b -> column_joins us vs k b a.
+Proof. unfold column_joins. tauto. Qed.
 
 Lemma lk_sym : forall sel a b, lk sel a b -> lk sel b a.
 Proof.
-  intros sel a b H. induction H as [|b k c H IH Hk Hs Hj]; [apply linked_here|].
+  intros sel a b H. induction H as [|b k c H IH Hk Hs Hj]; [apply column_linked_here|].
   eapply lk_trans; [|exact IH]. eapply lk_edge; [exact Hk | exact Hs | apply joins_sym; exact Hj].
 Qed.
 
 Lemma lk_mono : forall (sel sel' : N -> Prop) a b, (forall k, sel k -> sel' k) ->
   lk sel a b -> lk sel' a b.
 Proof.
-  intros sel sel' a b Hs H. induction H as [|b k c H IH Hk Hsk Hj]; [apply linked_here|].
-  eapply linked_hop; [exact IH | exact Hk | apply Hs; exact Hsk | exact Hj].
+  intros sel sel' a b Hs H. induction H as [|b k c H IH Hk Hsk Hj]; [apply column_linked_here|].
+  eapply column_linked_hop; [exact IH | exact Hk | apply Hs; exact Hsk | exact Hj].
 Qed.
 
 Lemma lk_const : forall (sel : N -> Prop) (R : N -> N) a b,
@@ -1145,7 +1268,7 @@ Proof.
         apply mergeR_coarsen, He1. exact Hj.
 Qed.
 
-Lemma count_tree : forall R T Pf, validR n R -> spanning_tree n us vs T ->
+Lemma count_tree : forall R T Pf, validR n R -> column_spanning_tree n us vs T ->
   (forall k, In k T -> In k Pf -> R (eu k) = R (ev k)) ->
   sumZ (fun y => ind y Pf) T + rootcnt R (N.to_nat n) <= Z.of_N n.
 Proof.
@@ -1172,7 +1295,7 @@ Qed.
 Lemma opt_full : forall R K Pf T, validR n R -> NoDup Pf -> NoDup K -> incl K Pf ->
   (forall e, In e Pf -> R (eu e) = R (ev e)) ->
   rootcnt R (N.to_nat n) + Z.of_nat (List.length K) = Z.of_N n ->
-  spanning_tree n us vs T ->
+  column_spanning_tree n us vs T ->
   sumZ (fun x => ind x T - ind x K) Pf <= 0.
 Proof.
   intros R K Pf T HV HPf HK Hi Hp Hc HT.
@@ -1188,7 +1311,7 @@ Record KI (R : N -> N) (K Pf : list N) : Prop := {
   ki_link : forall x, (x < n)%N -> lk (fun k => In k K) x (R x);
   ki_nodup : NoDup K;
   ki_incl : incl K Pf;
-  ki_opt : forall T, spanning_tree n us vs T -> forall p, (p <= List.length Pf)%nat ->
+  ki_opt : forall T, column_spanning_tree n us vs T -> forall p, (p <= List.length Pf)%nat ->
     sumZ (fun x => ind x T - ind x K) (firstn p Pf) <= 0;
 }.
 
@@ -1198,7 +1321,7 @@ Proof.
   - intros x Hx. split; [exact Hx | reflexivity].
   - rewrite rc_id. simpl. lia.
   - intros e [].
-  - intros x _. apply linked_here.
+  - intros x _. apply column_linked_here.
   - constructor.
   - intros x [].
   - intros T _ p _. rewrite firstn_nil. simpl. lia.
@@ -1230,7 +1353,7 @@ Qed.
 
 Lemma ki_accept : forall R K Pf e a b R', KI R K Pf -> NoDup (Pf ++ [e]) ->
   (forall x, In x Pf -> edge_index us x) ->
-  edge_index us e -> joins us vs e a b -> R a <> R b ->
+  edge_index us e -> column_joins us vs e a b -> R a <> R b ->
   (forall x, (x < n)%N -> R' x = mergeR R a b x) ->
   KI R' (K ++ [e]) (Pf ++ [e]).
 Proof.
@@ -1328,12 +1451,12 @@ Lemma ki_some : forall R K Pf, KI R K Pf -> NoDup Pf ->
   (forall k, edge_index us k <-> In k Pf) ->
   chainL (get_list_Z ws) (-20000) Pf 20000 ->
   Z.of_nat (List.length K) = Z.of_N n - 1 ->
-  minimum_spanning_tree n us vs ws (total_weight ws K) K.
+  minimum_spanning_tree n us vs ws (column_total_weight ws K) K.
 Proof.
   intros R K Pf HK HPf Hall Hch HlK.
   pose proof (ki_valid _ _ _ HK) as HV.
   assert (HinK : incl K Pf) by exact (ki_incl _ _ _ HK).
-  assert (HST : spanning_tree n us vs K).
+  assert (HST : column_spanning_tree n us vs K).
   { constructor.
     - unfold tree_edges. rewrite Forall_forall. intros k Hk. apply Hall. apply HinK. exact Hk.
     - exact (ki_nodup _ _ _ HK).
@@ -1367,7 +1490,7 @@ Proof.
     rewrite (sumZ_ind_incl Pf K HPf (ki_nodup _ _ _ HK) HinK).
     pose proof (st_size _ _ _ _ HT) as Hs. unfold tree_size, len in Hs. lia. }
   assert (Hdw : sumZ (fun x => d x * get_list_Z ws x) Pf
-                = total_weight ws T - total_weight ws K).
+                = column_total_weight ws T - column_total_weight ws K).
   { rewrite (sumZ_ext _ (fun x => ind x T * get_list_Z ws x - ind x K * get_list_Z ws x))
       by (intros; unfold d; ring).
     rewrite sumZ_sub.
@@ -1557,34 +1680,34 @@ Proof.
 Qed.
 
 Lemma tw_bound : forall ws, Forall (fun w => (-20000 <= w <= 20000)%Z) ws ->
-  forall K, (Z.abs (total_weight ws K) <= 20000 * Z.of_nat (List.length K))%Z.
+  forall K, (Z.abs (column_total_weight ws K) <= 20000 * Z.of_nat (List.length K))%Z.
 Proof.
   intros ws Hw K. induction K as [|k K IH]; simpl; [lia|].
   pose proof (w_bound ws Hw k). lia.
 Qed.
 
-Lemma scan_eq : forall n us vs ws ord m q par rk out cnt cost H,
-  scan n us vs ws ord m q par rk out cnt cost H =
+Lemma scan_eq : forall n xe ord m q par rk out cnt cost H,
+  scan n xe ord m q par rk out cnt cost H =
   match bdec (q <? m) with
   | left Hq =>
       let e := ord.[q] in
-      let a := findr par rk us.[e] in
-      let b := findr par rk vs.[e] in
+      let a := findr par rk (fst (fst xe.[e])) in
+      let b := findr par rk (snd (fst xe.[e])) in
       if a =? b then
-        scan n us vs ws ord m (q + 1) par rk out cnt cost
+        scan n xe ord m (q + 1) par rk out cnt cost
           (Acc_inv H (dec_step m q Hq))
       else
         let ra := rk.[a] in
         let rb := rk.[b] in
         if ra <? rb then
-          scan n us vs ws ord m (q + 1) par.[a <- b] rk out.[cnt <- e]
-            (cnt + 1) (cost + ws.[e]) (Acc_inv H (dec_step m q Hq))
+          scan n xe ord m (q + 1) par.[a <- b] rk out.[cnt <- e]
+            (cnt + 1) (cost + (snd xe.[e])) (Acc_inv H (dec_step m q Hq))
         else if rb <? ra then
-          scan n us vs ws ord m (q + 1) par.[b <- a] rk out.[cnt <- e]
-            (cnt + 1) (cost + ws.[e]) (Acc_inv H (dec_step m q Hq))
+          scan n xe ord m (q + 1) par.[b <- a] rk out.[cnt <- e]
+            (cnt + 1) (cost + (snd xe.[e])) (Acc_inv H (dec_step m q Hq))
         else
-          scan n us vs ws ord m (q + 1) par.[a <- b] rk.[b <- rb + 1]
-            out.[cnt <- e] (cnt + 1) (cost + ws.[e])
+          scan n xe ord m (q + 1) par.[a <- b] rk.[b <- rb + 1]
+            out.[cnt <- e] (cnt + 1) (cost + (snd xe.[e]))
             (Acc_inv H (dec_step m q Hq))
   | right _ => if cnt =? n - 1 then Some (cost, out) else None
   end.
@@ -1592,27 +1715,28 @@ Proof. intros. destruct H. reflexivity. Qed.
 
 Section Scan.
 
-Variables (n : N) (us vs : list N) (ws : list Z) (xn : int) (xu xv xw ord : array int).
-Hypothesis Hvi : valid_input n us vs ws.
+Variables (n : N) (us vs : list N) (ws : list Z) (xn : int) (xe : edge_array) (ord : array int).
+Hypothesis Hn_bounds : (1 <= n <= 20000)%N.
+Hypothesis Hm : (len us <= 30000)%N.
+Hypothesis Hend : forall k, edge_index us k ->
+  vertex n (get_list_N us k) /\ vertex n (get_list_N vs k).
+Hypothesis Hweights : Forall (fun w => (-20000 <= w <= 20000)%Z) ws.
 Hypothesis Hxn : (φ xn) = Z.of_N n.
 Local Notation mZ := (Z.of_nat (List.length us)).
-Hypothesis Hlu : (φ (PArray.length xu)) = mZ.
+Hypothesis Hlu : (φ (PArray.length xe)) = mZ.
 Hypothesis Hxu : forall k : int, ((φ k) < mZ)%Z ->
-  (φ (xu.[k])) = Z.of_N (get_list_N us (Z.to_N (φ k))).
+  (φ ((fst (fst xe.[k])))) = Z.of_N (get_list_N us (Z.to_N (φ k))).
 Hypothesis Hxv : forall k : int, ((φ k) < mZ)%Z ->
-  (φ (xv.[k])) = Z.of_N (get_list_N vs (Z.to_N (φ k))).
+  (φ ((snd (fst xe.[k])))) = Z.of_N (get_list_N vs (Z.to_N (φ k))).
 Hypothesis Hxw : forall k : int, ((φ k) < mZ)%Z ->
-  Sint63.to_Z (xw.[k]) = get_list_Z ws (Z.to_N (φ k)).
+  Sint63.to_Z ((snd xe.[k])) = get_list_Z ws (Z.to_N (φ k)).
 Hypothesis Hord_range : forall p : Z, (0 <= p < mZ)%Z -> ((φ (ord.[of_Z p])) < mZ)%Z.
 Hypothesis Hord_nodup : NoDup (Pref ord (List.length us)).
 Hypothesis Hord_all : forall k, edge_index us k <-> In k (Pref ord (List.length us)).
 Hypothesis Hchain : chainL (get_list_Z ws) (-20000) (Pref ord (List.length us)) 20000.
 
-Let Hend : forall k, edge_index us k ->
-  vertex n (get_list_N us k) /\ vertex n (get_list_N vs k) := vi_endpoints _ _ _ _ Hvi.
-Let Hn : (1 <= n)%N := proj1 (vi_n _ _ _ _ Hvi).
-Let Hn2 : (n <= 20000)%N := proj2 (vi_n _ _ _ _ Hvi).
-Let Hm : (len us <= 30000)%N := vi_m _ _ _ _ Hvi.
+Let Hn : (1 <= n)%N := proj1 Hn_bounds.
+Let Hn2 : (n <= 20000)%N := proj2 Hn_bounds.
 
 Definition SI (q : int) (par rk out : array int) (cnt cost : int) (K : list N) : Prop :=
   UF (Z.of_N n) par rk /\
@@ -1621,16 +1745,16 @@ Definition SI (q : int) (par rk out : array int) (cnt cost : int) (K : list N) :
   (φ cnt) = Z.of_nat (List.length K) /\
   (φ (PArray.length out)) = (Z.of_N n - 1)%Z /\
   (forall j, (j < List.length K)%nat -> tN (out.[of_Z (Z.of_nat j)]) = nth j K 0%N) /\
-  Sint63.to_Z cost = total_weight ws K.
+  Sint63.to_Z cost = column_total_weight ws K.
 
 Definition scan_post (o : option (int * array int)) : Prop :=
   match o with
   | None => ~ graph_connected n us vs
   | Some (c, out) => exists K,
-      Sint63.to_Z c = total_weight ws K /\
+      Sint63.to_Z c = column_total_weight ws K /\
       (φ (PArray.length out)) = Z.of_nat (List.length K) /\
       (forall j, (j < List.length K)%nat -> tN (out.[of_Z (Z.of_nat j)]) = nth j K 0%N) /\
-      minimum_spanning_tree n us vs ws (total_weight ws K) K
+      minimum_spanning_tree n us vs ws (column_total_weight ws K) K
   end.
 
 (* the facts about edge ord.[q] *)
@@ -1640,8 +1764,8 @@ Lemma edge_facts : forall q : int, ((φ q) < mZ)%Z ->
   Pref ord (Z.to_nat (φ (q + 1))) = Pref ord (Z.to_nat (φ q)) ++ [tN e] /\
   NoDup (Pref ord (Z.to_nat (φ q)) ++ [tN e]) /\
   (forall x, In x (Pref ord (Z.to_nat (φ q))) -> edge_index us x) /\
-  xu.[e] = of_Z (Z.of_N (get_list_N us (tN e))) /\
-  xv.[e] = of_Z (Z.of_N (get_list_N vs (tN e))) /\
+  (fst (fst xe.[e])) = of_Z (Z.of_N (get_list_N us (tN e))) /\
+  (snd (fst xe.[e])) = of_Z (Z.of_N (get_list_N vs (tN e))) /\
   (get_list_N us (tN e) < n)%N /\ (get_list_N vs (tN e) < n)%N.
 Proof.
   intros q Hq e. pose proof (to_Z_bounded q) as Bq.
@@ -1673,11 +1797,11 @@ Qed.
 Lemma accept_step : forall q par rk out cnt cost K par' rk' a0 b0,
   ((φ q) < mZ)%Z -> SI q par rk out cnt cost K ->
   let e := ord.[q] in
-  joins us vs (tN e) a0 b0 -> Rm par rk a0 <> Rm par rk b0 ->
+  column_joins us vs (tN e) a0 b0 -> Rm par rk a0 <> Rm par rk b0 ->
   UF (Z.of_N n) par' rk' ->
   (forall v : int, ((φ v) < Z.of_N n)%Z -> ((φ (rk'.[v])) <= (φ q) + 1)%Z) ->
   (forall x, (Z.of_N x < Z.of_N n)%Z -> Rm par' rk' x = mergeR (Rm par rk) a0 b0 x) ->
-  SI (q + 1) par' rk' out.[cnt <- e] (cnt + 1) (cost + xw.[e]) (K ++ [tN e]).
+  SI (q + 1) par' rk' out.[cnt <- e] (cnt + 1) (cost + (snd xe.[e])) (K ++ [tN e]).
 Proof.
   intros q par rk out cnt cost K par' rk' a0 b0 Hq HS e Hj Hab HU' Hrk' HR'.
   destruct HS as (HU & Hrk & HK & Hcnt & Hlo & Hcells & Hcost).
@@ -1710,21 +1834,21 @@ Proof.
   { rewrite Sint63.add_spec, Hcost, Hxw by exact He.
     rewrite (total_weight_sumZ ws (K ++ [tN e])), sumZ_app. simpl.
     rewrite <- total_weight_sumZ.
-    pose proof (tw_bound ws (vi_weights _ _ _ _ Hvi) K).
-    pose proof (w_bound ws (vi_weights _ _ _ _ Hvi) (Z.to_N (φ e))).
+    pose proof (tw_bound ws Hweights K).
+    pose proof (w_bound ws Hweights (Z.to_N (φ e))).
     unfold tN. rewrite Z.add_0_r. apply Sint63.cmod_small. rewrite wB_val.
     change (9223372036854775808 / 2)%Z with 4611686018427387904%Z. lia. }
 Qed.
 
 Lemma scan_spec : forall z q par rk out cnt cost K
-    (H : Acc (Zwf 0) (gap (PArray.length xu) q)),
-  gap (PArray.length xu) q = z -> ((φ q) <= mZ)%Z -> SI q par rk out cnt cost K ->
-  scan_post (scan xn xu xv xw ord (PArray.length xu) q par rk out cnt cost H).
+    (H : Acc (Zwf 0) (gap (PArray.length xe) q)),
+  gap (PArray.length xe) q = z -> ((φ q) <= mZ)%Z -> SI q par rk out cnt cost K ->
+  scan_post (scan xn xe ord (PArray.length xe) q par rk out cnt cost H).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros q par rk out cnt cost K H Hz Hqm HS.
   rewrite scan_eq.
-  destruct (bdec (q <? PArray.length xu)) as [Hq|Hq].
+  destruct (bdec (q <? PArray.length xe)) as [Hq|Hq].
   - pose proof Hq as Hq'. rewrite ltb_spec, Hlu in Hq'.
     destruct (edge_facts q Hq') as (He & Hee & Hsn & Hnd & HPe & Hus & Hvs & Hu & Hv).
     cbv zeta. rewrite Hus, Hvs.
@@ -1862,7 +1986,7 @@ Proof.
   - rewrite (rc_ext R (fun x => x)) by (intros x Hx; apply HR; lia).
     rewrite rc_id. simpl. lia.
   - intros e [].
-  - intros x Hx. rewrite HR by exact Hx. apply linked_here.
+  - intros x Hx. rewrite HR by exact Hx. apply column_linked_here.
   - constructor.
   - intros x [].
   - intros T _ p _. rewrite firstn_nil. simpl. lia.
@@ -1871,11 +1995,11 @@ Qed.
 Lemma post_repr : forall n us vs ws (o : option (int * array int)),
   scan_post n us vs ws o ->
   exists r : option (Z * list N),
-    repr (o : option (sint * array uint)) r /\ mst_spec n us vs ws r.
+    repr (o : option (sint * array uint)) r /\ mst_columns_spec n us vs ws r.
 Proof.
   intros n us vs ws o Hpost. destruct o as [[c out]|].
   - destruct Hpost as (K & Hc & Hlo & Hcells & Hmst).
-    exists (Some (total_weight ws K, K)). split; [|exact Hmst].
+    exists (Some (column_total_weight ws K, K)). split; [|exact Hmst].
     split; [exact Hc|]. split.
     + exact (eq_sym Hlo).
     + intros k Hk. exists (nth k K 0%N). split; [apply nth_error_nth'; exact Hk|].
@@ -1883,36 +2007,142 @@ Proof.
   - exists None. split; [exact I | exact Hpost].
 Qed.
 
-Lemma mst_impl_correct :
-  forall (n : N) (us vs : list N) (ws : list Z)
-         (xn : uint) (xu xv : array uint) (xw : array sint),
-  valid_input n us vs ws ->
-  repr xn n -> repr xu us -> repr xv vs -> repr xw ws ->
-  exists r : option (Z * list N),
-    repr (mst_impl xn xu xv xw : option (sint * array uint)) r /\ mst_spec n us vs ws r.
+Lemma edge_length_bound (xe : edge_array) : ((φ (PArray.length xe)) <= 4194303)%Z.
+Proof. pose proof (leb_length _ xe) as H. rewrite leb_spec, max_length_val in H. exact H. Qed.
+
+Lemma edge_cell (xe : edge_array) (es : list edge_record) : repr xe es ->
+  forall k, ((φ k) < Z.of_nat (List.length es))%Z ->
+  repr xe.[k] (nth (Z.to_nat (φ k)) es ((0%N,0%N),0%Z)).
 Proof.
-  intros n us vs ws xn xu xv xw Hvi Rn Ru Rv Rw.
-  pose proof Hvi as [[Hn1 Hn2] Hm Hlv Hlw Hend Hws].
-  unfold len in Hm, Hlv, Hlw.
+  intros [_ R] k B. pose proof (proj1 (to_Z_bounded k)) as B0.
+  assert (I : (Z.to_nat (φ k) < List.length es)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by exact B0; exact B).
+  destruct (R _ I) as (r & E & P).
+  change (repr xe.[of_Z (Z.of_nat (Z.to_nat (φ k)))] r) in P.
+  rewrite Z2Nat.id in P by exact B0. rewrite of_to_Z in P.
+  apply nth_error_nth with (d := ((0%N,0%N),0%Z)) in E. rewrite E. exact P.
+Qed.
+
+Local Open Scope N_scope.
+Lemma edge_fields es k :
+  let '(u,v,w) := edge_at es k in
+  get_list_N (sources es) k = u /\ get_list_N (targets es) k = v /\ get_list_Z (weights es) k = w.
+Proof.
+  unfold get_list_N, get_list_Z, edge_at, sources, targets, weights.
+  generalize (N.to_nat k). induction es as [|[[u v] w] es IH]; intros [|j]; cbn; try exact (IH j); repeat split.
+Qed.
+
+Lemma edge_count es : len (sources es) = len es.
+Proof. unfold len, sources. now rewrite length_map. Qed.
+
+Lemma edge_endpoint_bounds n es : valid_input n es ->
+  forall k, edge_index (sources es) k ->
+    vertex n (get_list_N (sources es) k) /\ vertex n (get_list_N (targets es) k).
+Proof.
+  intros [_ _ E].
+  intros k K. unfold edge_index in K. rewrite edge_count in K.
+    assert (I : In (edge_at es k) es).
+    { unfold edge_at. apply nth_In. apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id.
+      exact (proj1 (N2Z.inj_lt _ _) K). }
+    rewrite Forall_forall in E. specialize (E _ I).
+    pose proof (edge_fields es k) as F. destruct (edge_at es k) as [[u v] w].
+    destruct F as (-> & -> & _). exact (conj (proj1 E) (proj1 (proj2 E))).
+Qed.
+
+Lemma edge_weight_bounds n es : valid_input n es -> Forall (fun w => (-20000 <= w <= 20000)%Z) (weights es).
+Proof.
+  intros [_ _ E]. unfold weights. rewrite Forall_map. eapply Forall_impl; [|exact E].
+  intros [[u v] w] H. exact (proj2 (proj2 H)).
+Qed.
+
+Lemma joins_fields es k u v : column_joins (sources es) (targets es) k u v <-> joins es k u v.
+Proof.
+  unfold joins, column_joins. pose proof (edge_fields es k) as F. destruct (edge_at es k) as [[a b] w].
+  destruct F as (-> & -> & _). reflexivity.
+Qed.
+
+Lemma linked_fields es chosen s v : column_linked (sources es) (targets es) chosen s v <-> linked es chosen s v.
+Proof.
+  split; intro H; induction H.
+  - constructor.
+  - eapply linked_hop; [eassumption| |eassumption|].
+    + unfold edge_index in H0. now rewrite edge_count in H0.
+    + now apply joins_fields.
+  - constructor.
+  - eapply column_linked_hop; [eassumption| |eassumption|].
+    + unfold edge_index. now rewrite edge_count.
+    + now apply joins_fields.
+Qed.
+
+Lemma tree_fields n es tree : column_spanning_tree n (sources es) (targets es) tree <-> spanning_tree n es tree.
+Proof.
+  assert (A : tree_edges (sources es) tree <-> Forall (fun k => k < len es) tree).
+  { unfold tree_edges, edge_index. now rewrite edge_count. }
+  assert (B : tree_spans n (sources es) (targets es) tree <-> spans n es (fun k => In k tree)).
+  { unfold tree_spans, spans. setoid_rewrite linked_fields. reflexivity. }
+  unfold spanning_tree. split.
+  - intros [E D S C]. exact (conj (proj1 A E) (conj D (conj S (proj1 B C)))).
+  - intros (E & D & S & C). exact (Build_column_spanning_tree _ _ _ _ (proj2 A E) D S (proj2 B C)).
+Qed.
+
+Lemma weight_fields es tree : column_total_weight (weights es) tree = total_weight es tree.
+Proof.
+  induction tree as [|k tree IH]; [reflexivity|]. cbn [total_weight column_total_weight]. rewrite IH.
+  pose proof (edge_fields es k) as F. destruct (edge_at es k) as [[u v] w]. now rewrite (proj2 (proj2 F)).
+Qed.
+
+Lemma mst_fields n es out : mst_columns_spec n (sources es) (targets es) (weights es) out -> mst_spec n es out.
+Proof.
+  destruct out as [[w tree]|].
+  - unfold mst_columns_spec, minimum_spanning_tree, mst_spec, Prelude.minimum_spanning_tree. setoid_rewrite tree_fields.
+    setoid_rewrite weight_fields. intros (T & W & O). exact (conj T (conj W (fun t H => eq_ind_r (fun z : Z => (z <= total_weight es t)%Z) (O t H) W))).
+  - unfold mst_columns_spec, mst_spec, graph_connected, Prelude.graph_connected, spans, every_edge.
+    setoid_rewrite linked_fields. exact (fun H => H).
+Qed.
+Local Close Scope N_scope.
+
+Lemma mst_impl_correct :
+  forall (n : N) (es : list edge_record) (xn : uint) (xe : array (uint * uint * sint)),
+  valid_input n es -> repr xn n -> repr xe es ->
+  exists r : option (Z * list N), repr (mst_impl xn xe : option (sint * array uint)) r /\ mst_spec n es r.
+Proof.
+  intros n es xn xe Hvi Rn Re.
+  pose proof (edge_endpoint_bounds n es Hvi) as Hend.
+  pose proof (edge_weight_bounds n es Hvi) as Hws.
+  destruct Hvi as [Hn_bounds Hm0 _]. destruct Hn_bounds as [Hn1 Hn2].
+  set (us := sources es) in *. set (vs := targets es) in *. set (ws := weights es) in *.
+  assert (Hm : (len us <= 30000)%N) by (unfold len, us, sources; now rewrite length_map).
+  assert (Hlv : len vs = len us) by (unfold len, vs, us, targets, sources; now rewrite !length_map).
+  assert (Hlw : len ws = len us) by (unfold len, ws, us, weights, sources; now rewrite !length_map).
+  pose proof Hm as Hm_count. unfold len in Hm, Hlv, Hlw.
   assert (Hxn : (φ xn) = Z.of_N n).
   { unfold repr, repr_uint in Rn. pose proof (to_Z_bounded xn). lia. }
-  pose proof (repr_len xu us Ru) as Lu.
-  pose proof (repr_len xv vs Rv) as Lv.
-  pose proof (repr_len xw ws Rw) as Lw.
+  assert (UL : List.length us = List.length es) by (unfold us, sources; apply length_map).
+  assert (Lu : φ (PArray.length xe) = Z.of_nat (List.length us)) by (rewrite UL; symmetry; exact (proj1 Re)).
   assert (Hxu : forall k : int, ((φ k) < Z.of_nat (List.length us))%Z ->
-     (φ (xu.[k])) = Z.of_N (get_list_N us (Z.to_N (φ k))))
-    by (intros k Hk; apply repr_get_uint; assumption).
+     (φ (fst (fst xe.[k]))) = Z.of_N (get_list_N us (Z.to_N (φ k)))).
+  { intros k B. rewrite UL in B. pose proof (proj1 (proj1 (edge_cell xe es Re k B))) as H.
+    unfold get_list_N, us, sources. rewrite Z_N_nat.
+    rewrite (map_nth (fun e : edge_record => fst (fst e)) es ((0%N,0%N),0%Z)).
+    unfold repr, repr_uint in H.
+    rewrite <- H. symmetry. apply Z2N.id, (proj1 (to_Z_bounded _)). }
   assert (Hxv : forall k : int, ((φ k) < Z.of_nat (List.length us))%Z ->
-     (φ (xv.[k])) = Z.of_N (get_list_N vs (Z.to_N (φ k))))
-    by (intros k Hk; apply repr_get_uint; [assumption | lia]).
+     (φ (snd (fst xe.[k]))) = Z.of_N (get_list_N vs (Z.to_N (φ k)))).
+  { intros k B. rewrite UL in B. pose proof (proj2 (proj1 (edge_cell xe es Re k B))) as H.
+    unfold get_list_N, vs, targets. rewrite Z_N_nat.
+    rewrite (map_nth (fun e : edge_record => snd (fst e)) es ((0%N,0%N),0%Z)).
+    unfold repr, repr_uint in H.
+    rewrite <- H. symmetry. apply Z2N.id, (proj1 (to_Z_bounded _)). }
   assert (Hxw : forall k : int, ((φ k) < Z.of_nat (List.length us))%Z ->
-     Sint63.to_Z (xw.[k]) = get_list_Z ws (Z.to_N (φ k)))
-    by (intros k Hk; apply repr_get_sint; [assumption | lia]).
-  set (m := PArray.length xu).
+     Sint63.to_Z (snd xe.[k]) = get_list_Z ws (Z.to_N (φ k))).
+  { intros k B. rewrite UL in B. pose proof (proj2 (edge_cell xe es Re k B)) as H.
+    unfold get_list_Z, ws, weights. rewrite Z_N_nat.
+    rewrite (map_nth (@snd (N * N) Z) es ((0%N,0%N),0%Z)). exact H. }
+  set (m := PArray.length xe).
   assert (Lu' : (φ m) = Z.of_nat (List.length us)) by exact Lu.
-  assert (Hmb : ((φ m) <= 4194303)%Z) by exact (alength_bound xu).
-  destruct (sort_edges_spec xw m Hmb) as (Hol & Hoperm & Hosort).
-  set (ord := sort_edges xw m) in *.
+  assert (Hmb : ((φ m) <= 4194303)%Z) by exact (edge_length_bound xe).
+  destruct (sort_edges_spec xe m Hmb) as (Hol & Hoperm & Hosort).
+  set (ord := sort_edges xe m) in *.
   destruct (iota_spec m Hmb) as [_ Hiota].
   set (mn := List.length us).
   assert (Hmn : Z.to_nat (φ m) = mn) by (unfold m, mn; lia).
@@ -1971,29 +2201,21 @@ Proof.
     split; [reflexivity|].
     split; [rewrite alength_make_small by lia; exact Hxn1|].
     split; [intros j Hj; simpl in Hj; lia | reflexivity]. }
-  pose proof (scan_spec n us vs ws xn xu xv xw ord Hvi Hxn Lu Hxu Hxv Hxw
+  pose proof (scan_spec n us vs ws xn xe ord (conj Hn1 Hn2) Hm_count Hend Hws Hxn Lu Hxu Hxv Hxw
                 Hord_range Hord_nodup Hord_all Hchain _ 0 _ _ _ 0 0 []
                 (Zwf_well_founded 0 (gap m 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; lia) HS) as Hpost.
-  unfold mst_impl. exact (post_repr n us vs ws _ Hpost).
+  unfold mst_impl. destruct (post_repr n us vs ws _ Hpost) as (o & R & S).
+  exists o. split; [exact R|now apply mst_fields].
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition mst : uint -> array uint -> array uint -> array sint ->
-                 option (sint * array uint) := mst_impl.
+Definition mst : uint -> edge_array -> option (sint * array uint) := mst_impl.
 Elpi complexity mst.
-
-Definition mst_correct :
-  forall (n : N) (us vs : list N) (ws : list Z)
-         (xn : uint) (xu xv : array uint) (xw : array sint),
-  valid_input n us vs ws ->
-  repr xn n -> repr xu us -> repr xv vs -> repr xw ws ->
-  exists r : option (Z * list N),
-    repr (mst xn xu xv xw) r /\ mst_spec n us vs ws r
-  := mst_impl_correct.
+Definition mst_correct := mst_impl_correct.
 
 (* ------------------------------------------------------------------ *)
 (* Cost                                                                *)
@@ -2119,7 +2341,19 @@ Proof.
       assert (HN2 : (Z.to_nat (gap kend (k' + 1)) < N)%nat) by lia.
       cost_destruct (i' <? iend); cost_simpl.
       all: try (cost_destruct (j' <? jend); cost_simpl).
-      all: try (cost_destruct (lesb ws.[src.[i']] ws.[src.[j']]); cost_simpl).
+       all: try (
+         let p := fresh "p" in let q := fresh "q" in
+         let wp := fresh "wp" in let wq := fresh "wq" in
+         set (wp := array_elems wsC src.[i']) in *;
+         set (wq := array_elems wsC src.[j']) in *;
+         set (p := ws.[src.[i']]) in *;
+         set (q := ws.[src.[j']]) in *;
+         clearbody p q wp wq;
+         destruct wp as [uv uvC a aC], wq as [uv' uvC' b bC];
+         unfold snd_cost;
+         cbn [extract projT1 projT2 snd cost] in *;
+         cost_destruct_prep (lesb a b); cbn [snd] in *;
+         cost_destruct (lesb a b); cost_simpl).
       all: zero_partials; set_simpl.
       all: match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?i2 ?iC2 ?j2 ?jC2 ?k2 ?kC2 ?d2 ?dC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 j2 jC2 k2 kC2 d2 dC2 a e (le_n _)
@@ -2505,27 +2739,27 @@ Ltac gen_findr nZ L HP :=
       revert Hc; generalize (@cost T X); intros ? Hc end end.
 
 Ltac use_IH IH HN2 :=
-  match goal with |- context [@cost ?T (?F ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?q2 ?qC2 ?p2 ?pC2 ?r2 ?rC2 ?o2 ?oC2 ?c2 ?cC2 ?s2 ?sC2 ?h ?hc)] =>
+  match goal with |- context [@cost ?T (?F ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?q2 ?qC2 ?p2 ?pC2 ?r2 ?rC2 ?o2 ?oC2 ?c2 ?cC2 ?s2 ?sC2 ?h ?hc)] =>
     let HI := fresh "HI" in
     pose proof (IH _ HN2 q2 qC2 p2 pC2 r2 rC2 o2 oC2 c2 cC2 s2 sC2 h hc (le_n _) ltac:(assumption)
-      : (@cost T (F a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 q2 qC2 p2 pC2 r2 rC2 o2 oC2 c2 cC2 s2 sC2 h hc) <= _)%nat) as HI;
-    revert HI; generalize (@cost T (F a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 q2 qC2 p2 pC2 r2 rC2 o2 oC2 c2 cC2 s2 sC2 h hc)); intros ? HI
+      : (@cost T (F a1 a2 a3 a4 a5 a6 a7 a8 q2 qC2 p2 pC2 r2 rC2 o2 oC2 c2 cC2 s2 sC2 h hc) <= _)%nat) as HI;
+    revert HI; generalize (@cost T (F a1 a2 a3 a4 a5 a6 a7 a8 q2 qC2 p2 pC2 r2 rC2 o2 oC2 c2 cC2 s2 sC2 h hc)); intros ? HI
   end.
 
-Lemma scan_time n nC us usC vs vsC ws wsC ord ordC m mC q qC par parC rk rkC out outC cnt cntC cs csC H HC :
+Lemma scan_time n nC xe xeC ord ordC m mC q qC par parC rk rkC out outC cnt cntC cs csC H HC :
   Good (φ n) par rk -> (φ n <= 4194303)%Z ->
-  (forall k, (φ k < φ m)%Z -> (φ us.[!ord.[!k]] < φ n)%Z /\ (φ vs.[!ord.[!k]] < φ n)%Z) ->
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM n nC) us usC) vs vsC) ws wsC) ord ordC) m mC) q qC) par parC) rk rkC) out outC) cnt cntC) cs csC) H HC)
+  (forall k, (φ k < φ m)%Z -> (φ (fst (fst xe.[ord.[k]])) < φ n)%Z /\ (φ (snd (fst xe.[ord.[k]])) < φ n)%Z) ->
+  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM n nC) xe xeC) ord ordC) m mC) q qC) par parC) rk rkC) out outC) cnt cntC) cs csC) H HC)
     <= Z.to_nat (gap m q) * (Nat.log2 (zn n) * 80 + 300) + 50)%nat.
 Proof.
   intros HG0 Hn HE.
   set (L := Nat.log2 (zn n)).
   unfold scan_cost. cbv beta iota delta [pure extract].
-  match goal with |- context [@cost ?T (?G n nC us usC vs vsC ws wsC ord ordC m mC q qC par parC rk rkC out outC cnt cntC cs csC H HC)] =>
+  match goal with |- context [@cost ?T (?G n nC xe xeC ord ordC m mC q qC par parC rk rkC out outC cnt cntC cs csC H HC)] =>
     set (F := G) end.
   assert (HG : forall N q qC par parC rk rkC out outC cnt cntC cs csC H HC, (Z.to_nat (gap m q) <= N)%nat ->
        Good (φ n) par rk ->
-       (cost (F n nC us usC vs vsC ws wsC ord ordC m mC q qC par parC rk rkC out outC cnt cntC cs csC H HC)
+       (cost (F n nC xe xeC ord ordC m mC q qC par parC rk rkC out outC cnt cntC cs csC H HC)
          <= Z.to_nat (gap m q) * (L * 80 + 300) + 50)%nat).
   { clear HG0 H HC. induction N as [N IH] using lt_wf_ind.
     intros q' qC' p' pC' r' rC' o' oC' c' cC' s' sC' [g] HC' HN HGd.
@@ -2538,20 +2772,33 @@ Proof.
     - cost_simpl.
       zero_partials.
       pose proof (good_P _ _ _ HGd) as HP.
-      destruct (HE q' ltac:(apply ltb_spec; assumption)) as [Hu Hv].
-      gen_findr (φ n) (Nat.log2 (Z.to_nat (φ n))) HP.
+       destruct (HE q' ltac:(apply ltb_spec; assumption)) as [Hu Hv].
+       set (wc := array_elems xeC ord.[q']) in *.
+       clearbody wc.
+       set (cell := @PArray.get (uint * uint * sint) xe ord.[q']) in *.
+       change (prod_cost stepsCM (uint * uint)
+         (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM))
+         sint (int_cost stepsCM) cell) in wc.
+       change (φ (fst (fst cell)) < φ n)%Z in Hu.
+       change (φ (snd (fst cell)) < φ n)%Z in Hv.
+       clearbody cell.
+       revert Hu Hv.
+       destruct wc as [uv uvC weight weightC]. destruct uvC as [u uC v vC].
+       cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+       intros Hu Hv.
+       gen_findr (φ n) (Nat.log2 (Z.to_nat (φ n))) HP.
       assert (EL : L = Nat.log2 (Z.to_nat (φ n))) by reflexivity.
       assert (E : Z.to_nat (gap m q') = S (Z.to_nat (gap m (q' + 1))))
         by (match goal with Hx : (q' <? m) = true |- _ => exact (gap_S _ _ Hx) end).
       assert (HN2 : (Z.to_nat (gap m (q' + 1)) < N)%nat) by lia.
-      destruct (findr p' r' us.[ord.[q']] =? findr p' r' vs.[ord.[q']]) eqn:Eab.
+       destruct (findr p' r' u =? findr p' r' v) eqn:Eab.
       + cost_simpl. zero_partials. use_IH IH HN2. clear -HB Hfr Hfr0 EL E HI. lia.
       + destruct (scan_good (φ n) p' r' _ _ HGd Hu Hv Hn Eab) as (G1 & G2 & G3).
-        destruct (r'.[findr p' r' us.[ord.[q']]] <? r'.[findr p' r' vs.[ord.[q']]]) eqn:E1.
+         destruct (r'.[findr p' r' u] <? r'.[findr p' r' v]) eqn:E1.
         * cost_simpl. zero_partials. set_simpl.
           specialize (G1 eq_refl).
           use_IH IH HN2. clear -HB Hfr Hfr0 EL E HI. lia.
-        * destruct (r'.[findr p' r' vs.[ord.[q']]] <? r'.[findr p' r' us.[ord.[q']]]) eqn:E2.
+         * destruct (r'.[findr p' r' v] <? r'.[findr p' r' u]) eqn:E2.
           -- cost_simpl. zero_partials. set_simpl.
              specialize (G2 eq_refl eq_refl).
              use_IH IH HN2. clear -HB Hfr Hfr0 EL E HI. lia.
@@ -2564,9 +2811,9 @@ Qed.
 
 
 Ltac gen_scan := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM ?a1 ?b1) ?a2 ?b2) ?a3 ?b3) ?a4 ?b4) ?a5 ?b5) ?a6 ?b6) ?a7 ?b7) ?a8 ?b8) ?a9 ?b9) ?a10 ?b10) ?a11 ?b11) ?a12 ?b12) ?a13 ?b13 =>
+  lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM ?a1 ?b1) ?a2 ?b2) ?a3 ?b3) ?a4 ?b4) ?a5 ?b5) ?a6 ?b6) ?a7 ?b7) ?a8 ?b8) ?a9 ?b9) ?a10 ?b10) ?a11 ?b11 =>
     let Hc := fresh "Hsc" in
-    pose proof (scan_time a1 b1 a2 b2 a3 b3 a4 b4 a5 b5 a6 b6 a7 b7 a8 b8 a9 b9 a10 b10 a11 b11 a12 b12 a13 b13 : _ -> _ -> _ -> (@cost T X <= _)%nat) as Hc;
+    pose proof (scan_time a1 b1 a2 b2 a3 b3 a4 b4 a5 b5 a6 b6 a7 b7 a8 b8 a9 b9 a10 b10 a11 b11 : _ -> _ -> _ -> (@cost T X <= _)%nat) as Hc;
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
 Ltac gen_sort := repeat match goal with |- context [@cost ?T ?X] =>
@@ -2575,48 +2822,62 @@ Ltac gen_sort := repeat match goal with |- context [@cost ?T ?X] =>
     pose proof (sort_edges_time a aC b bC : (@cost T X <= _)%nat) as Hc;
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
-Lemma mst_impl_time n nC us usC vs vsC ws wsC :
+Lemma mst_impl_time n nC xe xeC :
   (φ n <= 4194303)%Z ->
-  (forall k, (φ k < φ (PArray.length us))%Z ->
-     (φ us.[!(sort_edges ws (PArray.length us)).[!k]] < φ n)%Z /\
-     (φ vs.[!(sort_edges ws (PArray.length us)).[!k]] < φ n)%Z) ->
-  (cost (extract (extract (extract (mst_impl_cost stepsCM n nC) us usC) vs vsC) ws wsC)
-    <= (Nat.log2 (zn (PArray.length us)) + 1) * (zn (PArray.length us) * 300 + 100)
-       + zn (PArray.length us) * 30
-       + zn (PArray.length us) * (Nat.log2 (zn n) * 80 + 300) + zn n * 30 + 300)%nat.
+  (forall k, (φ k < φ (PArray.length xe))%Z ->
+     (φ (fst (fst xe.[(sort_edges xe (PArray.length xe)).[k]])) < φ n)%Z /\
+     (φ (snd (fst xe.[(sort_edges xe (PArray.length xe)).[k]])) < φ n)%Z) ->
+  (cost (extract (mst_impl_cost stepsCM n nC) xe xeC)
+    <= (Nat.log2 (zn (PArray.length xe)) + 1) * (zn (PArray.length xe) * 300 + 100)
+       + zn (PArray.length xe) * 30
+       + zn (PArray.length xe) * (Nat.log2 (zn n) * 80 + 300) + zn n * 30 + 300)%nat.
 Proof.
   intros Hn HE.
   unfold mst_impl_cost. cost_simpl. zero_partials. make_simpl. gen_iota. gen_sort.
   gen_scan.
   specialize (Hsc (good_init n Hn) Hn HE).
-  rewrite gap0 in Hsc. clear HE. set (M := zn (PArray.length us)) in *. set (K := Nat.log2 M) in *. set (J := Nat.log2 (zn n)) in *. clearbody M K J. lia.
+  rewrite gap0 in Hsc. clear HE. set (M := zn (PArray.length xe)) in *. set (K := Nat.log2 M) in *. set (J := Nat.log2 (zn n)) in *. clearbody M K J. lia.
 Qed.
 
-Lemma ord_ok : forall (n : N) (us vs : list N) (ws : list Z)
-         (xn : uint) (xu xv : array uint) (xw : array sint),
-  valid_input n us vs ws ->
-  repr xn n -> repr xu us -> repr xv vs -> repr xw ws ->
-  forall k, (φ k < φ (PArray.length xu))%Z ->
-     (φ xu.[!(sort_edges xw (PArray.length xu)).[!k]] < φ xn)%Z /\
-     (φ xv.[!(sort_edges xw (PArray.length xu)).[!k]] < φ xn)%Z.
+Lemma ord_ok :
+  forall (n : N) (es : list edge_record) (xn : uint) (xe : array (uint * uint * sint)),
+  valid_input n es -> repr xn n -> repr xe es ->
+  forall k, (φ k < φ (PArray.length xe))%Z ->
+     (φ (fst (fst xe.[(sort_edges xe (PArray.length xe)).[k]])) < φ xn)%Z /\
+     (φ (snd (fst xe.[(sort_edges xe (PArray.length xe)).[k]])) < φ xn)%Z.
 Proof.
-  intros n us vs ws xn xu xv xw Hvi Rn Ru Rv Rw.
-  pose proof Hvi as [[Hn1 Hn2] Hm Hlv Hlw Hend Hws].
-  unfold len in Hm, Hlv, Hlw.
+  intros n es xn xe Hvi Rn Re.
+  pose proof (edge_endpoint_bounds n es Hvi) as Hend.
+  pose proof (edge_weight_bounds n es Hvi) as Hws.
+  destruct Hvi as [Hn_bounds Hm0 _]. destruct Hn_bounds as [Hn1 Hn2].
+  set (us := sources es) in *. set (vs := targets es) in *. set (ws := weights es) in *.
+  assert (Hm : (len us <= 30000)%N) by (unfold len, us, sources; now rewrite length_map).
+  assert (Hlv : len vs = len us) by (unfold len, vs, us, targets, sources; now rewrite !length_map).
+  assert (Hlw : len ws = len us) by (unfold len, ws, us, weights, sources; now rewrite !length_map).
+  pose proof Hm as Hm_count. unfold len in Hm, Hlv, Hlw.
   assert (Hxn : (φ xn) = Z.of_N n).
   { unfold repr, repr_uint in Rn. pose proof (to_Z_bounded xn). lia. }
-  pose proof (repr_len xu us Ru) as Lu.
+  assert (UL : List.length us = List.length es) by (unfold us, sources; apply length_map).
+  assert (Lu : φ (PArray.length xe) = Z.of_nat (List.length us)) by (rewrite UL; symmetry; exact (proj1 Re)).
   assert (Hxu : forall k : int, ((φ k) < Z.of_nat (List.length us))%Z ->
-     (φ (xu.[k])) = Z.of_N (get_list_N us (Z.to_N (φ k))))
-    by (intros k Hk; apply repr_get_uint; assumption).
+     (φ (fst (fst xe.[k]))) = Z.of_N (get_list_N us (Z.to_N (φ k)))).
+  { intros k B. rewrite UL in B. pose proof (proj1 (proj1 (edge_cell xe es Re k B))) as H.
+    unfold get_list_N, us, sources. rewrite Z_N_nat.
+    rewrite (map_nth (fun e : edge_record => fst (fst e)) es ((0%N,0%N),0%Z)).
+    unfold repr, repr_uint in H.
+    rewrite <- H. symmetry. apply Z2N.id, (proj1 (to_Z_bounded _)). }
   assert (Hxv : forall k : int, ((φ k) < Z.of_nat (List.length us))%Z ->
-     (φ (xv.[k])) = Z.of_N (get_list_N vs (Z.to_N (φ k))))
-    by (intros k Hk; apply repr_get_uint; [assumption | lia]).
-  set (m := PArray.length xu).
+     (φ (snd (fst xe.[k]))) = Z.of_N (get_list_N vs (Z.to_N (φ k)))).
+  { intros k B. rewrite UL in B. pose proof (proj2 (proj1 (edge_cell xe es Re k B))) as H.
+    unfold get_list_N, vs, targets. rewrite Z_N_nat.
+    rewrite (map_nth (fun e : edge_record => snd (fst e)) es ((0%N,0%N),0%Z)).
+    unfold repr, repr_uint in H.
+    rewrite <- H. symmetry. apply Z2N.id, (proj1 (to_Z_bounded _)). }
+  set (m := PArray.length xe).
   assert (Lu' : (φ m) = Z.of_nat (List.length us)) by exact Lu.
-  assert (Hmb : ((φ m) <= 4194303)%Z) by exact (alength_bound xu).
-  destruct (sort_edges_spec xw m Hmb) as (Hol & Hoperm & Hosort).
-  set (ord := sort_edges xw m) in *.
+  assert (Hmb : ((φ m) <= 4194303)%Z) by exact (edge_length_bound xe).
+  destruct (sort_edges_spec xe m Hmb) as (Hol & Hoperm & Hosort).
+  set (ord := sort_edges xe m) in *.
   destruct (iota_spec m Hmb) as [_ Hiota].
   set (mn := List.length us).
   assert (Hmn : Z.to_nat (φ m) = mn) by (unfold m, mn; lia).
@@ -2644,53 +2905,44 @@ Proof.
   unfold edge_index, len, tN in Hin. fold mn in Hin.
   pose proof (to_Z_bounded (ord.[k])).
   assert (Hr : ((φ (ord.[k])) < Z.of_nat mn)%Z) by lia.
-  assert (G : (φ xu.[ord.[k]] < φ xn)%Z /\ (φ xv.[ord.[k]] < φ xn)%Z)
+  assert (G : (φ (fst (fst xe.[ord.[k]])) < φ xn)%Z /\ (φ (snd (fst xe.[ord.[k]])) < φ xn)%Z)
     by (rewrite (Hxu _ Hr), (Hxv _ Hr); unfold tN in E1, E2; lia).
   exact G.
 Qed.
 
-Lemma mst_cost4_time (xn : uint) (xu xv : array uint) (xw : array sint) :
+Lemma mst_cost2_time (xn : uint) (xe : edge_array) :
   (φ xn <= 4194303)%Z ->
-  (forall k, (φ k < φ (PArray.length xu))%Z ->
-     (φ xu.[!(sort_edges xw (PArray.length xu)).[!k]] < φ xn)%Z /\
-     (φ xv.[!(sort_edges xw (PArray.length xu)).[!k]] < φ xn)%Z) ->
-  (cost4 mst_cost xn xu xv xw
-    <= (Nat.log2 (zn (PArray.length xu)) + 1) * (zn (PArray.length xu) * 300 + 100)
-       + zn (PArray.length xu) * 30
-       + zn (PArray.length xu) * (Nat.log2 (zn xn) * 80 + 300) + zn xn * 30 + 300)%nat.
+  (forall k, (φ k < φ (PArray.length xe))%Z ->
+     (φ (fst (fst xe.[(sort_edges xe (PArray.length xe)).[k]])) < φ xn)%Z /\
+     (φ (snd (fst xe.[(sort_edges xe (PArray.length xe)).[k]])) < φ xn)%Z) ->
+  (cost2 mst_cost xn xe
+    <= (Nat.log2 (zn (PArray.length xe)) + 1) * (zn (PArray.length xe) * 300 + 100)
+       + zn (PArray.length xe) * 30
+       + zn (PArray.length xe) * (Nat.log2 (zn xn) * 80 + 300) + zn xn * 30 + 300)%nat.
 Proof.
-  intros Hn HE. unfold cost4, mst_cost. cost_simpl. zero_partials.
+  intros Hn HE. unfold cost2, mst_cost. cost_simpl. zero_partials.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (mst_impl_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
-      pose proof (mst_impl_time a aC b bC c cC d dC Hn HE : (@cost T X <= _)%nat) as Hc;
+    lazymatch X with extract (mst_impl_cost stepsCM ?a ?aC) ?b ?bC =>
+      pose proof (mst_impl_time a aC b bC Hn HE : (@cost T X <= _)%nat) as Hc;
       revert Hc; generalize (@cost T X); intros ? Hc end end.
   cbn [Nat.add]. exact Hc.
 Qed.
 
 Theorem mst_time : exists c1 c2 : nat,
-  forall (vertex_count : N) (edge_sources edge_targets :
-  list N)
-  (edge_weights : list Z) (vertex_count_int : uint)
-  (edge_sources_arr edge_targets_arr : array uint)
-  (edge_weights_arr : array sint),
-  valid_input vertex_count edge_sources edge_targets
-  edge_weights ->
-  repr vertex_count_int vertex_count ->
-  repr edge_sources_arr edge_sources ->
-  repr edge_targets_arr edge_targets ->
-  repr edge_weights_arr edge_weights ->
-  (cost4 mst_cost vertex_count_int edge_sources_arr edge_targets_arr edge_weights_arr <= c1 * ((size edge_sources_arr + 1) * (Nat.log2 (size edge_sources_arr) + Nat.log2 (size vertex_count_int) + 1) + size vertex_count_int) + c2)%nat.
+  forall (n : N) (es : list edge_record) (xn : uint) (xe : array (uint * uint * sint)),
+  valid_input n es -> repr xn n -> repr xe es ->
+  mst_time_spec c1 c2 (size xe) (size xn) (cost2 mst_cost xn xe).
 Proof.
   exists 1000%nat, 500%nat.
-  intros n us vs ws xn xu xv xw Hvi Rn Ru Rv Rw.
+  intros n es xn xe Hvi Rn Re. unfold mst_time_spec.
   assert (Hn : (φ xn <= 4194303)%Z).
-  { destruct Hvi as [[_ Hn2] _ _ _ _ _]. unfold repr, repr_uint in Rn.
+  { destruct Hvi as [[_ Hn2] _ _]. unfold repr, repr_uint in Rn.
     pose proof (to_Z_bounded xn). lia. }
-  pose proof (mst_cost4_time xn xu xv xw Hn (ord_ok n us vs ws xn xu xv xw Hvi Rn Ru Rv Rw)) as Hc.
-  change (size xu) with (zn (PArray.length xu)).
+  pose proof (mst_cost2_time xn xe Hn (ord_ok n es xn xe Hvi Rn Re)) as Hc.
+  change (size xe) with (zn (PArray.length xe)).
   change (size xn) with (zn xn).
-  revert Hc. generalize (cost4 mst_cost xn xu xv xw). intros c Hc.
-  set (M := zn (PArray.length xu)) in *. set (K := Nat.log2 M) in *.
+  revert Hc. generalize (cost2 mst_cost xn xe). intros c Hc.
+  set (M := zn (PArray.length xe)) in *. set (K := Nat.log2 M) in *.
   set (J := Nat.log2 (zn xn)) in *. set (Nn := zn xn) in *.
   clearbody M K J Nn. clear - Hc. nia.
 Qed.

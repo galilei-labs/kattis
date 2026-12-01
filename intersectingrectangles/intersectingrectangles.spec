@@ -32,20 +32,19 @@ Output:
 
 (** ** [@hide] Environment *)
 (* @function        intersecting_rectangles
-   @signature       array sint -> array sint -> array sint -> array sint -> bool
-   @math_signature  list Z -> list Z -> list Z -> list Z -> bool
-   @summary         Rectangle i has lower left corner (lefts_i, bottoms_i)
-                    and upper right corner (rights_i, tops_i).  The answer
-                    is true exactly when two distinct rectangles have
-                    boundaries with a common point of the real plane (a
-                    rectangle nested strictly inside another does not
-                    count).
-                    It runs in at most c1 * (n + 1) * (log2 n + 1) + c2
-                    steps of the cost model on a valid input, n the number
+   @signature       array (rectangle sint) -> bool
+   @math_signature  list (rectangle Z) -> bool
+   @summary         [intersecting_rectangles rectangles] takes each rectangle as a
+                    record with left, bottom, right, and top coordinates. It returns [true]
+                    exactly when the boundaries of two distinct rectangles
+                    share a point. Strict containment without boundary
+                    contact does not count.
+                    It runs in at most $c_1 (n + 1) (\log_2 n + 1) + c_2$
+                    steps of the cost model on a valid input, $n$ the number
                     of rectangles (the sort of the events, then one
                     balanced-tree operation per event, each within its
                     depth, logarithmic by the balance invariant), for two
-                    constants c1, c2.
+                    constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray
@@ -61,107 +60,101 @@ Open Scope Z_scope.
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The integer coordinate at zero-based rectangle index [i] in [column], or zero
-    beyond the end. *)
-Definition entry (column : list Z) (i : N) : Z :=
-  nth (N.to_nat i) column 0.
-(** The coordinate at index [i] in [column], embedded in the real numbers. *)
-Definition coord (column : list Z) (i : N) : R :=
-  IZR (entry column i).
+(** An axis-aligned rectangle given by the coordinates of its four sides. *)
+Record rectangle (A : Type) := Rectangle {
+  (** The x-coordinate of the left vertical side. *)
+  left_of : A;
+  (** The y-coordinate of the bottom horizontal side. *)
+  bottom_of : A;
+  (** The x-coordinate of the right vertical side. *)
+  right_of : A;
+  (** The y-coordinate of the top horizontal side. *)
+  top_of : A;
+}.
 
-(** The point [(point_x, point_y)] lies in the closed rectangle at index [i]
-    and on at least one of its four sides. *)
-Definition on_boundary
-  (lefts bottoms rights tops : list Z) (i : N)
-    (point_x point_y : R) : Prop :=
-  (coord lefts i <= point_x <= coord rights i)%R /\
-  (coord bottoms i <= point_y <= coord tops i)%R /\
-  (point_x = coord lefts i \/ point_x = coord rights i \/
-   point_y = coord bottoms i \/ point_y = coord tops i).
+(** [@hide] Constructor and projection arguments. *)
+Arguments Rectangle {A}.
+Arguments left_of {A}.
+Arguments bottom_of {A}.
+Arguments right_of {A}.
+Arguments top_of {A}.
 
-(** The boundaries of rectangles [i] and [j] have a common point. *)
-Definition intersect
-  (lefts bottoms rights tops : list Z) (i j : N)
-    : Prop :=
-  exists point_x point_y : R,
-    on_boundary lefts bottoms rights tops i point_x point_y
-      /\
-    on_boundary lefts bottoms rights tops j point_x point_y.
+(** [@hide] Machine rectangles represent each mathematical coordinate. *)
+Instance repr_rectangle : Repr (rectangle sint) (rectangle Z) :=
+  fun rect_int rect =>
+    repr (left_of rect_int) (left_of rect) /\
+    repr (bottom_of rect_int) (bottom_of rect) /\
+    repr (right_of rect_int) (right_of rect) /\
+    repr (top_of rect_int) (top_of rect).
 
-(** The boundaries of some two distinct input rectangles have a common point. *)
-Definition some_pair_intersects
-  (lefts bottoms rights tops : list Z)
-    : Prop :=
-  exists i j : N, (i < j < len lefts)%N /\
-    intersect lefts bottoms rights tops i j.
+(** [@hide] Cost translations and witnesses for machine rectangles. *)
+Elpi complexity rectangle.
+Elpi complexity left_of.
+Elpi complexity bottom_of.
+Elpi complexity right_of.
+Elpi complexity top_of.
+Instance witness_rectangle : Witness (rectangle sint)
+  (fun CM rect => rectangle_cost CM sint (int_cost CM) rect) :=
+  fun rect => match rect with
+    | Rectangle x1 y1 x2 y2 =>
+        Rectangle_cost stepsCM sint (int_cost stepsCM)
+          x1 (witness x1) y1 (witness y1)
+          x2 (witness x2) y2 (witness y2)
+    end.
 
-(** [@inside intersecting_rectangles_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input
-  (lefts bottoms rights tops : list Z) : Prop := {
-  (* 1 <= n <= 10^5, n the number of rectangles *)
-  vi_n : (1 <= len lefts <= 10 ^ 5)%N;
-  (* each of the next n lines contains four integers x1
-     y1 x2 y2 *)
-  vi_y1_len : len bottoms = len lefts;
-  vi_x2_len : len rights = len lefts;
-  vi_y2_len : len tops = len lefts;
-  (* -10^9 <= x1, y1, x2, y2 <= 10^9 *)
-  vi_x1 : Forall (fun coordinate => - 10 ^ 9 <= coordinate
-    <= 10 ^ 9) lefts;
-  vi_y1 : Forall (fun coordinate => - 10 ^ 9 <= coordinate
-    <= 10 ^ 9)
-            bottoms;
-  vi_x2 : Forall (fun coordinate => - 10 ^ 9 <= coordinate
-    <= 10 ^ 9)
-            rights;
-  vi_y2 : Forall (fun coordinate => - 10 ^ 9 <= coordinate
-    <= 10 ^ 9) tops;
-  (* x1 < x2, y1 < y2 *)
-  vi_x_order : forall i, (i < len lefts)%N ->
-    entry lefts i < entry rights i;
-  vi_y_order : forall i, (i < len lefts)%N ->
-    entry bottoms i < entry tops i;
-  (* all x values will be distinct *)
-  vi_x_distinct : NoDup (lefts ++ rights);
-  (* all y values will be distinct *)
-  vi_y_distinct : NoDup (bottoms ++ tops);
+(** A point is on the boundary if it lies in the closed rectangle and on one of its sides. *)
+Definition on_boundary (r : rectangle Z) (x y : R) : Prop :=
+  let x1 := IZR (left_of r) in let x2 := IZR (right_of r) in
+  let y1 := IZR (bottom_of r) in let y2 := IZR (top_of r) in
+  (x1 <= x <= x2)%R /\ (y1 <= y <= y2)%R /\
+  (x = x1 \/ x = x2 \/ y = y1 \/ y = y2).
+
+(** The two rectangle boundaries share a point. *)
+Definition intersect (r s : rectangle Z) : Prop :=
+  exists x y, on_boundary r x y /\ on_boundary s x y.
+
+(** Two distinct input rectangles have intersecting boundaries. *)
+Definition some_pair_intersects (rectangles : list (rectangle Z)) : Prop :=
+  exists i j r s, (i < j)%nat /\ nth_error rectangles i = Some r /\
+    nth_error rectangles j = Some s /\ intersect r s.
+
+(** [@inside intersecting_rectangles_correct] The input bounds and distinct side coordinates. *)
+Record valid_input (rectangles : list (rectangle Z)) : Prop := {
+  vi_n : (1 <= len rectangles <= 100000)%N;
+  vi_rectangles : Forall (fun r =>
+    -10^9 <= left_of r < right_of r /\ right_of r <= 10^9 /\
+    -10^9 <= bottom_of r < top_of r /\ top_of r <= 10^9) rectangles;
+  (* All x-coordinates of vertical sides are distinct, even across left and right sides. *)
+  vi_x_distinct : NoDup (flat_map (fun r => [left_of r; right_of r]) rectangles);
+  (* The same holds for the y-coordinates of bottom and top sides. *)
+  vi_y_distinct : NoDup (flat_map (fun r => [bottom_of r; top_of r]) rectangles);
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output is true exactly when two rectangle boundaries intersect; strict
-    containment without boundary contact is excluded. *)
-Definition intersecting_rectangles_spec
-  (lefts bottoms rights tops : list Z)
-    (output : bool) : Prop :=
-  output = true <-> some_pair_intersects lefts bottoms rights tops.
+(** [@requirement] Return [true] exactly when two boundaries intersect. Strict containment
+    without boundary contact does not count. *)
+Definition intersecting_rectangles_spec (rectangles : list (rectangle Z)) (output : bool) : Prop :=
+  output = true <-> some_pair_intersects rectangles.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O(n \log(n+1))$ steps, where $n$ is the number of rectangles. *)
-Definition intersecting_rectangles_time_spec (c1 c2 n_lefts steps : nat) : Prop :=
-  (steps <= c1 * ((n_lefts + 1) * (Nat.log2 (n_lefts) + 1)) + c2)%nat.
+Definition intersecting_rectangles_time_spec (c1 c2 n_rectangles steps : nat) : Prop :=
+  (steps <= c1 * ((n_rectangles + 1) * (Nat.log2 (n_rectangles) + 1)) + c2)%nat.
 
 (** ** Interface *)
 
 (** Test whether two distinct rectangles have a point in common on their
     boundaries. Containment alone, without boundary contact, does not count.
-    - Input [lefts]: Left horizontal coordinate of each rectangle.
-    - Input [bottoms]: Bottom vertical coordinate of each rectangle.
-    - Input [rights]: Right horizontal coordinate of each rectangle.
-    - Input [tops]: Top vertical coordinate of each rectangle.
-    - Output [output]: The output is true exactly when two rectangle boundaries intersect; strict containment without boundary contact is excluded. *)
+    - Input [rectangles]: One record per rectangle, with left, bottom, right, and top coordinates.
+    - Output [output]: The output is [true] exactly when two rectangle boundaries intersect; strict containment without boundary contact is excluded. *)
 Program intersecting_rectangles :
-  array sint -> array sint -> array sint -> array sint ->
-    bool.
+  array (rectangle sint) -> bool.
 
 (** [@example intersecting_rectangles]
     - Sample: 1
-    - Input [lefts]: [0; 1; 5]%Z
-    - Input [bottoms]: [0; 1; 7]%Z
-    - Input [rights]: [2; 3; 6]%Z
-    - Input [tops]: [2; 4; 8]%Z
+    - Input [rectangles]: [Rectangle 0 0 2 2; Rectangle 1 1 3 4; Rectangle 5 7 6 8]%Z
     - Output [output]: true
 *)
 
@@ -172,18 +165,11 @@ Program intersecting_rectangles :
     [intersecting_rectangles] returns a represented output
     satisfying [intersecting_rectangles_spec]. *)
 Specification intersecting_rectangles_correct :
-  forall (lefts bottoms rights tops : list Z)
-         (lefts_arr bottoms_arr rights_arr tops_arr : array
-           sint),
-  valid_input lefts bottoms rights tops ->
-  repr lefts_arr lefts -> repr bottoms_arr bottoms ->
-  repr rights_arr rights -> repr tops_arr tops ->
-  exists output : bool,
-    repr (intersecting_rectangles lefts_arr bottoms_arr
-      rights_arr tops_arr)
-      output /\
-    intersecting_rectangles_spec lefts bottoms rights tops
-      output.
+  forall (rectangles : list (rectangle Z)) (rectangles_arr : array (rectangle sint)),
+    valid_input rectangles -> repr rectangles_arr rectangles ->
+    exists output : bool,
+      repr (intersecting_rectangles rectangles_arr) output /\
+      intersecting_rectangles_spec rectangles output.
 
 (** ** Complexity *)
 
@@ -191,16 +177,12 @@ Specification intersecting_rectangles_correct :
     recomputes it and compares) ... *)
 Complexity intersecting_rectangles_cost for intersecting_rectangles.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + 1) + c2 steps of the cost model on a valid input, n the number of rectangles (the sort of the events, then one balanced-tree operation per event, each within its depth, logarithmic by the balance invariant), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + 1) (\log_2 n + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of rectangles (the sort of the events, then one balanced-tree operation per event, each within its depth, logarithmic by the balance invariant), for two constants
     quantified before the inputs, on every valid input. [@requirement intersecting_rectangles_time_spec] *)
 Specification intersecting_rectangles_time : exists c1 c2 : nat,
-  forall (lefts bottoms rights tops : list Z)
-  (lefts_arr bottoms_arr rights_arr tops_arr : array
-  sint),
-  valid_input lefts bottoms rights tops ->
-  repr lefts_arr lefts -> repr bottoms_arr bottoms ->
-  repr rights_arr rights -> repr tops_arr tops ->
-  intersecting_rectangles_time_spec c1 c2 (size lefts_arr) (cost4 intersecting_rectangles_cost lefts_arr bottoms_arr rights_arr tops_arr).
+  forall (rectangles : list (rectangle Z)) (rectangles_arr : array (rectangle sint)),
+    valid_input rectangles -> repr rectangles_arr rectangles ->
+    intersecting_rectangles_time_spec c1 c2 (size rectangles_arr) (cost1 intersecting_rectangles_cost rectangles_arr).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

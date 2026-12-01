@@ -52,8 +52,7 @@ Record valid_input (temperatures : list Z) : Prop := {
   (* 1 <= n <= 100 *)
   vi_length : (1 <= len temperatures <= 100)%N;
   (* -10^6 <= t <= 10^6 *)
-  vi_values :
-    Forall
+  vi_values : Forall
       (fun temperature => - 10 ^ 6 <= temperature <= 10 ^ 6)
       temperatures;
 }.
@@ -98,8 +97,7 @@ Program count_negatives : array sint -> uint.
     On a valid represented input, [count_negatives] returns a represented output
     satisfying [count_negatives_spec]. *)
 Specification count_negatives_correct :
-  forall (temperatures : list Z)
-         (temperatures_arr : array sint),
+  forall (temperatures : list Z) (temperatures_arr : array sint),
   valid_input temperatures ->
   repr temperatures_arr temperatures ->
   exists output : N,

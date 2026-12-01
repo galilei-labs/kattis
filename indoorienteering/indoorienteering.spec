@@ -62,10 +62,8 @@ Definition dist (distances : list (list N)) (i j : N) : N :=
 
 (** [order] lists every zero-based control-point index exactly once. *)
 Definition visiting_order (distances : list (list N))
-  (order : list N)
-    : Prop :=
-  NoDup order /\ forall point, In point order <-> point <
-    len distances.
+  (order : list N) : Prop :=
+  NoDup order /\ forall point, In point order <-> point < len distances.
 
 (** The sum of distances between consecutive vertices in [order], without
     adding the closing leg back to the first vertex. *)
@@ -84,22 +82,19 @@ Definition race_length (distances : list (list N))
   match order with
   | [] => 0
   | start :: _ =>
-      path_length distances order + dist distances (last
-        order start) start
+      path_length distances order + dist distances (last order start) start
   end.
 
 (** [@inside indoorienteering_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (distances : list (list N))
-  (desired_length : N)
-    : Prop := {
+  (desired_length : N) : Prop := {
   (* 2 <= n <= 14, the number of control points *)
   vi_n : 2 <= len distances <= 14;
   (* 1 <= L <= 10^15, the desired length of the race
      (desired_length) *)
   vi_L : 1 <= desired_length <= 10 ^ 15;
   (* n lines with n integers each *)
-  vi_rows : Forall (fun row => len row = len distances)
-    distances;
+  vi_rows : Forall (fun row => len row = len distances) distances;
   (* d_ii = 0 *)
   vi_diag : forall i, i < len distances ->
     dist distances i i = 0;
@@ -115,8 +110,7 @@ Record valid_input (distances : list (list N))
   vi_tri : forall i j k,
     i < len distances -> j < len distances ->
       k < len distances ->
-    dist distances i j <= dist distances i k + dist
-      distances k j;
+    dist distances i j <= dist distances i k + dist distances k j;
 }.
 
 (** ** Correctness *)
@@ -125,7 +119,7 @@ Record valid_input (distances : list (list N))
     The output is true exactly when a race visits every control point once,
     returns to its start, and has exactly the requested total length. *)
 Definition indoorienteering_spec (distances : list (list N))
-    (desired_length : N) (output : bool) : Prop :=
+  (desired_length : N) (output : bool) : Prop :=
   output = true <->
     exists order, visiting_order distances order /\
       race_length distances order = desired_length.
@@ -154,14 +148,12 @@ Program indoorienteering : array
     returns a represented output satisfying [indoorienteering_spec]. *)
 Specification indoorienteering_correct :
   forall (distances : list (list N)) (desired_length : N)
-         (distances_arr : array (array uint))
-           (desired_length_int : uint),
+         (distances_arr : array (array uint)) (desired_length_int : uint),
   valid_input distances desired_length ->
   repr distances_arr distances ->
-    repr desired_length_int desired_length ->
+  repr desired_length_int desired_length ->
   exists output : bool,
-    repr (indoorienteering distances_arr desired_length_int)
-      output /\
+    repr (indoorienteering distances_arr desired_length_int) output /\
     indoorienteering_spec distances desired_length output.
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
