@@ -80,35 +80,28 @@ Definition next
     is a successive random value modulo [people_count]; reject equal pairs and
     draw both values again. *)
 Inductive draw
-  (people_count multiplier increment modulus : N)
-  : N -> N -> N -> N -> Prop :=
+  (people_count multiplier increment modulus : N) : N -> N -> N -> N -> Prop :=
 | draw_distinct : forall state,
     next multiplier increment modulus state mod people_count
       <>
       next multiplier increment modulus
-        (next multiplier increment modulus state) mod
-          people_count ->
+        (next multiplier increment modulus state) mod people_count ->
     draw people_count multiplier increment modulus state
       (next multiplier increment modulus
         (next multiplier increment modulus state))
-      (next multiplier increment modulus state mod
-        people_count)
+      (next multiplier increment modulus state mod people_count)
       (next multiplier increment modulus
-        (next multiplier increment modulus state) mod
-          people_count)
+        (next multiplier increment modulus state) mod people_count)
 | draw_again : forall state state' person partner,
     next multiplier increment modulus state mod people_count
       =
       next multiplier increment modulus
-        (next multiplier increment modulus state) mod
-          people_count ->
+        (next multiplier increment modulus state) mod people_count ->
     draw people_count multiplier increment modulus
       (next multiplier increment modulus
         (next multiplier increment modulus state))
       state' person partner ->
-    draw people_count multiplier increment modulus state
-      state' person
-      partner.
+    draw people_count multiplier increment modulus state state' person partner.
 
 (** [rounds people_count multiplier increment modulus round_count state chats]
     means that the generator with the given parameters produces [round_count]
@@ -118,16 +111,12 @@ Inductive rounds
   (people_count multiplier increment modulus : N)
   : nat -> N -> list (N * N) -> Prop :=
 | rounds_done : forall state,
-    rounds people_count multiplier increment modulus O state
-      []
+    rounds people_count multiplier increment modulus O state []
 | rounds_step :
   forall round_count state state' person partner chats,
-    draw people_count multiplier increment modulus state
-      state' person
+    draw people_count multiplier increment modulus state state' person
       partner ->
-    rounds people_count multiplier increment modulus
-      round_count state'
-      chats ->
+    rounds people_count multiplier increment modulus round_count state' chats ->
     rounds people_count multiplier increment modulus
       (S round_count) state
       ((person, partner) :: chats).
@@ -141,8 +130,8 @@ Definition day
     seed chats.
 
 (** [person] and [other] are connected by a chain of chats. *)
-Definition same_group (chats : list (N * N)) : N -> N
-  -> Prop :=
+Definition same_group (chats : list (N * N)) : N -> N ->
+  Prop :=
   clos_refl_sym_trans N (fun person other => In
     (person, other) chats).
 
@@ -154,8 +143,7 @@ Definition card (property : N -> Prop)
     len values = value_count.
 
 (** The group of [person] has [member_count] members. *)
-Definition group_size (people_count : N) (chats : list
-  (N * N))
+Definition group_size (people_count : N) (chats : list (N * N))
   (person member_count : N) : Prop :=
   card (fun other => other < people_count
     /\ same_group chats person other)
@@ -164,31 +152,26 @@ Definition group_size (people_count : N) (chats : list
 (** person is the smallest member of its group (one
     leader per group). *)
 Definition leader (people_count : N) (chats : list (N * N))
-  (person : N)
-  : Prop :=
+  (person : N) : Prop :=
   person < people_count /\
-  forall other, same_group chats person other
-    -> person <= other.
+  forall other, same_group chats person other ->
+    person <= other.
 
 (** There are exactly [group_count] groups. *)
-Definition num_groups (people_count : N) (chats : list
-  (N * N))
+Definition num_groups (people_count : N) (chats : list (N * N))
   (group_count : N) : Prop :=
   card (leader people_count chats) group_count.
 
 (** Exactly [occurrences] groups contain [member_count] people. *)
 Definition num_groups_of_size (people_count : N)
-  (chats : list (N * N))
-  (member_count occurrences : N) : Prop :=
+  (chats : list (N * N)) (member_count occurrences : N) : Prop :=
   card (fun person => leader people_count chats person /\
-                      group_size people_count chats person
-                        member_count)
+    group_size people_count chats person member_count)
     occurrences.
 
 (** [@inside chatter_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input
-  (people_count seed multiplier increment modulus : N)
-  : Prop := {
+  (people_count seed multiplier increment modulus : N) : Prop := {
   (* 2 <= n <= 10^4 (n = people_count) *)
   vi_n : 2 <= people_count <= 10000;
   (* 0 <= r <= 10^4 (r = seed) *)
@@ -204,8 +187,7 @@ Record valid_input
        (the statement assumes it, as it asks for
      the result) *)
   vi_ends : exists chats,
-    day people_count seed multiplier increment modulus
-      chats;
+    day people_count seed multiplier increment modulus chats;
 }.
 
 (** ** Correctness *)
@@ -218,8 +200,7 @@ Definition chatter_spec
   (output : N * list (N * N)) : Prop :=
   match output with
   | (group_count, size_table) =>
-      forall chats, day people_count seed multiplier
-        increment modulus chats ->
+      forall chats, day people_count seed multiplier increment modulus chats ->
         num_groups people_count chats group_count /\
         StronglySorted
           (fun entry entry' => fst entry' < fst entry)
@@ -227,8 +208,7 @@ Definition chatter_spec
         (forall member_count occurrences,
            In (member_count, occurrences) size_table <->
            0 < occurrences /\
-           num_groups_of_size people_count chats
-             member_count occurrences)
+           num_groups_of_size people_count chats member_count occurrences)
   end.
 
 (** ** Complexity *)
@@ -249,8 +229,7 @@ Definition chatter_time_spec (c1 c2 n_people_count n_modulus steps : nat) : Prop
     - Input [modulus]: Modulus of the linear congruential generator.
     - Output [output]: Number of chat-connected groups, followed by each occurring group size and its frequency, in descending size order. *)
 Program chatter :
-  uint -> uint -> uint -> uint -> uint -> uint * array
-    (uint * uint).
+  uint -> uint -> uint -> uint -> uint -> uint * array (uint * uint).
 
 (** [@example chatter]
     - Sample: 1
@@ -281,24 +260,18 @@ Program chatter :
     returns a represented output satisfying
     [chatter_spec]. *)
 Specification chatter_correct :
-  forall (people_count seed multiplier increment modulus :
-    N)
-    (people_count_int seed_int multiplier_int increment_int
-      modulus_int
-       : uint),
-  valid_input people_count seed multiplier increment modulus
-    ->
-  repr people_count_int people_count -> repr seed_int seed
-    ->
-  repr multiplier_int multiplier
-    -> repr increment_int increment ->
+  forall (people_count seed multiplier increment modulus : N)
+         (people_count_int seed_int multiplier_int increment_int modulus_int : uint),
+  valid_input people_count seed multiplier increment modulus ->
+  repr people_count_int people_count ->
+  repr seed_int seed ->
+  repr multiplier_int multiplier ->
+  repr increment_int increment ->
   repr modulus_int modulus ->
   exists output : N * list (N * N),
-    repr (chatter people_count_int seed_int multiplier_int
-      increment_int
-            modulus_int) output /\
-    chatter_spec people_count seed multiplier increment
-      modulus output.
+    repr (chatter people_count_int seed_int multiplier_int increment_int
+      modulus_int) output /\
+    chatter_spec people_count seed multiplier increment modulus output.
 
 (** ** Complexity *)
 
@@ -309,17 +282,13 @@ Complexity chatter_cost for chatter.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (c + log2 n + 1) + c2 steps of the cost model on a valid input, n the number of people and c the modulus of the generator: each of the n chats is drawn with at most c + 1 redraws, and the weighted unions re-point every person at most log2 n times over the call (amortised: a person is re-pointed only when its group at least doubles), for two constants
     quantified before the inputs, on every valid input. [@requirement chatter_time_spec] *)
 Specification chatter_time : exists c1 c2 : nat,
-  forall (people_count seed multiplier increment modulus :
-  N)
-  (people_count_int seed_int multiplier_int increment_int
-  modulus_int
-  : uint),
-  valid_input people_count seed multiplier increment modulus
-  ->
-  repr people_count_int people_count -> repr seed_int seed
-  ->
-  repr multiplier_int multiplier
-  -> repr increment_int increment ->
+  forall (people_count seed multiplier increment modulus : N)
+         (people_count_int seed_int multiplier_int increment_int modulus_int : uint),
+  valid_input people_count seed multiplier increment modulus ->
+  repr people_count_int people_count ->
+  repr seed_int seed ->
+  repr multiplier_int multiplier ->
+  repr increment_int increment ->
   repr modulus_int modulus ->
   chatter_time_spec c1 c2 (size people_count_int) (size modulus_int) (cost5 chatter_cost people_count_int seed_int multiplier_int increment_int modulus_int).
 

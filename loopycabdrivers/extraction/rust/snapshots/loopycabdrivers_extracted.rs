@@ -296,31 +296,28 @@ pub fn lookup(st: Rc<hstate>, s: rocq_string::RocqString) -> (Rc<hstate>, Int63)
 
 // Rocq: Loopycabdrivers.loopycabdrivers_implem.idloop
 // Variant: uncurried
-pub fn idloop_1(x: Array<rocq_string::RocqString>, y: Array<rocq_string::RocqString>, m: Int63, k: Int63, st: Rc<hstate>, is: Array<Int63>, id: Array<Int63>) -> ((Rc<hstate>, Array<Int63>), Array<Int63>) {
-  idloop(x, y, m, k, st, is, id, ())
+pub fn idloop_1(x: Array<(rocq_string::RocqString, rocq_string::RocqString)>, m: Int63, k: Int63, st: Rc<hstate>, is: Array<Int63>, id: Array<Int63>) -> ((Rc<hstate>, Array<Int63>), Array<Int63>) {
+  idloop(x, m, k, st, is, id, ())
 }
 
 // Rocq: Loopycabdrivers.loopycabdrivers_implem.idloop (local: idloop)
 // Variant: uncurried, lifted
-pub fn idloop(x: Array<rocq_string::RocqString>, y: Array<rocq_string::RocqString>, m: Int63, k: Int63, st: Rc<hstate>, is: Array<Int63>, id: Array<Int63>, _H: ()) -> ((Rc<hstate>, Array<Int63>), Array<Int63>) {
+pub fn idloop(x: Array<(rocq_string::RocqString, rocq_string::RocqString)>, m: Int63, k: Int63, st: Rc<hstate>, is: Array<Int63>, id: Array<Int63>, _H: ()) -> ((Rc<hstate>, Array<Int63>), Array<Int63>) {
   let tmp = k < m;
   match bdec(tmp) {
     sumbool::left => {
       let x_ref = &x;
-      let tmp_1 = x_ref.get_cloned(k);
-      let r1 = lookup(st, tmp_1);
+      let street = x_ref.get_cloned(k);
+      let street_clone = Clone::clone(&street);
+      let r1 = lookup(st, fst::<rocq_string::RocqString, rocq_string::RocqString>(street_clone));
       let r1_clone = Clone::clone(&r1);
-      let tmp_2 = fst::<Rc<hstate>, Int63>(r1_clone);
-      let y_ref = &y;
-      let tmp_3 = y_ref.get_cloned(k);
-      let r2 = lookup(tmp_2, tmp_3);
-      let tmp_4 = k + int63!(1);
+      let r2 = lookup(fst::<Rc<hstate>, Int63>(r1_clone), snd::<rocq_string::RocqString, rocq_string::RocqString>(street));
+      let tmp_1 = k + int63!(1);
       let r2_clone = Clone::clone(&r2);
-      idloop(x, y, m, tmp_4, fst::<Rc<hstate>, Int63>(r2_clone), is.set(k, snd::<Rc<hstate>, Int63>(r1)), id.set(k, snd::<Rc<hstate>, Int63>(r2)), ())
+      idloop(x, m, tmp_1, fst::<Rc<hstate>, Int63>(r2_clone), is.set(k, snd::<Rc<hstate>, Int63>(r1)), id.set(k, snd::<Rc<hstate>, Int63>(r2)), ())
     },
     sumbool::right => {
       std::mem::drop(x);
-      std::mem::drop(y);
       ((st, is), id)
     },
   }
@@ -1222,13 +1219,12 @@ pub fn groups_loop(names: Array<rocq_string::RocqString>, boff: Array<Int63>, ba
 }
 
 // Rocq: Loopycabdrivers.loopycabdrivers_implem.loopy_impl
-// Variant: uncurried
-pub fn loopy_impl(x: Array<rocq_string::RocqString>, y: Array<rocq_string::RocqString>) -> (Array<Array<rocq_string::RocqString>>, Array<rocq_string::RocqString>) {
+pub fn loopy_impl(x: Array<(rocq_string::RocqString, rocq_string::RocqString)>) -> (Array<Array<rocq_string::RocqString>>, Array<rocq_string::RocqString>) {
   let m = x.length();
   let st0 = Rc::new(hstate { ht: Array::<Int63>::make(__rocq_global_19.with(Clone::clone) + int63!(2) * m + int63!(1), int63!(0)), hn: Array::<rocq_string::RocqString>::make(int63!(2) * m + int63!(1), empty_str(())), hc: int63!(0) });
   let tmp = Array::<Int63>::make(m, int63!(0));
   let tmp_1 = Array::<Int63>::make(m, int63!(0));
-  let r0 = idloop_1(x, y, m, int63!(0), st0, tmp, tmp_1);
+  let r0 = idloop_1(x, m, int63!(0), st0, tmp, tmp_1);
   let r0_clone = Clone::clone(&r0);
   let st = fst::<Rc<hstate>, Array<Int63>>(fst::<(Rc<hstate>, Array<Int63>), Array<Int63>>(r0_clone));
   let r0_clone_1 = Clone::clone(&r0);
@@ -1250,15 +1246,15 @@ pub fn loopy_impl(x: Array<rocq_string::RocqString>, y: Array<rocq_string::RocqS
   });
   let g = csr(V, m, callback, callback_1);
   let callback_2: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
-    let __anf_capture_176 = id;
+    let __anf_capture_173 = id;
     move |k: Int63| -> Int63 {
-      __anf_capture_176.get_cloned(k)
+      __anf_capture_173.get_cloned(k)
     }
   });
   let callback_3: Rc<dyn Fn(Int63) -> Int63> = Rc::new({
-    let __anf_capture_189 = is;
+    let __anf_capture_186 = is;
     move |k: Int63| -> Int63 {
-      __anf_capture_189.get_cloned(k)
+      __anf_capture_186.get_cloned(k)
     }
   });
   let gt = csr(V, m, callback_2, callback_3);
@@ -1285,8 +1281,8 @@ pub fn loopy_impl(x: Array<rocq_string::RocqString>, y: Array<rocq_string::RocqS
   let csz = cnt_loop_1(callback_4, V, int63!(0), Array::<Int63>::make(C + int63!(1), int63!(0)));
   let names_clone = Clone::clone(&names);
   let callback_5: Rc<dyn Fn(Int63, Int63) -> bool> = Rc::new({
-    move |v414: Int63, v415: Int63| -> bool {
-      name_le(&names_clone, v414, v415)
+    move |v411: Int63, v412: Int63| -> bool {
+      name_le(&names_clone, v411, v412)
     }
   });
   let tmp_8 = Array::<Int63>::make(V, int63!(0));

@@ -708,47 +708,60 @@ Lemma init_loop_eq : forall n1 k keys T H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-(* Events j .. m - 1: team a = xt.[j] solves a problem with penalty
-   xp.[j]; out.[j] receives the rank of team 1 after it. *)
-Fixpoint ev_loop (xt xp : array int) (m j : int) (keys : array int) (T : tree)
+Definition event_array := array (uint * uint).
+
+Elpi complexity fst.
+Elpi complexity snd.
+
+Lemma event_length_bound : forall (xt : event_array), (φ (PArray.length xt) <= 4194303)%Z.
+Proof.
+  intros xt. pose proof (leb_length (uint * uint) xt) as H.
+  rewrite leb_spec, max_length_val in H. exact H.
+Qed.
+
+(* Events j .. m - 1: team a = (fst xt.[j]) solves a problem with penalty
+   snd event; out.[j] receives the rank of team 1 after it. *)
+Fixpoint ev_loop (xt : event_array) (m j : int) (keys : array int) (T : tree)
     (out : array int) (H : Acc (Zwf 0) (gap m j)) {struct H} : array int :=
   match bdec (j <? m) with
   | left Hj =>
-      let a := xt.[j] in
+      let event := xt.[j] in
+      let a := fst event in
       let old := keys.[a] in
-      let new := old - KD + xp.[j] * KE in
+      let new := old - KD + snd event * KE in
       let keys' := keys.[a <- new] in
       let T' := insert new (delete old T) in
       let ans := count_lt (keys'.[1] - 1) T' + 1 in
-      ev_loop xt xp m (j + 1) keys' T' out.[j <- ans]
+      ev_loop xt m (j + 1) keys' T' out.[j <- ans]
         (Acc_inv H (dec_step m j Hj))
   | right _ => out
   end.
 Elpi complexity ev_loop.
 Arguments ev_loop_cost : simpl never.
 
-Lemma ev_loop_eq : forall xt xp m j keys T out H,
-  ev_loop xt xp m j keys T out H =
+Lemma ev_loop_eq : forall xt m j keys T out H,
+  ev_loop xt m j keys T out H =
   match bdec (j <? m) with
   | left Hj =>
-      let a := xt.[j] in
+      let event := xt.[j] in
+      let a := fst event in
       let old := keys.[a] in
-      let new := old - KD + xp.[j] * KE in
+      let new := old - KD + snd event * KE in
       let keys' := keys.[a <- new] in
       let T' := insert new (delete old T) in
       let ans := count_lt (keys'.[1] - 1) T' + 1 in
-      ev_loop xt xp m (j + 1) keys' T' out.[j <- ans]
+      ev_loop xt m (j + 1) keys' T' out.[j <- ans]
         (Acc_inv H (dec_step m j Hj))
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition gcpc_impl (n : uint) (xt xp : array uint) : array uint :=
+Definition gcpc_impl (n : uint) (xt : event_array) : array uint :=
   let m := PArray.length xt in
   let n1 := n + 1 in
   let (keys, T) :=
     init_loop n1 1 (PArray.make n1 0) Leaf (Zwf_well_founded 0 (gap n1 1)) in
-  ev_loop xt xp m 0 keys T (PArray.make m 0) (Zwf_well_founded 0 (gap m 0)).
+  ev_loop xt m 0 keys T (PArray.make m 0) (Zwf_well_founded 0 (gap m 0)).
 Elpi complexity gcpc_impl.
 
 (* ------------------------------------------------------------------ *)
@@ -871,24 +884,26 @@ Qed.
 Lemma teams_length : forall n, List.length (teams n) = N.to_nat n.
 Proof. intros n. unfold teams. rewrite length_map, length_seq. reflexivity. Qed.
 
-(* Reading an in-bounds cell of an array representing l. *)
-Lemma repr_get : forall (x : array uint) (l : list N), repr x l ->
-  forall i : int, ((φ i) < Z.of_nat (List.length l))%Z ->
-  (φ (PArray.get@{Set} x i)) = Z.of_N (nth (Z.to_nat (φ i)) l 0%N).
+Lemma event_field (xt : event_array) (rows : list (N * N))
+    (f : uint * uint -> uint) (g : N * N -> N) :
+  repr xt rows -> (forall x r, repr x r -> repr (f x) (g r)) ->
+  forall k : int, (φ k < Z.of_nat (List.length (map g rows)))%Z ->
+  φ (f xt.[k]) = Z.of_N (nth (Z.to_nat (φ k)) (map g rows) 0%N).
 Proof.
-  intros x l [Hl Hc] i Hi.
-  destruct (Hc (Z.to_nat (φ i)) ltac:(lia)) as (v & Hv & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded i); lia).
-  rewrite of_to_Z in Hr. rewrite (nth_error_nth _ _ _ Hv).
-  rewrite <- Hr. rewrite Z2N.id by (apply to_Z_bounded). reflexivity.
+  intros [_ H] F k K. rewrite length_map in K.
+  pose proof (to_Z_bounded k) as B.
+  assert (I : (Z.to_nat (φ k) < List.length rows)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by exact (proj1 B); exact K).
+  destruct (H _ I) as (r & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by exact (proj1 B).
+  pose proof (eq_trans (nth_error_map g _ rows) (f_equal (option_map g) E)) as G.
+  rewrite (nth_error_nth _ _ 0%N G).
+  pose proof (F _ _ R) as V. unfold repr, repr_uint in V.
+  transitivity (Z.of_N (Z.to_N (φ (f xt.[k])))).
+  - symmetry. apply Z2N.id, to_Z_bounded.
+  - exact (f_equal Z.of_N V).
 Qed.
 
-Lemma repr_length : forall (x : array uint) (l : list N), repr x l ->
-  (φ (PArray.length@{Set} x)) = Z.of_nat (List.length l).
-Proof. intros x l [Hl _]. symmetry. exact Hl. Qed.
-
-(* ------------------------------------------------------------------ *)
 (* The initialisation loop                                             *)
 (* ------------------------------------------------------------------ *)
 
@@ -952,17 +967,91 @@ Qed.
 (* The events                                                          *)
 (* ------------------------------------------------------------------ *)
 
+(** The number of problems solved by [team] in the supplied event prefix. *)
+Definition solved (team : N) (event_teams : list N) : N :=
+  len (filter (fun event_team => (event_team =? team)%N)
+    event_teams).
+
+(** The total penalty accumulated by [team] in the supplied event prefix. *)
+Fixpoint penalty (team : N)
+  (event_teams event_penalties : list N) : N :=
+  match event_teams, event_penalties with
+  | event_team :: teams, event_penalty :: penalties =>
+      ((if (event_team =? team)%N then event_penalty else 0) + penalty team teams penalties)%N
+  | _, _ => 0%N
+  end.
+
+(** The pair of solved-problem count and total penalty for [team] after the supplied
+    events. *)
+Definition column_score (team : N)
+  (event_teams event_penalties : list N)
+    : N * N :=
+  (solved team event_teams, penalty team event_teams
+    event_penalties).
+
+(** One plus the number of teams whose column_score is better than team one's column_score after
+    the supplied events. *)
+Definition column_rank (team_count : N)
+  (event_teams event_penalties : list N)
+    : N :=
+  (1 + len (filter (fun team => better (column_score team
+    event_teams
+            event_penalties)
+            (column_score 1 event_teams
+            event_penalties))
+                  (teams team_count)))%N.
+
+(** ** Correctness *)
+
+Definition gcpc_columns_spec (team_count : N)
+  (event_teams event_penalties : list N)
+    (output : list N) : Prop :=
+  len output = len event_teams /\
+  forall i : nat, (i < List.length event_teams)%nat ->
+    nth i output 0%N =
+      column_rank team_count (firstn (S i) event_teams)
+        (firstn (S i) event_penalties).
+
+Lemma event_score team events : score team events = column_score team (map fst events) (map snd events).
+Proof.
+  unfold score, column_score. f_equal.
+  - unfold solved, len.
+    assert (E : map fst (filter (fun e => (fst e =? team)%N) events) =
+                filter (fun a => (a =? team)%N) (map fst events)).
+    { induction events as [|[a p] rest IH]; [reflexivity|].
+      cbn [map filter fst]. destruct (a =? team)%N; [|exact IH].
+      cbn [map fst]. now rewrite IH. }
+    now rewrite <- E, length_map.
+  - induction events as [|[a p] rest IH]; [reflexivity|].
+    cbn [map filter fst snd penalty]. destruct (a =? team)%N; cbn [total_penalty]; rewrite IH; lia.
+Qed.
+
+Lemma event_rank n events : rank n events = column_rank n (map fst events) (map snd events).
+Proof.
+  unfold rank, column_rank.
+  assert (E : filter (fun team => better (score team events) (score 1%N events)) (teams n) =
+    filter (fun team => better (column_score team (map fst events) (map snd events))
+      (column_score 1%N (map fst events) (map snd events))) (teams n)).
+  { apply filter_ext. intro team. now rewrite !event_score. }
+  now rewrite E.
+Qed.
+
 Section Events.
 
 Variables (n : N) (t p : list N).
-Hypothesis Hv : valid_input n t p.
+Hypothesis TeamCount : (1 <= n <= 10 ^ 5)%N.
+Hypothesis EventCount : (1 <= len t <= 10 ^ 5)%N.
+Hypothesis EqualLengths : len p = len t.
+Hypothesis TeamBounds : Forall (fun team => (1 <= team <= n)%N) t.
+Hypothesis PenaltyBounds : Forall (fun penalty => (1 <= penalty <= 1000)%N) p.
 
 Lemma vi_facts : (1 <= n <= 100000)%N /\ ((1 <= List.length t)%nat /\ (N.of_nat (List.length t) <= 100000)%N) /\
   List.length p = List.length t /\
   (forall j, (j < List.length t)%nat ->
      (1 <= nth j t 0 <= n)%N /\ (1 <= nth j p 0 <= 1000)%N).
 Proof.
-  destruct Hv as [Hn Hm Hpl Ht Hp]. unfold len in *.
+  pose proof TeamCount as Hn. pose proof EventCount as Hm. pose proof EqualLengths as Hpl.
+  pose proof TeamBounds as Ht. pose proof PenaltyBounds as Hp. unfold len in *.
   change (10 ^ 5)%N with 100000%N in *.
   split; [exact Hn|]. split; [lia|]. split; [lia|].
   intros j Hj. rewrite Forall_forall in Ht, Hp. split.
@@ -1035,42 +1124,46 @@ Proof.
 Qed.
 
 Lemma keyf_0 : forall a, keyf 0 a = (2305825417027649536 + Z.of_N a)%Z.
-Proof.
+Proof using t p.
+  clear TeamCount EventCount EqualLengths TeamBounds PenaltyBounds n.
   intros a. unfold keyf. rewrite !firstn_0. unfold solved, penalty, len.
   cbn [filter combine map fold_right List.length]. unfold enc. lia.
 Qed.
 
-(* The rank query. *)
+(* The column_rank query. *)
 Lemma rank_count : forall j (T : tree) (q : int), (1 <= j <= List.length t)%nat ->
   ok T -> sorted (elements T) ->
   Permutation (map to_Z (elements T)) (map (keyf j) (teams n)) ->
   (φ q) = (keyf j 1 - 1)%Z ->
-  (φ (count_lt q T + 1)) = Z.of_N (rank n (firstn j t) (firstn j p)).
+  (φ (count_lt q T + 1)) = Z.of_N (column_rank n (firstn j t) (firstn j p)).
 Proof.
   intros j T q Hj Hok Hs Hperm Hq.
   destruct vi_facts as (Hn & Hm & _ & _).
   rewrite add_spec. rewrite (count_lt_spec q T Hok Hs).
   assert (Hc : List.length (filter (fun y => (y <? q)%uint63) (elements T))
-     = List.length (filter (fun a => better (score a (firstn j t) (firstn j p))
-                                          (score 1 (firstn j t) (firstn j p))) (teams n))).
+     = List.length (filter (fun a => better (column_score a (firstn j t) (firstn j p))
+                                          (column_score 1 (firstn j t) (firstn j p))) (teams n))).
   { transitivity (List.length (filter (fun z => (z <? (φ q))%Z) (map to_Z (elements T)))).
     - rewrite filter_length_map. f_equal. apply filter_ext. intros y. apply Z_ltb_int.
     - rewrite (perm_filter_length _ _ _ _ Hperm). rewrite filter_length_map. f_equal.
       apply filter_ext_in. intros a Ha. apply in_teams in Ha.
-      rewrite Hq. unfold keyf, score.
+      rewrite Hq. unfold keyf, column_score.
       pose proof (solved_bound j a ltac:(lia)). pose proof (penalty_bound j a ltac:(lia)).
       pose proof (solved_bound j 1 ltac:(lia)). pose proof (penalty_bound j 1 ltac:(lia)).
       apply enc_better; lia. }
-  rewrite Hc. unfold rank, len. change (φ 1) with 1%Z.
+  rewrite Hc. unfold column_rank, len. change (φ 1) with 1%Z.
   match goal with |- context [List.length (filter ?f (teams n))] =>
     pose proof (filter_length_le f (teams n)) as Hle end.
   rewrite teams_length in Hle.
   rewrite Z.mod_small by (rewrite wB_val; lia). lia.
 Qed.
 
-Variables (xt xp : array uint).
-Hypothesis Ht : repr xt t.
-Hypothesis Hp : repr xp p.
+Variable xt : event_array.
+Hypothesis Lt : (φ (PArray.length xt) = Z.of_nat (List.length t))%Z.
+Hypothesis Ht : (forall i : int, (φ i < Z.of_nat (List.length t))%Z ->
+    φ (fst xt.[i]) = Z.of_N (nth (Z.to_nat (φ i)) t 0%N)).
+Hypothesis Hp : (forall i : int, (φ i < Z.of_nat (List.length p))%Z ->
+    φ (snd xt.[i]) = Z.of_N (nth (Z.to_nat (φ i)) p 0%N)).
 
 Definition Inv (j : int) (keys : array int) (T : tree) (out : array int) : Prop :=
   (φ (PArray.length keys)) = (Z.of_N n + 1)%Z /\
@@ -1080,39 +1173,39 @@ Definition Inv (j : int) (keys : array int) (T : tree) (out : array int) : Prop 
   Permutation (map to_Z (elements T)) (map (keyf (Z.to_nat (φ j))) (teams n)) /\
   PArray.length out = PArray.length xt /\
   (forall i : int, ((φ i) < (φ j))%Z ->
-     (φ (out.[i])) = Z.of_N (rank n (firstn (S (Z.to_nat (φ i))) t)
+     (φ (out.[i])) = Z.of_N (column_rank n (firstn (S (Z.to_nat (φ i))) t)
                                   (firstn (S (Z.to_nat (φ i))) p))).
 
 Lemma step_inv : forall (j : int) keys T out,
   ((φ j) < (φ (PArray.length xt)))%Z -> Inv j keys T out ->
-  Inv (j + 1) keys.[xt.[j] <- keys.[xt.[j]] - KD + xp.[j] * KE]
-    (insert (keys.[xt.[j]] - KD + xp.[j] * KE) (delete (keys.[xt.[j]]) T))
-    out.[j <- count_lt (keys.[xt.[j] <- keys.[xt.[j]] - KD + xp.[j] * KE].[1] - 1)
-                 (insert (keys.[xt.[j]] - KD + xp.[j] * KE) (delete (keys.[xt.[j]]) T)) + 1].
+  Inv (j + 1) keys.[(fst xt.[j]) <- keys.[(fst xt.[j])] - KD + (snd xt.[j]) * KE]
+    (insert (keys.[(fst xt.[j])] - KD + (snd xt.[j]) * KE) (delete (keys.[(fst xt.[j])]) T))
+    out.[j <- count_lt (keys.[(fst xt.[j]) <- keys.[(fst xt.[j])] - KD + (snd xt.[j]) * KE].[1] - 1)
+                 (insert (keys.[(fst xt.[j])] - KD + (snd xt.[j]) * KE) (delete (keys.[(fst xt.[j])]) T)) + 1].
 Proof.
   intros j keys T out Hj (Hkl & Hk & Hok & Hs & Hperm & Hol & Ho).
   destruct vi_facts as (Hn & Hm & Hpl & Hev).
-  pose proof (repr_length _ _ Ht) as Lt. pose proof (repr_length _ _ Hp) as Lp.
+
   pose proof (to_Z_bounded j) as Bj.
   assert (Hj1 : (φ (j + 1)) = ((φ j) + 1)%Z)
     by (rewrite add_spec; change (φ 1) with 1%Z; apply Z.mod_small; rewrite wB_val; lia).
   assert (Hjn : (Z.to_nat (φ j) < List.length t)%nat) by lia.
-  assert (Hta : (φ (xt.[j])) = Z.of_N (nth (Z.to_nat (φ j)) t 0%N))
-    by (apply repr_get; [exact Ht | lia]).
-  assert (Hpa : (φ (xp.[j])) = Z.of_N (nth (Z.to_nat (φ j)) p 0%N))
-    by (apply repr_get; [exact Hp | lia]).
+  assert (Hta : (φ ((fst xt.[j]))) = Z.of_N (nth (Z.to_nat (φ j)) t 0%N))
+    by (apply Ht; lia).
+  assert (Hpa : (φ ((snd xt.[j]))) = Z.of_N (nth (Z.to_nat (φ j)) p 0%N))
+    by (apply Hp; lia).
   assert (Hjn1 : Z.to_nat (φ (j + 1)) = S (Z.to_nat (φ j))) by lia.
   unfold Inv. rewrite Hjn1.
   set (jn := Z.to_nat (φ j)) in *.
   destruct (Hev jn Hjn) as [Hta' Hpa'].
   set (ta := nth jn t 0%N) in *. set (pa := nth jn p 0%N) in *.
-  set (a := xt.[j]) in *.
+  set (a := (fst xt.[j])) in *.
   set (old := keys.[a]).
   assert (Hold : (φ old) = keyf jn ta)
     by (unfold old; rewrite Hk by lia; rewrite Hta, N2Z.id; reflexivity).
   pose proof (solved_bound jn ta ltac:(lia)) as Bs.
   pose proof (penalty_bound jn ta ltac:(lia)) as Bp.
-  set (new := old - KD + xp.[j] * KE).
+  set (new := old - KD + (snd xt.[j]) * KE).
   assert (BK : (17592186044416 <= keyf jn ta <= 2305843009213693952)%Z)
     by (unfold keyf, enc; lia).
   assert (Hnew : (φ new) = keyf (S jn) ta).
@@ -1209,16 +1302,16 @@ Qed.
 Lemma ev_loop_spec : forall z (j : int) keys T out
   (H : Acc (Zwf 0) (gap (PArray.length xt) j)),
   gap (PArray.length xt) j = z -> ((φ j) <= (φ (PArray.length xt)))%Z -> Inv j keys T out ->
-  PArray.length (ev_loop xt xp (PArray.length xt) j keys T out H) = PArray.length xt /\
+  PArray.length (ev_loop xt (PArray.length xt) j keys T out H) = PArray.length xt /\
   forall i : int, ((φ i) < (φ (PArray.length xt)))%Z ->
-    (φ ((ev_loop xt xp (PArray.length xt) j keys T out H).[i]))
-    = Z.of_N (rank n (firstn (S (Z.to_nat (φ i))) t) (firstn (S (Z.to_nat (φ i))) p)).
+    (φ ((ev_loop xt (PArray.length xt) j keys T out H).[i]))
+    = Z.of_N (column_rank n (firstn (S (Z.to_nat (φ i))) t) (firstn (S (Z.to_nat (φ i))) p)).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros j keys T out H Hz Hjm HI. rewrite ev_loop_eq.
   destruct (bdec (j <? PArray.length xt)) as [Hj | Hj].
   - pose proof Hj as Hj'. rewrite ltb_true in Hj'.
-    pose proof (alength_bound xt).
+    pose proof (event_length_bound xt).
     assert (Hj1 : (φ (j + 1)) = ((φ j) + 1)%Z)
       by (rewrite add_spec; change (φ 1) with 1%Z; apply Z.mod_small; rewrite wB_val;
           pose proof (to_Z_bounded j); lia).
@@ -1234,28 +1327,28 @@ End Events.
 (* The contract                                                        *)
 (* ------------------------------------------------------------------ *)
 
-(* The output list: the rank of team 1 after each prefix of events. *)
+(* The output list: the column_rank of team 1 after each prefix of events. *)
 Definition out_list (n : N) (t p : list N) : list N :=
-  map (fun i => rank n (firstn (S i) t) (firstn (S i) p)) (seq 0 (List.length t)).
+  map (fun i => column_rank n (firstn (S i) t) (firstn (S i) p)) (seq 0 (List.length t)).
 
 Lemma out_correct : forall (n : N) (t p : list N) (r : array@{Set} uint),
   Z.of_nat (List.length t) = (φ (PArray.length@{Set} r)) ->
   (forall i : int, ((φ i) < Z.of_nat (List.length t))%Z ->
      (φ (PArray.get@{Set} r i))
-     = Z.of_N (rank n (firstn (S (Z.to_nat (φ i))) t) (firstn (S (Z.to_nat (φ i))) p))) ->
-  repr r (out_list n t p) /\ gcpc_spec n t p (out_list n t p).
+     = Z.of_N (column_rank n (firstn (S (Z.to_nat (φ i))) t) (firstn (S (Z.to_nat (φ i))) p))) ->
+  repr r (out_list n t p) /\ gcpc_columns_spec n t p (out_list n t p).
 Proof.
   intros n t p r Hrl0 Hrc0.
   assert (Hrl : Z.of_nat (List.length t) = (φ (PArray.length@{repr_array.u0} r))) by exact Hrl0.
   assert (Hrc : forall i : int, ((φ i) < Z.of_nat (List.length t))%Z ->
      (φ (PArray.get@{repr_array.u0} r i))
-     = Z.of_N (rank n (firstn (S (Z.to_nat (φ i))) t) (firstn (S (Z.to_nat (φ i))) p)))
+     = Z.of_N (column_rank n (firstn (S (Z.to_nat (φ i))) t) (firstn (S (Z.to_nat (φ i))) p)))
     by exact Hrc0.
   clear Hrl0 Hrc0.
   assert (Hlen : List.length (out_list n t p) = List.length t).
   { unfold out_list. rewrite length_map, length_seq. reflexivity. }
   assert (Hnth : forall i, (i < List.length t)%nat ->
-            nth_error (out_list n t p) i = Some (rank n (firstn (S i) t) (firstn (S i) p))).
+            nth_error (out_list n t p) i = Some (column_rank n (firstn (S i) t) (firstn (S i) p))).
   { intros i Hi. unfold out_list. rewrite nth_error_map, nth_error_seq.
     destruct (Nat.ltb_spec i (List.length t)); [reflexivity | lia]. }
   pose proof (to_Z_bounded (PArray.length@{repr_array.u0} r)) as Bl.
@@ -1263,7 +1356,7 @@ Proof.
   - split.
     + rewrite Hlen. exact Hrl.
     + intros i Hi. rewrite Hlen in Hi.
-      exists (rank n (firstn (S i) t) (firstn (S i) p)). split; [apply Hnth; exact Hi|].
+      exists (column_rank n (firstn (S i) t) (firstn (S i) p)). split; [apply Hnth; exact Hi|].
       unfold repr, repr_uint.
       assert (Hi' : (φ (of_Z (Z.of_nat i))) = Z.of_nat i).
       { rewrite of_Z_spec. apply Z.mod_small. lia. }
@@ -1274,17 +1367,25 @@ Proof.
     + intros i Hi. erewrite nth_error_nth; [reflexivity|]. apply Hnth. exact Hi.
 Qed.
 
-Lemma gcpc_impl_correct : forall (n : N) (t p : list N) (xn : uint) (xt xp : array uint),
-  valid_input n t p -> repr xn n -> repr xt t -> repr xp p ->
-  exists o : list N, repr (gcpc_impl xn xt xp) o /\ gcpc_spec n t p o.
+Lemma gcpc_impl_correct : forall (n : N) (t p : list N) (xn : uint) (xt : event_array),
+  (1 <= n <= 10 ^ 5)%N ->
+  (1 <= len t <= 10 ^ 5)%N ->
+  len p = len t ->
+  Forall (fun team => (1 <= team <= n)%N) t ->
+  Forall (fun penalty => (1 <= penalty <= 1000)%N) p -> repr xn n -> (φ (PArray.length xt) = Z.of_nat (List.length t))%Z ->
+  (forall i : int, (φ i < Z.of_nat (List.length t))%Z ->
+    φ (fst xt.[i]) = Z.of_N (nth (Z.to_nat (φ i)) t 0%N)) ->
+  (forall i : int, (φ i < Z.of_nat (List.length p))%Z ->
+    φ (snd xt.[i]) = Z.of_N (nth (Z.to_nat (φ i)) p 0%N)) ->
+  exists o : list N, repr (gcpc_impl xn xt) o /\ gcpc_columns_spec n t p o.
 Proof.
-  intros n t p xn xt xp Hv Hn Ht Hp.
-  destruct (vi_facts n t p Hv) as (Hnb & Hm & Hpl & _).
+  intros n t p xn xt TeamCount EventCount EqualLengths TeamBounds PenaltyBounds Hn Lt Ht Hp.
+  destruct (vi_facts n t p TeamCount EventCount EqualLengths TeamBounds PenaltyBounds) as (Hnb & Hm & Hpl & _).
   assert (Hxn : (φ xn) = Z.of_N n).
   { unfold repr, repr_uint in Hn. pose proof (to_Z_bounded xn). lia. }
   assert (Hn1 : (φ (xn + 1)) = (Z.of_N n + 1)%Z)
     by (rewrite add_spec, Hxn; change (φ 1) with 1%Z; apply Z.mod_small; rewrite wB_val; lia).
-  pose proof (repr_length _ _ Ht) as Lt.
+
   exists (out_list n t p).
   unfold gcpc_impl.
   set (n1 := xn + 1) in *.
@@ -1305,7 +1406,7 @@ Proof.
   assert (HmL : PArray.length (PArray.make m 0) = m).
   { rewrite alength_make.
     replace (m <=? PArray.max_length) with true; [reflexivity|].
-    symmetry. apply leb_spec. apply alength_bound. }
+    symmetry. apply leb_spec. exact (event_length_bound xt). }
   assert (HI : Inv n t p xt 0 keys T (PArray.make m 0)).
   { unfold Inv. change (φ 0) with 0%Z. cbn [Z.to_nat].
     split; [rewrite Hkl; exact Hn1|].
@@ -1319,7 +1420,7 @@ Proof.
       change (φ K0) with 2305825417027649536%Z. lia. }
     split; [exact HmL|].
     intros i Hi. pose proof (to_Z_bounded i). lia. }
-  destruct (ev_loop_spec n t p Hv xt xp Ht Hp _ 0 keys T (PArray.make m 0)
+  destruct (ev_loop_spec n t p TeamCount EventCount EqualLengths TeamBounds PenaltyBounds xt Lt Ht Hp _ 0 keys T (PArray.make m 0)
               (Zwf_well_founded 0 (gap m 0)) eq_refl
               ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded m); lia) HI)
     as [Hrl Hrc].
@@ -1333,14 +1434,35 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition gcpc : uint -> array uint -> array uint -> array uint := gcpc_impl.
+Definition gcpc : uint -> event_array -> array uint := gcpc_impl.
 Elpi complexity gcpc.
 
-Definition gcpc_correct :
-  forall (n : N) (t p : list N) (xn : uint) (xt xp : array uint),
-  valid_input n t p -> repr xn n -> repr xt t -> repr xp p ->
-  exists o : list N, repr (gcpc xn xt xp) o /\ gcpc_spec n t p o
-  := gcpc_impl_correct.
+Lemma gcpc_correct :
+  forall (n : N) (events : list (N * N)) (xn : uint) (xt : array (uint * uint)),
+  valid_input n events -> repr xn n -> repr xt events ->
+  exists o : list N, repr (gcpc xn xt) o /\ gcpc_spec n events o.
+Proof.
+  intros n events xn xt Hv Hn Hr.
+  destruct Hv as [TeamCount Count Entries].
+  set (t := map fst events) in *. set (p := map snd events) in *.
+  assert (EventCount : (1 <= len t <= 10 ^ 5)%N) by (unfold len, t; now rewrite length_map).
+  assert (EqualLengths : len p = len t) by (unfold len, p, t; now rewrite !length_map).
+  assert (TeamBounds : Forall (fun team => (1 <= team <= n)%N) t).
+  { unfold t. rewrite Forall_map. eapply Forall_impl; [|exact Entries]. intros [team penalty] H. exact (proj1 H). }
+  assert (PenaltyBounds : Forall (fun penalty => (1 <= penalty <= 1000)%N) p).
+  { unfold p. rewrite Forall_map. eapply Forall_impl; [|exact Entries]. intros [team penalty] H. exact (proj2 H). }
+  assert (Lt : φ (PArray.length xt) = Z.of_nat (List.length t))
+    by (unfold t; rewrite length_map; symmetry; exact (proj1 Hr)).
+  pose proof (event_field xt events fst fst Hr (fun _ _ R => proj1 R)) as Ht.
+  pose proof (event_field xt events snd snd Hr (fun _ _ R => proj2 R)) as Hp.
+  fold t in Ht. fold p in Hp.
+  destruct (gcpc_impl_correct n t p xn xt TeamCount EventCount EqualLengths TeamBounds PenaltyBounds Hn Lt Ht Hp) as (o & Ho & Hlen & Hout).
+  exists o. split; [exact Ho|]. split.
+  - unfold len in *. unfold t in Hlen. now rewrite length_map in Hlen.
+  - intros j Hj. unfold t, p in Hout.
+    specialize (Hout j ltac:(now rewrite length_map)).
+    rewrite Hout, event_rank, !firstn_map. reflexivity.
+Qed.
 
 (* ------------------------------------------------------------------ *)
 (* Cost: the bound gcpc_time                                           *)
@@ -1769,21 +1891,29 @@ Proof.
   pose proof (length_map to_Z (elements T)). match type of L with _ = Datatypes.length (map ?f ?l) => pose proof (length_map f l) end. pose proof (teams_length n). lia.
 Qed.
 
-Lemma ev_time (n : N) (t p : list N) (xt xp : array uint) :
-  valid_input n t p -> repr xt t -> repr xp p ->
-  forall xtC xpC mC (D : nat), (D < 899)%nat ->
+Lemma ev_time (n : N) (t p : list N) (xt : event_array) :
+  (1 <= n <= 10 ^ 5)%N ->
+  (1 <= len t <= 10 ^ 5)%N ->
+  len p = len t ->
+  Forall (fun team => (1 <= team <= n)%N) t ->
+  Forall (fun penalty => (1 <= penalty <= 1000)%N) p -> (φ (PArray.length xt) = Z.of_nat (List.length t))%Z ->
+  (forall i : int, (φ i < Z.of_nat (List.length t))%Z ->
+    φ (fst xt.[i]) = Z.of_N (nth (Z.to_nat (φ i)) t 0%N)) ->
+  (forall i : int, (φ i < Z.of_nat (List.length p))%Z ->
+    φ (snd xt.[i]) = Z.of_N (nth (Z.to_nat (φ i)) p 0%N)) ->
+  forall xtC mC (D : nat), (D < 899)%nat ->
   (forall T, avl T -> (cnt T <= N.to_nat n)%nat -> (depth T <= D)%nat) ->
   forall j jC keys keysC T TC out outC H HC,
   (φ j <= φ (PArray.length xt))%Z -> Inv n t p xt j keys T out -> avl T ->
-  (cost (extract (extract (extract (extract (extract (extract (extract
-     (ev_loop_cost stepsCM xt xtC) xp xpC) (PArray.length xt) mC) j jC) keys keysC) T TC) out outC) H HC)
+  (cost (extract (extract (extract (extract (extract (extract
+     (ev_loop_cost stepsCM xt xtC) (PArray.length xt) mC) j jC) keys keysC) T TC) out outC) H HC)
     <= Z.to_nat (gap (PArray.length xt) j) * (D * 600 + 700) + 10)%nat.
 Proof.
-  intros Hv Ht Hp xtC xpC mC D HD HDT. unfold ev_loop_cost. cbn.
-  match goal with |- forall j jC keys keysC T TC out outC H HC, _ -> _ -> _ -> (@cost ?Ty (?G xt xtC xp xpC ?m mC j jC keys keysC T TC out outC H HC) <= _)%nat =>
+  intros TeamCount EventCount EqualLengths TeamBounds PenaltyBounds Lt Ht Hp xtC mC D HD HDT. unfold ev_loop_cost. cbn.
+  match goal with |- forall j jC keys keysC T TC out outC H HC, _ -> _ -> _ -> (@cost ?Ty (?G xt xtC ?m mC j jC keys keysC T TC out outC H HC) <= _)%nat =>
     enough (HG : forall z j jC keys keysC T TC out outC H HC, (Z.to_nat (gap m j) <= z)%nat ->
        (φ j <= φ m)%Z -> Inv n t p xt j keys T out -> avl T ->
-       (@cost Ty (G xt xtC xp xpC m mC j jC keys keysC T TC out outC H HC) <= z * (D * 600 + 700) + 10)%nat)
+       (@cost Ty (G xt xtC m mC j jC keys keysC T TC out outC H HC) <= z * (D * 600 + 700) + 10)%nat)
       by (intros; apply HG; auto) end.
   induction z as [|z IH]; intros j jC keys keysC T TC out outC [g] HC Hz Hjm HI HA;
     cost_simpl;
@@ -1792,21 +1922,27 @@ Proof.
   - lia.
   - op_bounds.
     pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
-    pose proof (alength_bound xt) as Bx.
+    pose proof (event_length_bound xt) as Bx.
     assert (Hj' : φ (j + 1) = (φ j + 1)%Z) by (rewrite add_spec; change (φ 1) with 1%Z; apply Z.mod_small; rewrite wB_val; lia).
     pose proof (cnt_inv _ _ _ _ _ _ _ _ HI) as Hcn.
     pose proof (HDT T HA ltac:(lia)) as HdT.
-    pose proof (step_inv n t p Hv xt xp Ht Hp j keys T out Hlt HI) as HI'.
-    destruct (delete_avl (keys.[xt.[j]]) T HA ltac:(lia)) as (HA1 & _ & HD1).
-    destruct (insert_avl (keys.[xt.[j]] - KD + xp.[j] * KE) _ HA1 ltac:(lia)) as (HA2 & _).
+    pose proof (step_inv n t p TeamCount EventCount EqualLengths TeamBounds PenaltyBounds xt Lt Ht Hp j keys T out Hlt HI) as HI'.
+    destruct (delete_avl (keys.[(fst xt.[j])]) T HA ltac:(lia)) as (HA1 & _ & HD1).
+    destruct (insert_avl (keys.[(fst xt.[j])] - KD + (snd xt.[j]) * KE) _ HA1 ltac:(lia)) as (HA2 & _).
     pose proof (cnt_inv _ _ _ _ _ _ _ _ HI') as Hcn'.
     pose proof (HDT _ HA2 ltac:(lia)) as HdT'.
-    match goal with |- context [@cost ?Ty (?G' xt xtC xp xpC ?m' mC ?k' ?w1 ?ks ?w2 ?T' ?w3 ?o ?w4 ?h ?e)] =>
-      pose proof (IH k' w1 ks w2 T' w3 o w4 h e : _ -> _ -> _ -> _ -> (@cost Ty (G' xt xtC xp xpC m' mC k' w1 ks w2 T' w3 o w4 h e) <= _)%nat) as HIH end.
+    match goal with |- context [@cost ?Ty (?G' xt xtC ?m' mC ?k' ?w1 ?ks ?w2 ?T' ?w3 ?o ?w4 ?h ?e)] =>
+      pose proof (IH k' w1 ks w2 T' w3 o w4 h e : _ -> _ -> _ -> _ -> (@cost Ty (G' xt xtC m' mC k' w1 ks w2 T' w3 o w4 h e) <= _)%nat) as HIH end.
     specialize (HIH ltac:(unfold gap in *; lia) ltac:(lia) HI' HA2).
     match type of Hc0 with context [depth ?X] => assert (E0 : (depth X <= D)%nat) by (eapply Nat.le_trans; [exact HD1 | exact HdT]) end.
     match type of Hc1 with context [depth ?X] => assert (E1 : (depth X <= D)%nat) by exact HdT' end.
-    clear -HIH E0 E1 Hc Hc0 Hc1 HB HdT. lia.
+    clear -HIH E0 E1 Hc Hc0 Hc1 HB HdT.
+    set (eventC := array_elems xtC j) in *. clearbody eventC.
+    set (event := @PArray.get (uint * uint) xt j) in *.
+    change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) event) in eventC.
+    clearbody event. destruct eventC.
+    cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+    lia.
   - lia.
 Qed.
 
@@ -1843,15 +1979,19 @@ Proof.
   - exact HA.
 Qed.
 
-Lemma init_facts : forall (n : N) (t p : list N) (xn : uint) (xt : array uint),
-  valid_input n t p -> repr xn n -> repr xt t ->
+Lemma init_facts : forall (n : N) (t p : list N) (xn : uint) (xt : event_array),
+  (1 <= n <= 10 ^ 5)%N ->
+  (1 <= len t <= 10 ^ 5)%N ->
+  len p = len t ->
+  Forall (fun team => (1 <= team <= n)%N) t ->
+  Forall (fun penalty => (1 <= penalty <= 1000)%N) p -> repr xn n -> (φ (PArray.length xt) = Z.of_nat (List.length t))%Z ->
   Inv n t p xt 0 (fst (init_loop (xn + 1) 1 (PArray.make (xn + 1) 0) Leaf (Zwf_well_founded 0 (gap (xn + 1) 1))))
     (snd (init_loop (xn + 1) 1 (PArray.make (xn + 1) 0) Leaf (Zwf_well_founded 0 (gap (xn + 1) 1))))
     (PArray.make (PArray.length xt) 0) /\
   avl (snd (init_loop (xn + 1) 1 (PArray.make (xn + 1) 0) Leaf (Zwf_well_founded 0 (gap (xn + 1) 1)))).
 Proof.
-  intros n t p xn xt Hv Hn Ht.
-  destruct (vi_facts n t p Hv) as (Hnb & Hm & Hpl & _).
+  intros n t p xn xt TeamCount EventCount EqualLengths TeamBounds PenaltyBounds Hn Lt.
+  destruct (vi_facts n t p TeamCount EventCount EqualLengths TeamBounds PenaltyBounds) as (Hnb & Hm & Hpl & _).
   assert (Hxn : (φ xn) = Z.of_N n).
   { unfold repr, repr_uint in Hn. pose proof (to_Z_bounded xn). lia. }
   assert (Hn1 : (φ (xn + 1)) = (Z.of_N n + 1)%Z)
@@ -1873,7 +2013,7 @@ Proof.
   assert (HmL : PArray.length (PArray.make m 0) = m).
   { rewrite alength_make.
     replace (m <=? PArray.max_length) with true; [reflexivity|].
-    symmetry. apply leb_spec. rewrite max_length_val. exact (alength_bound xt). }
+    symmetry. apply leb_spec. rewrite max_length_val. exact (event_length_bound xt). }
   unfold Inv. change (φ 0) with 0%Z. cbn [Z.to_nat].
   split; [rewrite Hkl; exact Hn1|].
   split.
@@ -1913,26 +2053,33 @@ Ltac layer_zero :=
   end.
 
 Theorem gcpc_time : exists c1 c2 : nat,
-  forall (team_count : N) (event_teams event_penalties :
-  list N)
-  (team_count_int : uint)
-  (event_teams_arr event_penalties_arr : array uint),
-  valid_input team_count event_teams event_penalties ->
-  repr team_count_int team_count ->
-  repr event_teams_arr event_teams ->
-  repr event_penalties_arr event_penalties ->
-  (cost3 gcpc_cost team_count_int event_teams_arr event_penalties_arr <= c1 * ((Cost.size team_count_int + Cost.size event_teams_arr + 1) * (Nat.log2 (Cost.size team_count_int) + 1)) + c2)%nat.
+  forall (n : N) (events : list (N * N)) (xn : uint) (xt : array (uint * uint)),
+  valid_input n events -> repr xn n -> repr xt events ->
+  gcpc_time_spec c1 c2 (Cost.size xn) (Cost.size xt) (cost2 gcpc_cost xn xt).
 Proof.
   exists 4000%nat, 300%nat.
-  intros n t p xn xt xp Hv Hn Ht Hp.
+  intros n events xn xt Hv Hn Hr. unfold gcpc_time_spec.
+  destruct Hv as [TeamCount Count Entries].
+  set (t := map fst events) in *. set (p := map snd events) in *.
+  assert (EventCount : (1 <= len t <= 10 ^ 5)%N) by (unfold len, t; now rewrite length_map).
+  assert (EqualLengths : len p = len t) by (unfold len, p, t; now rewrite !length_map).
+  assert (TeamBounds : Forall (fun team => (1 <= team <= n)%N) t).
+  { unfold t. rewrite Forall_map. eapply Forall_impl; [|exact Entries]. intros [team penalty] H. exact (proj1 H). }
+  assert (PenaltyBounds : Forall (fun penalty => (1 <= penalty <= 1000)%N) p).
+  { unfold p. rewrite Forall_map. eapply Forall_impl; [|exact Entries]. intros [team penalty] H. exact (proj2 H). }
+  assert (Lt : φ (PArray.length xt) = Z.of_nat (List.length t))
+    by (unfold t; rewrite length_map; symmetry; exact (proj1 Hr)).
+  pose proof (event_field xt events fst fst Hr (fun _ _ R => proj1 R)) as Ht.
+  pose proof (event_field xt events snd snd Hr (fun _ _ R => proj2 R)) as Hp.
+  fold t in Ht. fold p in Hp.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
-  unfold cost3, gcpc_cost. cost_simpl. layer_zero. unfold gcpc_impl_cost. cost_simpl. layer_zero.
-  destruct (vi_facts n t p Hv) as (Hnb & Hm & Hpl & _).
+  unfold cost2. rewrite call_cost2_eq. unfold gcpc_cost. cost_simpl. layer_zero. unfold gcpc_impl_cost. cost_simpl. layer_zero.
+  destruct (vi_facts n t p TeamCount EventCount EqualLengths TeamBounds PenaltyBounds) as (Hnb & Hm & Hpl & _).
   assert (Hxn : (φ xn) = Z.of_N n).
   { unfold repr, repr_uint in Hn. pose proof (to_Z_bounded xn). lia. }
   assert (Hn1 : (φ (xn + 1)) = Z.of_nat (N.to_nat n + 1))
     by (rewrite add_spec, Hxn; change (φ 1) with 1%Z; rewrite Z.mod_small; [|rewrite wB_val]; lia).
-  pose proof (repr_length _ _ Ht) as Lt.
+
   set (N0 := N.to_nat n) in *.
   set (D := (3 * Nat.log2 (N0 + 1) + 2)%nat).
   assert (HL : (Nat.log2 (N0 + 1) <= 16)%nat) by (apply log_small; lia).
@@ -1940,7 +2087,7 @@ Proof.
   assert (HDT : forall T, avl T -> (cnt T <= N0)%nat -> (depth T <= D)%nat).
   { intros T HA HC. pose proof (avl_depth_log T HA). unfold D.
     pose proof (Nat.log2_le_mono (cnt T + 1) (N0 + 1) ltac:(lia)). lia. }
-  destruct (init_facts n t p xn xt Hv Hn Ht) as [IF1 IF2].
+  destruct (init_facts n t p xn xt TeamCount EventCount EqualLengths TeamBounds PenaltyBounds Hn Lt) as [IF1 IF2].
   match goal with |- context [@cost ?Ty (extract (extract (extract (extract (init_loop_cost _ ?n1 ?n1C) ?k ?kC) ?ks ?ksC) ?T ?TC) ?H ?HC)] =>
     pose proof (init_time n1 n1C N0 D Hn1 HD HDT k kC ks ksC T TC H HC ltac:(change (φ 1) with 1%Z; lia) I I I ltac:(change (φ 1) with 1%Z; simpl; lia)) as HI0
   end.
@@ -1948,9 +2095,9 @@ Proof.
   match goal with |- context [init_loop ?a ?b ?c ?d ?e] =>
     cost_destruct_witness (init_loop a b c d e) as [keys keysC T TC] eqn:E end.
   cost_simpl. layer_zero. cbn [fst snd] in IF1, IF2.
-  match goal with |- context [@cost ?Ty (extract (extract (extract (extract (extract (extract (extract
-       (ev_loop_cost _ _ ?xtC) _ ?xpC) _ ?mC) ?j ?jC) ?ks ?ksC) ?T ?TC) ?o ?oC) ?H ?HC)] =>
-    pose proof (ev_time n t p xt xp Hv Ht Hp xtC xpC mC D HD HDT j jC ks ksC T TC o oC H HC
+  match goal with |- context [@cost ?Ty (extract (extract (extract (extract (extract (extract
+       (ev_loop_cost _ _ ?xtC) _ ?mC) ?j ?jC) ?ks ?ksC) ?T ?TC) ?o ?oC) ?H ?HC)] =>
+    pose proof (ev_time n t p xt TeamCount EventCount EqualLengths TeamBounds PenaltyBounds Lt Ht Hp xtC mC D HD HDT j jC ks ksC T TC o oC H HC
                   ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded (PArray.length xt)); lia) IF1 IF2) as HE0
   end.
   cost_align HE0. name_costs HE0.
@@ -1958,7 +2105,7 @@ Proof.
   assert (S1 : Cost.size xn = N0) by (unfold Cost.size, size_uint; rewrite Hxn; lia).
   set (M := Cost.size xt) in *.
   assert (G2 : Z.to_nat (gap (PArray.length xt) 0) = M) by (unfold gap; change (φ 0) with 0%Z; rewrite Z.sub_0_r; reflexivity).
-  rewrite G1 in HI0. rewrite G2 in HE0.
+  rewrite G1 in HI0. setoid_rewrite G2 in HE0.
   rewrite S1 in ER.
   pose proof (Nat.log2_succ_le N0) as HLs.
   set (L := Nat.log2 N0) in *.

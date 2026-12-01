@@ -15,6 +15,10 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
 pub type uint = Int63;
 
+pub type edge_array = Array<(Int63, Int63)>;
+
+pub type endpoint_view = (Array<(Int63, Int63)>, bool);
+
 // Rocq: Kingpinescape.kingpinescape_implem.bdec
 pub fn bdec(b_1: bool) -> sumbool {
   if b_1 {
@@ -24,19 +28,53 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Kingpinescape.kingpinescape_implem.endpoint
+// Variant: uncurried
+pub fn endpoint(col: (Array<(Int63, Int63)>, bool), i: Int63) -> Int63 {
+  let col_clone = Clone::clone(&col);
+  if snd::<Array<(Int63, Int63)>, bool>(col_clone) {
+    let tmp = fst::<Array<(Int63, Int63)>, bool>(col);
+    let tmp_1 = &tmp;
+    let tmp_2 = tmp_1.get_cloned(i);
+    std::mem::drop(tmp);
+    snd::<Int63, Int63>(tmp_2)
+  } else {
+    let tmp_3 = fst::<Array<(Int63, Int63)>, bool>(col);
+    let tmp_4 = &tmp_3;
+    let tmp_5 = tmp_4.get_cloned(i);
+    std::mem::drop(tmp_3);
+    fst::<Int63, Int63>(tmp_5)
+  }
+}
+
 // Rocq: Kingpinescape.kingpinescape_implem.cnt_loop
 // Variant: uncurried
-pub fn cnt_loop_1(col: Array<Int63>, m: Int63, i: Int63, deg: Array<Int63>) -> Array<Int63> {
+pub fn cnt_loop_1(col: (Array<(Int63, Int63)>, bool), m: Int63, i: Int63, deg: Array<Int63>) -> Array<Int63> {
   cnt_loop(col, m, i, deg, ())
 }
 
 // Rocq: Kingpinescape.kingpinescape_implem.cnt_loop (local: cnt_loop)
 // Variant: uncurried, lifted
-pub fn cnt_loop(col: Array<Int63>, m: Int63, i: Int63, deg: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn cnt_loop(col: (Array<(Int63, Int63)>, bool), m: Int63, i: Int63, deg: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = i < m;
   match bdec(tmp) {
     sumbool::left => {
-      let v = col.get_cloned(i);
+      let col_clone = Clone::clone(&col);
+      let v = endpoint(col_clone, i);
       let tmp_1 = i + int63!(1);
       let tmp_2 = deg.get_cloned(v);
       cnt_loop(col, m, tmp_1, deg.set(v, tmp_2 + int63!(1)), ())
@@ -73,17 +111,18 @@ pub fn pre_loop(deg: Array<Int63>, n: Int63, i: Int63, acc: Int63, pos: Array<In
 
 // Rocq: Kingpinescape.kingpinescape_implem.fill_loop
 // Variant: uncurried
-pub fn fill_loop_1(col: Array<Int63>, base: Int63, m: Int63, i: Int63, pos: Array<Int63>, adj: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+pub fn fill_loop_1(col: (Array<(Int63, Int63)>, bool), base: Int63, m: Int63, i: Int63, pos: Array<Int63>, adj: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
   fill_loop(col, base, m, i, pos, adj, ())
 }
 
 // Rocq: Kingpinescape.kingpinescape_implem.fill_loop (local: fill_loop)
 // Variant: uncurried, lifted
-pub fn fill_loop(col: Array<Int63>, base: Int63, m: Int63, i: Int63, pos: Array<Int63>, adj: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn fill_loop(col: (Array<(Int63, Int63)>, bool), base: Int63, m: Int63, i: Int63, pos: Array<Int63>, adj: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = i < m;
   match bdec(tmp) {
     sumbool::left => {
-      let v = col.get_cloned(i);
+      let col_clone = Clone::clone(&col);
+      let v = endpoint(col_clone, i);
       let p = pos.get_cloned(v);
       let tmp_1 = i + int63!(1);
       let tmp_2 = pos.set(v, p + int63!(1));
@@ -126,46 +165,38 @@ pub fn root_loop(deg: Array<Int63>, n: Int63, i: Int63, _H: ()) -> Int63 {
 
 // Rocq: Kingpinescape.kingpinescape_implem.other
 // Variant: uncurried
-pub fn other(ea: Array<Int63>, eb: Array<Int63>, m: Int63, hh: Int63) -> Int63 {
+pub fn other(xe: Array<(Int63, Int63)>, m: Int63, hh: Int63) -> Int63 {
   if hh < m {
-    std::mem::drop(ea);
-    let tmp = eb.get_cloned(hh);
-    std::mem::drop(eb);
-    tmp
+    endpoint((xe, true), hh)
   } else {
-    std::mem::drop(eb);
-    let tmp_1 = ea.get_cloned(hh - m);
-    std::mem::drop(ea);
-    tmp_1
+    endpoint((xe, false), hh - m)
   }
 }
 
 // Rocq: Kingpinescape.kingpinescape_implem.nb_loop
 // Variant: uncurried
-pub fn nb_loop_1(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, m: Int63, e: Int63, s: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63) -> ((Array<Int63>, Array<Int63>), Int63) {
-  nb_loop(ea, eb, adj, m, e, s, mark, stk, sp, ())
+pub fn nb_loop_1(xe: Array<(Int63, Int63)>, adj: Array<Int63>, m: Int63, e: Int63, s: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63) -> ((Array<Int63>, Array<Int63>), Int63) {
+  nb_loop(xe, adj, m, e, s, mark, stk, sp, ())
 }
 
 // Rocq: Kingpinescape.kingpinescape_implem.nb_loop (local: nb_loop)
 // Variant: uncurried, lifted
-pub fn nb_loop(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, m: Int63, e: Int63, s: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63, _H: ()) -> ((Array<Int63>, Array<Int63>), Int63) {
+pub fn nb_loop(xe: Array<(Int63, Int63)>, adj: Array<Int63>, m: Int63, e: Int63, s: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63, _H: ()) -> ((Array<Int63>, Array<Int63>), Int63) {
   let tmp = s < e;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = adj.get_cloned(s);
-      let ea_clone = Clone::clone(&ea);
-      let eb_clone = Clone::clone(&eb);
-      let w = other(ea_clone, eb_clone, m, tmp_1);
+      let xe_clone = Clone::clone(&xe);
+      let w = other(xe_clone, m, tmp_1);
       let tmp_2 = mark.get_cloned(w);
       if tmp_2 == int63!(0) {
-        nb_loop(ea, eb, adj, m, e, s + int63!(1), mark.set(w, int63!(1)), stk.set(sp, w), sp + int63!(1), ())
+        nb_loop(xe, adj, m, e, s + int63!(1), mark.set(w, int63!(1)), stk.set(sp, w), sp + int63!(1), ())
       } else {
-        nb_loop(ea, eb, adj, m, e, s + int63!(1), mark, stk, sp, ())
+        nb_loop(xe, adj, m, e, s + int63!(1), mark, stk, sp, ())
       }
     },
     sumbool::right => {
-      std::mem::drop(ea);
-      std::mem::drop(eb);
+      std::mem::drop(xe);
       std::mem::drop(adj);
       ((mark, stk), sp)
     },
@@ -174,13 +205,13 @@ pub fn nb_loop(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, m: Int63, 
 
 // Rocq: Kingpinescape.kingpinescape_implem.dfs_loop
 // Variant: uncurried
-pub fn dfs_loop_1(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, deg: Array<Int63>, pos: Array<Int63>, n: Int63, m: Int63, t: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63, lv: Array<Int63>, L: Int63) -> (Array<Int63>, Int63) {
-  dfs_loop(ea, eb, adj, deg, pos, n, m, t, mark, stk, sp, lv, L, ())
+pub fn dfs_loop_1(xe: Array<(Int63, Int63)>, adj: Array<Int63>, deg: Array<Int63>, pos: Array<Int63>, n: Int63, m: Int63, t: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63, lv: Array<Int63>, L: Int63) -> (Array<Int63>, Int63) {
+  dfs_loop(xe, adj, deg, pos, n, m, t, mark, stk, sp, lv, L, ())
 }
 
 // Rocq: Kingpinescape.kingpinescape_implem.dfs_loop (local: dfs_loop)
 // Variant: uncurried, lifted
-pub fn dfs_loop(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, deg: Array<Int63>, pos: Array<Int63>, n: Int63, m: Int63, t: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63, lv: Array<Int63>, L: Int63, _H: ()) -> (Array<Int63>, Int63) {
+pub fn dfs_loop(xe: Array<(Int63, Int63)>, adj: Array<Int63>, deg: Array<Int63>, pos: Array<Int63>, n: Int63, m: Int63, t: Int63, mark: Array<Int63>, stk: Array<Int63>, sp: Int63, lv: Array<Int63>, L: Int63, _H: ()) -> (Array<Int63>, Int63) {
   let tmp = t < n;
   match bdec(tmp) {
     sumbool::left => {
@@ -202,22 +233,20 @@ pub fn dfs_loop(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, deg: Arra
         };
         let tmp_3 = e - dv;
         let tmp_4 = sp - int63!(1);
-        let ea_clone = Clone::clone(&ea);
-        let eb_clone = Clone::clone(&eb);
+        let xe_clone = Clone::clone(&xe);
         let adj_clone = Clone::clone(&adj);
-        let tmp_5 = nb_loop_1(ea_clone, eb_clone, adj_clone, m, e, tmp_3, mark, stk, tmp_4);
+        let tmp_5 = nb_loop_1(xe_clone, adj_clone, m, e, tmp_3, mark, stk, tmp_4);
         match tmp_5 {
-          (v135, v137) => {
-            match v135 {
-              (v140, v142) => {
-                dfs_loop(ea, eb, adj, deg, pos, n, m, t + int63!(1), v140, v142, v137, lv_, L_, ())
+          (v131, v133) => {
+            match v131 {
+              (v136, v138) => {
+                dfs_loop(xe, adj, deg, pos, n, m, t + int63!(1), v136, v138, v133, lv_, L_, ())
               },
             }
           },
         }
       } else {
-        std::mem::drop(ea);
-        std::mem::drop(eb);
+        std::mem::drop(xe);
         std::mem::drop(adj);
         std::mem::drop(deg);
         std::mem::drop(pos);
@@ -227,8 +256,7 @@ pub fn dfs_loop(ea: Array<Int63>, eb: Array<Int63>, adj: Array<Int63>, deg: Arra
       }
     },
     sumbool::right => {
-      std::mem::drop(ea);
-      std::mem::drop(eb);
+      std::mem::drop(xe);
       std::mem::drop(adj);
       std::mem::drop(deg);
       std::mem::drop(pos);
@@ -266,23 +294,23 @@ pub fn out_loop(lv: Array<Int63>, a_1: Int63, c: Int63, i: Int63, xs: Array<Int6
 
 // Rocq: Kingpinescape.kingpinescape_implem.kingpin_impl
 // Variant: uncurried
-pub fn kingpin_impl(n: Int63, _h: Int63, ea: Array<Int63>, eb: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+pub fn kingpin_impl(n: Int63, _h: Int63, xe: Array<(Int63, Int63)>) -> (Array<Int63>, Array<Int63>) {
   let m = n - int63!(1);
+  let xe_clone = Clone::clone(&xe);
+  let deg0 = cnt_loop_1((xe_clone, false), m, int63!(0), Array::<Int63>::make(n, int63!(0)));
+  let xe_clone_1 = Clone::clone(&xe);
+  let deg = cnt_loop_1((xe_clone_1, true), m, int63!(0), deg0);
   let tmp = Array::<Int63>::make(n, int63!(0));
-  let ea_clone = Clone::clone(&ea);
-  let deg0 = cnt_loop_1(ea_clone, m, int63!(0), tmp);
-  let eb_clone = Clone::clone(&eb);
-  let deg = cnt_loop_1(eb_clone, m, int63!(0), deg0);
-  let tmp_1 = Array::<Int63>::make(n, int63!(0));
   let deg_clone = Clone::clone(&deg);
-  let pos0 = pre_loop_1(deg_clone, n, int63!(0), int63!(0), tmp_1);
-  let tmp_2 = Array::<Int63>::make(m + m, int63!(0));
-  let ea_clone_1 = Clone::clone(&ea);
-  let tmp_3 = fill_loop_1(ea_clone_1, int63!(0), m, int63!(0), pos0, tmp_2);
+  let pos0 = pre_loop_1(deg_clone, n, int63!(0), int63!(0), tmp);
+  let xe_clone_2 = Clone::clone(&xe);
+  let tmp_1 = (xe_clone_2, false);
+  let tmp_2 = m + m;
+  let tmp_3 = fill_loop_1(tmp_1, int63!(0), m, int63!(0), pos0, Array::<Int63>::make(tmp_2, int63!(0)));
   match tmp_3 {
-    (v102, v104) => {
-      let eb_clone_1 = Clone::clone(&eb);
-      let tmp_4 = fill_loop_1(eb_clone_1, m, m, int63!(0), v102, v104);
+    (v125, v127) => {
+      let xe_clone_3 = Clone::clone(&xe);
+      let tmp_4 = fill_loop_1((xe_clone_3, true), m, m, int63!(0), v125, v127);
       match &tmp_4 {
         (adj, pos) => {
           let deg_clone_1 = Clone::clone(&deg);
@@ -296,14 +324,14 @@ pub fn kingpin_impl(n: Int63, _h: Int63, ea: Array<Int63>, eb: Array<Int63>) -> 
           let pos_clone = Clone::clone(pos);
           let adj_clone = Clone::clone(adj);
           std::mem::drop(tmp_4);
-          let tmp_9 = dfs_loop_1(ea, eb, pos_clone, deg, adj_clone, n, m, tmp_5, mark, stk, tmp_6, tmp_7, tmp_8);
+          let tmp_9 = dfs_loop_1(xe, pos_clone, deg, adj_clone, n, m, tmp_5, mark, stk, tmp_6, tmp_7, tmp_8);
           match tmp_9 {
-            (v214, v216) => {
-              let a_1 = v216 >> int63!(1);
-              let c = v216 - a_1;
+            (v243, v245) => {
+              let a_1 = v245 >> int63!(1);
+              let c = v245 - a_1;
               let tmp_10 = Array::<Int63>::make(c, int63!(0));
               let tmp_11 = Array::<Int63>::make(c, int63!(0));
-              out_loop_1(v214, a_1, c, int63!(0), tmp_10, tmp_11)
+              out_loop_1(v243, a_1, c, int63!(0), tmp_10, tmp_11)
             },
           }
         },

@@ -75,23 +75,19 @@ Definition len {A} (l : list A) : N :=
 Fixpoint term (seed multiplier modulus : N) (i : nat) : N :=
   match i with
   | O => seed
-  | S k => (term seed multiplier modulus k *
-    multiplier + seed)
-            mod modulus
+  | S k => (term seed multiplier modulus k * multiplier + seed) mod modulus
   end.
 
 (** The first [sequence_length] generated entries, beginning with [seed]. *)
 Definition sequence
   (sequence_length seed multiplier modulus : N) : list N :=
-  map (term seed multiplier modulus) (seq 0 (N.to_nat
-    sequence_length)).
+  map (term seed multiplier modulus) (seq 0 (N.to_nat sequence_length)).
 
 (** [sorted_list] contains the same elements as [unsorted_list], in
     nondecreasing order and with the same multiplicities. *)
 Definition sorted_version
   (sorted_list unsorted_list : list N) : Prop :=
-  Permutation sorted_list unsorted_list /\ Sorted N.le
-    sorted_list.
+  Permutation sorted_list unsorted_list /\ Sorted N.le sorted_list.
 
 (** Continue hashing [terms] from the current hash [partial]. *)
 Fixpoint hash_from (hash_base hash_modulus : N)
@@ -111,8 +107,7 @@ Definition hash (hash_base hash_modulus : N)
 
 (** [@inside magic_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input
-  (sequence_length seed multiplier modulus hash_base
-            hash_modulus : N) : Prop := {
+  (sequence_length seed multiplier modulus hash_base hash_modulus : N) : Prop := {
   (* 1 <= N <= 10^6 *)
   vi_n : 1 <= sequence_length <= 10 ^ 6;
   (* 1 <= A, B, C <= 10^9 *)
@@ -131,8 +126,7 @@ Record valid_input
     nondecreasing order. *)
 Definition magic_spec
   (sequence_length seed multiplier modulus hash_base
-            hash_modulus : N) (output : N) : Prop
-            :=
+    hash_modulus : N) (output : N) : Prop :=
   exists sorted_terms,
     sorted_version sorted_terms
       (sequence sequence_length seed multiplier modulus) /\
@@ -158,8 +152,8 @@ Definition magic_time_spec (c1 c2 n_sequence_length steps : nat) : Prop :=
     - Input [hash_base]: Multiplier used to hash the sorted sequence.
     - Input [hash_modulus]: Modulus used for the resulting hash.
     - Output [output]: The output is the specified rolling hash of the generated sequence sorted in nondecreasing order. *)
-Program magic : uint -> uint -> uint -> uint -> uint -> uint
-  -> uint.
+Program magic : uint -> uint -> uint -> uint -> uint -> uint ->
+  uint.
 
 (** [@example magic]
     - Sample: 1
@@ -203,27 +197,21 @@ Program magic : uint -> uint -> uint -> uint -> uint -> uint
     valid represented inputs, [magic] returns a represented output
     satisfying [magic_spec]. *)
 Specification magic_correct :
-  forall (sequence_length seed multiplier modulus hash_base
-    hash_modulus : N)
-         (sequence_length_int seed_int multiplier_int
-           modulus_int
-          hash_base_int hash_modulus_int : uint),
-  valid_input sequence_length seed multiplier modulus
-    hash_base
-    hash_modulus ->
+  forall (sequence_length seed multiplier modulus hash_base hash_modulus : N)
+         (sequence_length_int seed_int multiplier_int modulus_int hash_base_int
+           hash_modulus_int : uint),
+  valid_input sequence_length seed multiplier modulus hash_base hash_modulus ->
   repr sequence_length_int sequence_length ->
-    repr seed_int seed ->
+  repr seed_int seed ->
   repr multiplier_int multiplier ->
-    repr modulus_int modulus ->
+  repr modulus_int modulus ->
   repr hash_base_int hash_base ->
-    repr hash_modulus_int hash_modulus ->
+  repr hash_modulus_int hash_modulus ->
   exists output : N,
-    repr (magic sequence_length_int seed_int multiplier_int
-      modulus_int
-            hash_base_int hash_modulus_int) output /\
-    magic_spec sequence_length seed multiplier modulus
-      hash_base
-      hash_modulus output.
+    repr (magic sequence_length_int seed_int multiplier_int modulus_int
+      hash_base_int hash_modulus_int) output /\
+    magic_spec sequence_length seed multiplier modulus hash_base hash_modulus
+      output.
 
 (** ** Complexity *)
 
@@ -234,14 +222,10 @@ Complexity magic_cost for magic.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) + c2 steps of the cost model on a valid input, n the length of the sequence (the generation, a radix sort of a fixed number of counting passes over 2^16 buckets, the hash fold), for two constants
     quantified before the inputs, on every valid input. [@requirement magic_time_spec] *)
 Specification magic_time : exists c1 c2 : nat,
-  forall (sequence_length seed multiplier modulus hash_base
-  hash_modulus : N)
-  (sequence_length_int seed_int multiplier_int
-  modulus_int
-  hash_base_int hash_modulus_int : uint),
-  valid_input sequence_length seed multiplier modulus
-  hash_base
-  hash_modulus ->
+  forall (sequence_length seed multiplier modulus hash_base hash_modulus : N)
+         (sequence_length_int seed_int multiplier_int modulus_int hash_base_int
+           hash_modulus_int : uint),
+  valid_input sequence_length seed multiplier modulus hash_base hash_modulus ->
   repr sequence_length_int sequence_length ->
   repr seed_int seed ->
   repr multiplier_int multiplier ->

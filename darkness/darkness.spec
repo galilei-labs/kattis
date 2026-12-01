@@ -105,12 +105,13 @@ Fixpoint qsum (term : N -> Q) (term_count : nat) : Q :=
     one directly above this cell, contributes its strength divided by the squared
     distance to the cell centre. *)
 Definition light (ceiling_height : N) club (i j : N) : Q :=
-  qsum (fun i' => qsum (fun j' =>
-    inject_Z (Z.of_N (strength club i' j')) /
-    inject_Z ((Z.of_N i - Z.of_N i') ^ 2 +
-      (Z.of_N j - Z.of_N j') ^ 2
-              + Z.of_N ceiling_height ^ 2))%Q
-    (N.to_nat (cols club))) (N.to_nat (rows club)).
+  qsum (fun i' =>
+    qsum (fun j' =>
+      inject_Z (Z.of_N (strength club i' j')) /
+      inject_Z ((Z.of_N i - Z.of_N i') ^ 2 + (Z.of_N j - Z.of_N j') ^ 2
+        + Z.of_N ceiling_height ^ 2))%Q
+      (N.to_nat (cols club)))
+    (N.to_nat (rows club)).
 
 (** Cell [(i, j)] has light level at least [min_light]. *)
 Definition lit (min_light ceiling_height : N) club
@@ -124,8 +125,7 @@ Definition lit (min_light ceiling_height : N) club
     Coordinates are zero-based, with rows increasing downward. Fence values
     outside the internal cell boundaries are never read. *)
 Definition step (h_fences v_fences : N -> N -> bool) club
-  (cell cell' : N * N)
-    : Prop :=
+  (cell cell' : N * N) : Prop :=
   let '(i, j) := cell in let '(i', j') := cell' in
   in_grid club i j /\ in_grid club i' j' /\
   ((i' = i /\ j' = j + 1 /\ h_fences i j = false) \/
@@ -136,8 +136,7 @@ Definition step (h_fences v_fences : N -> N -> bool) club
 (** No unfenced walk leads from a dark cell to a border
     cell. *)
 Definition fences_out_dark
-  (min_light ceiling_height : N) club
-    h_fences v_fences : Prop :=
+  (min_light ceiling_height : N) club h_fences v_fences : Prop :=
   forall i j i' j', in_grid club i j ->
   lit min_light ceiling_height club i j = false ->
   on_border club i' j' ->
@@ -147,9 +146,8 @@ Definition fences_out_dark
 (** The cost of fencing the shared boundary between the two cells. *)
 Definition price (min_light ceiling_height : N) club
   (i j i' j' : N) : N :=
-  if lit min_light ceiling_height club i j &&
-     lit min_light ceiling_height club i' j' then 43 else
-       11.
+  if lit min_light ceiling_height club i j && lit min_light ceiling_height club
+    i' j' then 43 else 11.
 
 (** The sum of [term] over indices from zero through [term_count - 1], computed in
     [N]. *)
@@ -162,22 +160,19 @@ Fixpoint nsum (term : N -> N) (term_count : nat) : N :=
 
 (** The price of all the sections a fencing builds. *)
 Definition cost (min_light ceiling_height : N) club
-    (h_fences v_fences : N -> N -> bool) : N :=
+  (h_fences v_fences : N -> N -> bool) : N :=
   nsum (fun i => nsum (fun j =>
-     if h_fences i j then price min_light ceiling_height
-       club i j i (j + 1)
+     if h_fences i j then price min_light ceiling_height club i j i (j + 1)
      else 0)
      (N.to_nat (cols club - 1))) (N.to_nat (rows club)) +
   nsum (fun i => nsum (fun j =>
-     if v_fences i j then price min_light ceiling_height
-       club i j (i + 1) j
+     if v_fences i j then price min_light ceiling_height club i j (i + 1) j
      else 0)
      (N.to_nat (cols club))) (N.to_nat (rows club - 1)).
 
 (** [@inside darkness_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (min_light ceiling_height : N)
-  (club : list (list N))
-    : Prop := {
+  (club : list (list N)) : Prop := {
   (* an integer B
     (0 < B <= 9), the minimum required light level *)
   vi_b : 0 < min_light <= 9;
@@ -202,17 +197,13 @@ Record valid_input (min_light ceiling_height : N)
     The output is the minimum total barrier cost separating every insufficiently lit
     cell from the grid boundary. *)
 Definition darkness_spec (min_light ceiling_height : N) club
-    (output : N) : Prop :=
+  (output : N) : Prop :=
   (exists h_fences v_fences,
-     fences_out_dark min_light ceiling_height club h_fences
-       v_fences /\
-     cost min_light ceiling_height club h_fences v_fences =
-       output) /\
+     fences_out_dark min_light ceiling_height club h_fences v_fences /\
+     cost min_light ceiling_height club h_fences v_fences = output) /\
   (forall h_fences v_fences,
-     fences_out_dark min_light ceiling_height club h_fences
-       v_fences ->
-     output <= cost min_light ceiling_height club h_fences
-       v_fences).
+     fences_out_dark min_light ceiling_height club h_fences v_fences ->
+     output <= cost min_light ceiling_height club h_fences v_fences).
 
 (** ** Interface *)
 
@@ -224,8 +215,8 @@ Definition darkness_spec (min_light ceiling_height : N) club
     - Input [ceiling_height]: Height of the light sources above the grid.
     - Input [club]: Bulb strengths as integers from zero through nine, one grid row per array entry; a bulb is directly above each cell. The Kattis text input encodes these integers as digit characters.
     - Output [output]: The output is the minimum total barrier cost separating every insufficiently lit cell from the grid boundary. *)
-Program darkness : uint -> uint -> array (array uint)
-  -> uint.
+Program darkness : uint -> uint -> array (array uint) ->
+  uint.
 
 (** [@example darkness]
     - Sample: 1
@@ -242,17 +233,14 @@ Program darkness : uint -> uint -> array (array uint)
     returns a represented output satisfying
     [darkness_spec]. *)
 Specification darkness_correct :
-  forall (min_light ceiling_height : N) (club : list
-    (list N))
-         (min_light_int ceiling_height_int : uint)
-         (club_arr : array (array uint)),
+  forall (min_light ceiling_height : N) (club : list (list N))
+         (min_light_int ceiling_height_int : uint) (club_arr : array (array uint)),
   valid_input min_light ceiling_height club ->
-  repr min_light_int min_light
-    -> repr ceiling_height_int ceiling_height ->
+  repr min_light_int min_light ->
+  repr ceiling_height_int ceiling_height ->
   repr club_arr club ->
   exists output : N,
-    repr (darkness min_light_int ceiling_height_int
-      club_arr) output /\
+    repr (darkness min_light_int ceiling_height_int club_arr) output /\
     darkness_spec min_light ceiling_height club output.
 
 (** [@hide] The kernel primitives (int, array, float,

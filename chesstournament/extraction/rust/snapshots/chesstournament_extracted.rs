@@ -13,7 +13,23 @@ pub enum sumbool {
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
+pub enum match_result<A: 'static> {
+  Win(A, A),
+  Draw(A, A),
+}
+
+impl<A: Clone + 'static> Clone for match_result<A> {
+  fn clone(&self) -> Self {
+    match self {
+      match_result::Win(__field0, __field1) => match_result::Win(Clone::clone(__field0), Clone::clone(__field1)),
+      match_result::Draw(__field0, __field1) => match_result::Draw(Clone::clone(__field0), Clone::clone(__field1)),
+    }
+  }
+}
+
 pub type uint = Int63;
+
+pub type match_array = Array<match_result<Int63>>;
 
 // Rocq: Chesstournament.chesstournament_implem.bdec
 pub fn bdec(b_1: bool) -> sumbool {
@@ -48,6 +64,22 @@ pub fn iota_loop(n: Int63, x: Int63, p: Array<Int63>, _H: ()) -> Array<Int63> {
 pub fn iota(n: Int63) -> Array<Int63> {
   let tmp = Array::<Int63>::make(n, int63!(0));
   iota_loop_1(n, int63!(0), tmp)
+}
+
+// Rocq: Chesstournament.chesstournament_implem.is_win
+pub fn is_win<A: 'static>(game: match_result<A>) -> bool {
+  match game {
+    match_result::Win(v2, v4) => {
+      std::mem::drop(v2);
+      std::mem::drop(v4);
+      true
+    },
+    match_result::Draw(v10, v12) => {
+      std::mem::drop(v10);
+      std::mem::drop(v12);
+      false
+    },
+  }
 }
 
 // Rocq: Corelib.Init.Datatypes.fst
@@ -119,34 +151,64 @@ pub fn unite(p: Array<Int63>, rk: Array<Int63>, k: Int63, l: Int63) -> (Array<In
   union(fst::<Array<Int63>, Int63>(f2_clone), rk, snd::<Array<Int63>, Int63>(f1), snd::<Array<Int63>, Int63>(f2))
 }
 
+// Rocq: Chesstournament.chesstournament_implem.first_player
+pub fn first_player<A: Clone + 'static>(game: match_result<A>) -> A {
+  match game {
+    match_result::Win(v2, v4) => {
+      std::mem::drop(v4);
+      v2
+    },
+    match_result::Draw(v8, v10) => {
+      std::mem::drop(v10);
+      v8
+    },
+  }
+}
+
+// Rocq: Chesstournament.chesstournament_implem.second_player
+pub fn second_player<A: Clone + 'static>(game: match_result<A>) -> A {
+  match game {
+    match_result::Win(v2, v4) => {
+      std::mem::drop(v2);
+      v4
+    },
+    match_result::Draw(v8, v10) => {
+      std::mem::drop(v8);
+      v10
+    },
+  }
+}
+
 // Rocq: Chesstournament.chesstournament_implem.uf_loop
 // Variant: uncurried
-pub fn uf_loop_1(ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>, m: Int63, j: Int63, p: Array<Int63>, rk: Array<Int63>) -> Array<Int63> {
-  uf_loop(ks, wins, ls, m, j, p, rk, (), ())
+pub fn uf_loop_1(rows: Array<match_result<Int63>>, m: Int63, j: Int63, p: Array<Int63>, rk: Array<Int63>) -> Array<Int63> {
+  uf_loop(rows, m, j, p, rk, (), ())
 }
 
 // Rocq: Chesstournament.chesstournament_implem.uf_loop (local: uf_loop)
 // Variant: uncurried, lifted
-pub fn uf_loop(ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>, m: Int63, j: Int63, p: Array<Int63>, rk: Array<Int63>, _Hp: (), _H: ()) -> Array<Int63> {
+pub fn uf_loop(rows: Array<match_result<Int63>>, m: Int63, j: Int63, p: Array<Int63>, rk: Array<Int63>, _Hp: (), _H: ()) -> Array<Int63> {
   let tmp = j < m;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = wins.get_cloned(j);
-      if tmp_1 {
-        uf_loop(ks, wins, ls, m, j + int63!(1), p, rk, (), ())
+      let rows_ref = &rows;
+      let tmp_1 = rows_ref.get_cloned(j);
+      if is_win::<Int63>(tmp_1) {
+        uf_loop(rows, m, j + int63!(1), p, rk, (), ())
       } else {
-        let tmp_2 = ks.get_cloned(j);
-        let tmp_3 = ls.get_cloned(j);
-        let u = unite(p, rk, tmp_2, tmp_3);
-        let tmp_4 = j + int63!(1);
+        let rows_ref_1 = &rows;
+        let tmp_2 = rows_ref_1.get_cloned(j);
+        let tmp_3 = first_player::<Int63>(tmp_2);
+        let rows_ref_2 = &rows;
+        let tmp_4 = rows_ref_2.get_cloned(j);
+        let u = unite(p, rk, tmp_3, second_player::<Int63>(tmp_4));
+        let tmp_5 = j + int63!(1);
         let u_clone = Clone::clone(&u);
-        uf_loop(ks, wins, ls, m, tmp_4, fst::<Array<Int63>, Array<Int63>>(u_clone), snd::<Array<Int63>, Array<Int63>>(u), (), ())
+        uf_loop(rows, m, tmp_5, fst::<Array<Int63>, Array<Int63>>(u_clone), snd::<Array<Int63>, Array<Int63>>(u), (), ())
       }
     },
     sumbool::right => {
-      std::mem::drop(ks);
-      std::mem::drop(wins);
-      std::mem::drop(ls);
+      std::mem::drop(rows);
       std::mem::drop(rk);
       p
     },
@@ -179,36 +241,37 @@ pub fn rep_loop(n: Int63, x: Int63, p: Array<Int63>, rep: Array<Int63>, _Hp: (),
 
 // Rocq: Chesstournament.chesstournament_implem.deg_loop
 // Variant: uncurried
-pub fn deg_loop_1(rep: Array<Int63>, ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>, m: Int63, j: Int63, od: Array<Int63>, id: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
-  deg_loop(rep, ks, wins, ls, m, j, od, id, ())
+pub fn deg_loop_1(rep: Array<Int63>, rows: Array<match_result<Int63>>, m: Int63, j: Int63, od: Array<Int63>, id: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+  deg_loop(rep, rows, m, j, od, id, ())
 }
 
 // Rocq: Chesstournament.chesstournament_implem.deg_loop (local: deg_loop)
 // Variant: uncurried, lifted
-pub fn deg_loop(rep: Array<Int63>, ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>, m: Int63, j: Int63, od: Array<Int63>, id: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn deg_loop(rep: Array<Int63>, rows: Array<match_result<Int63>>, m: Int63, j: Int63, od: Array<Int63>, id: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = j < m;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = wins.get_cloned(j);
-      if tmp_1 {
-        let tmp_2 = ks.get_cloned(j);
-        let a_1 = rep.get_cloned(tmp_2);
-        let tmp_3 = ls.get_cloned(j);
-        let b_1 = rep.get_cloned(tmp_3);
+      let rows_ref = &rows;
+      let tmp_1 = rows_ref.get_cloned(j);
+      if is_win::<Int63>(tmp_1) {
+        let rows_ref_1 = &rows;
+        let tmp_2 = rows_ref_1.get_cloned(j);
+        let a_1 = rep.get_cloned(first_player::<Int63>(tmp_2));
+        let rows_ref_2 = &rows;
+        let tmp_3 = rows_ref_2.get_cloned(j);
+        let b_1 = rep.get_cloned(second_player::<Int63>(tmp_3));
         let tmp_4 = j + int63!(1);
         let tmp_5 = od.get_cloned(a_1);
         let tmp_6 = od.set(a_1, tmp_5 + int63!(1));
         let tmp_7 = id.get_cloned(b_1);
-        deg_loop(rep, ks, wins, ls, m, tmp_4, tmp_6, id.set(b_1, tmp_7 + int63!(1)), ())
+        deg_loop(rep, rows, m, tmp_4, tmp_6, id.set(b_1, tmp_7 + int63!(1)), ())
       } else {
-        deg_loop(rep, ks, wins, ls, m, j + int63!(1), od, id, ())
+        deg_loop(rep, rows, m, j + int63!(1), od, id, ())
       }
     },
     sumbool::right => {
       std::mem::drop(rep);
-      std::mem::drop(ks);
-      std::mem::drop(wins);
-      std::mem::drop(ls);
+      std::mem::drop(rows);
       (od, id)
     },
   }
@@ -241,35 +304,36 @@ pub fn pre_loop(od: Array<Int63>, n: Int63, u: Int63, s: Int63, st: Array<Int63>
 
 // Rocq: Chesstournament.chesstournament_implem.fill_loop
 // Variant: uncurried
-pub fn fill_loop_1(rep: Array<Int63>, ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>, m: Int63, j: Int63, pos: Array<Int63>, adj: Array<Int63>) -> Array<Int63> {
-  fill_loop(rep, ks, wins, ls, m, j, pos, adj, ())
+pub fn fill_loop_1(rep: Array<Int63>, rows: Array<match_result<Int63>>, m: Int63, j: Int63, pos: Array<Int63>, adj: Array<Int63>) -> Array<Int63> {
+  fill_loop(rep, rows, m, j, pos, adj, ())
 }
 
 // Rocq: Chesstournament.chesstournament_implem.fill_loop (local: fill_loop)
 // Variant: uncurried, lifted
-pub fn fill_loop(rep: Array<Int63>, ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>, m: Int63, j: Int63, pos: Array<Int63>, adj: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn fill_loop(rep: Array<Int63>, rows: Array<match_result<Int63>>, m: Int63, j: Int63, pos: Array<Int63>, adj: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = j < m;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = wins.get_cloned(j);
-      if tmp_1 {
-        let tmp_2 = ks.get_cloned(j);
-        let a_1 = rep.get_cloned(tmp_2);
+      let rows_ref = &rows;
+      let tmp_1 = rows_ref.get_cloned(j);
+      if is_win::<Int63>(tmp_1) {
+        let rows_ref_1 = &rows;
+        let tmp_2 = rows_ref_1.get_cloned(j);
+        let a_1 = rep.get_cloned(first_player::<Int63>(tmp_2));
         let pa = pos.get_cloned(a_1);
         let tmp_3 = j + int63!(1);
         let tmp_4 = pos.set(a_1, pa + int63!(1));
-        let tmp_5 = ls.get_cloned(j);
-        let tmp_6 = rep.get_cloned(tmp_5);
-        fill_loop(rep, ks, wins, ls, m, tmp_3, tmp_4, adj.set(pa, tmp_6), ())
+        let rows_ref_2 = &rows;
+        let tmp_5 = rows_ref_2.get_cloned(j);
+        let tmp_6 = rep.get_cloned(second_player::<Int63>(tmp_5));
+        fill_loop(rep, rows, m, tmp_3, tmp_4, adj.set(pa, tmp_6), ())
       } else {
-        fill_loop(rep, ks, wins, ls, m, j + int63!(1), pos, adj, ())
+        fill_loop(rep, rows, m, j + int63!(1), pos, adj, ())
       }
     },
     sumbool::right => {
       std::mem::drop(rep);
-      std::mem::drop(ks);
-      std::mem::drop(wins);
-      std::mem::drop(ls);
+      std::mem::drop(rows);
       std::mem::drop(pos);
       adj
     },
@@ -365,23 +429,19 @@ pub fn kahn(adj: Array<Int63>, st: Array<Int63>, h: Int63, d: Array<Int63>, q: A
 
 // Rocq: Chesstournament.chesstournament_implem.chess_impl
 // Variant: uncurried
-pub fn chess_impl(n: Int63, ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63>) -> bool {
-  let m = ks.length();
+pub fn chess_impl(n: Int63, rows: Array<match_result<Int63>>) -> bool {
+  let m = rows.length();
   let p0 = iota(n);
   let tmp = Array::<Int63>::make(n, int63!(0));
-  let ks_clone = Clone::clone(&ks);
-  let wins_clone = Clone::clone(&wins);
-  let ls_clone = Clone::clone(&ls);
-  let p1 = uf_loop_1(ks_clone, wins_clone, ls_clone, m, int63!(0), p0, tmp);
+  let rows_clone = Clone::clone(&rows);
+  let p1 = uf_loop_1(rows_clone, m, int63!(0), p0, tmp);
   let tmp_1 = Array::<Int63>::make(n, int63!(0));
   let rep = rep_loop_1(n, int63!(0), p1, tmp_1);
   let tmp_2 = Array::<Int63>::make(n, int63!(0));
   let tmp_3 = Array::<Int63>::make(n, int63!(0));
   let rep_clone = Clone::clone(&rep);
-  let ks_clone_1 = Clone::clone(&ks);
-  let wins_clone_1 = Clone::clone(&wins);
-  let ls_clone_1 = Clone::clone(&ls);
-  let dg = deg_loop_1(rep_clone, ks_clone_1, wins_clone_1, ls_clone_1, m, int63!(0), tmp_2, tmp_3);
+  let rows_clone_1 = Clone::clone(&rows);
+  let dg = deg_loop_1(rep_clone, rows_clone_1, m, int63!(0), tmp_2, tmp_3);
   let dg_clone = Clone::clone(&dg);
   let tmp_4 = fst::<Array<Int63>, Array<Int63>>(dg_clone);
   let tmp_5 = Array::<Int63>::make(n + int63!(1), int63!(0));
@@ -390,7 +450,7 @@ pub fn chess_impl(n: Int63, ks: Array<Int63>, wins: Array<bool>, ls: Array<Int63
   let sp_clone = Clone::clone(&sp);
   let tmp_7 = snd::<Array<Int63>, Array<Int63>>(sp_clone);
   let tmp_8 = Array::<Int63>::make(m, int63!(0));
-  let adj = fill_loop_1(rep, ks, wins, ls, m, int63!(0), tmp_7, tmp_8);
+  let adj = fill_loop_1(rep, rows, m, int63!(0), tmp_7, tmp_8);
   let dg_clone_1 = Clone::clone(&dg);
   let tmp_9 = snd::<Array<Int63>, Array<Int63>>(dg_clone_1);
   let tmp_10 = Array::<Int63>::make(n, int63!(0));

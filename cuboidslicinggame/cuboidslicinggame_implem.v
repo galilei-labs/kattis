@@ -526,15 +526,22 @@ Definition table (D L : int) : array int * array int :=
 Elpi complexity table.
 #[global] Arguments table_cost : simpl never.
 
-Definition winner_impl (s : player) (xs ys zs : array uint) : player :=
-  let n := PArray.length xs in
-  let M := for_ (fun i m => imax m (imax xs.[i] (imax ys.[i] zs.[i]))) 0 n 0 in
+Definition max_side_step (a : array (uint * uint * uint)) (i m : int) : int :=
+  let c := a.[i] in imax m (imax (fst (fst c)) (imax (snd (fst c)) (snd c))).
+Definition xor_side_step (a : array (uint * uint * uint)) (T : array int) (D i acc : int) : int :=
+  let c := a.[i] in acc lxor look T D (fst (fst c)) (snd (fst c)) (snd c).
+Definition winner_impl (s : player) (a : array (uint * uint * uint)) : player :=
+  let n := PArray.length a in
+  let M := for_ (max_side_step a) 0 n 0 in
   let D := M + 1 in
   let L := D * D * D in
   let T := fst (table D L) in
-  let gx := for_ (fun i acc => acc lxor look T D xs.[i] ys.[i] zs.[i]) 0 n 0 in
+  let gx := for_ (xor_side_step a T D) 0 n 0 in
   if gx =? 0 then opponent s else s.
 Elpi complexity fst.
+Elpi complexity snd.
+Elpi complexity max_side_step.
+Elpi complexity xor_side_step.
 Elpi complexity opponent.
 Elpi complexity winner_impl.
 #[global] Arguments winner_impl_cost : simpl never.
@@ -1267,20 +1274,22 @@ End Table.
 (* The input and the final fold                                       *)
 (* ------------------------------------------------------------------ *)
 
-Lemma repr_nth : forall (a : array uint) (xs : list N), repr a xs ->
-  forall j : int, ((φ j) < Z.of_nat (List.length xs))%Z ->
-  nth_error xs (Z.to_nat (φ j)) = Some (toN (a.[j])).
+Lemma repr_nth : forall (a : array (uint * uint * uint)) (cs : position), repr a cs ->
+  forall j : int, ((φ j) < Z.of_nat (List.length cs))%Z ->
+  nth_error cs (Z.to_nat (φ j)) =
+    Some (toN (fst (fst a.[j])), toN (snd (fst a.[j])), toN (snd a.[j])).
 Proof.
-  intros a xs [Hl Hc] j Hj.
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as (v & Hv & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded j); lia).
-  rewrite of_to_Z in Hr. rewrite Hv. f_equal. symmetry. exact Hr.
+  intros a cs [Hl Hc] j Hj.
+  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as ([[x y] z] & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by (pose proof (to_Z_bounded j); lia).
+  destruct R as [[X Y] Z]. change (toN (fst (fst a.[j])) = x) in X.
+  change (toN (snd (fst a.[j])) = y) in Y. change (toN (snd a.[j]) = z) in Z.
+  now rewrite E, X, Y, Z.
 Qed.
 
-Lemma repr_len : forall (a : array uint) (xs : list N), repr a xs ->
-  (φ (PArray.length a)) = Z.of_nat (List.length xs).
-Proof. intros a xs [Hl _]. symmetry. exact Hl. Qed.
+Lemma repr_len : forall (a : array (uint * uint * uint)) (cs : position), repr a cs ->
+  (φ (PArray.length a)) = Z.of_nat (List.length cs).
+Proof. intros a cs [Hl _]. symmetry. exact Hl. Qed.
 
 Lemma Forall_nth : forall A (P : A -> Prop) l k v,
   Forall P l -> nth_error l k = Some v -> P v.
@@ -1333,54 +1342,65 @@ Proof. intros A o u v H1 H2. rewrite H1 in H2. injection H2 as ->. reflexivity. 
 Lemma opponent_neq : forall s, opponent s <> s.
 Proof. intros []; discriminate. Qed.
 
-Lemma winner_impl_correct :
-  forall (s : player) (xs ys zs : list N) (s' : player) (a b c : array uint),
-  valid_input xs ys zs -> repr s' s -> repr a xs -> repr b ys -> repr c zs ->
-  exists o : player, repr (winner_impl s' a b c) o /\ winner_spec s xs ys zs o.
+Lemma side_bounds (a : array (uint * uint * uint)) p cs (Hv : valid_input p cs) (Ha : repr a cs) j
+  (Hj : (φ j < Z.of_nat (List.length cs))%Z) :
+  (1 <= φ (fst (fst a.[j])) <= 30 /\ 1 <= φ (snd (fst a.[j])) <= 30 /\
+    1 <= φ (snd a.[j]) <= 30)%Z.
 Proof.
-  intros s xs ys zs s' a b c Hv Hs Ha Hb Hc.
+  pose proof (Forall_nth _ _ _ _ _ (vi_sides _ _ Hv) (repr_nth a cs Ha j Hj)) as H.
+  change (let x := toN (fst (fst a.[j])) in let y := toN (snd (fst a.[j])) in
+    let z := toN (snd a.[j]) in (1 <= x <= 30 /\ 1 <= y <= 30 /\ 1 <= z <= 30)%N) in H.
+  cbv zeta in H. unfold toN in H.
+  destruct H as [[? ?] [[? ?] [? ?]]].
+  pose proof (to_Z_bounded (fst (fst a.[j]))).
+  pose proof (to_Z_bounded (snd (fst a.[j]))).
+  pose proof (to_Z_bounded (snd a.[j])).
+  change (1 <= Z.to_N (φ (fst (fst a.[j]))))%N in H.
+  change (Z.to_N (φ (fst (fst a.[j]))) <= 30)%N in H0.
+  change (1 <= Z.to_N (φ (snd (fst a.[j]))))%N in H1.
+  change (Z.to_N (φ (snd (fst a.[j]))) <= 30)%N in H2.
+  change (1 <= Z.to_N (φ (snd a.[j])))%N in H3.
+  change (Z.to_N (φ (snd a.[j])) <= 30)%N in H4. lia.
+Qed.
+
+Lemma winner_impl_correct :
+  forall (s : player) (cs : position) (s' : player) (a : array (uint * uint * uint)),
+  valid_input s cs -> repr s' s -> repr a cs ->
+  exists o : player, repr (winner_impl s' a) o /\ winner_spec s cs o.
+Proof.
+  intros s cs s' a Hv Hs Ha.
   unfold repr, repr_player in Hs. subst s'.
-  destruct Hv as [Hn Hyl Hzl Fx Fy Fz]. unfold len in Hn, Hyl, Hzl.
-  pose proof (repr_len a xs Ha) as La. pose proof (repr_len b ys Hb) as Lb.
-  pose proof (repr_len c zs Hc) as Lc.
-  (* every side, read at an index of the input *)
-  assert (Side : forall j : int, ((φ j) < Z.of_nat (List.length xs))%Z ->
-     (1 <= (φ (PArray.get@{Set} a j)) <= 30 /\ 1 <= (φ (PArray.get@{Set} b j)) <= 30 /\
-      1 <= (φ (PArray.get@{Set} c j)) <= 30)%Z /\
-     nth_error (initial xs ys zs) (Z.to_nat (φ j)) =
-       Some (toN (PArray.get@{Set} a j), toN (PArray.get@{Set} b j),
-             toN (PArray.get@{Set} c j))).
-  { intros j Hj.
-    assert (E1 := repr_nth a xs Ha j ltac:(lia)).
-    assert (E2 := repr_nth b ys Hb j ltac:(lia)).
-    assert (E3 := repr_nth c zs Hc j ltac:(lia)).
-    pose proof (Forall_nth _ _ _ _ _ Fx E1). pose proof (Forall_nth _ _ _ _ _ Fy E2).
-    pose proof (Forall_nth _ _ _ _ _ Fz E3). cbv beta in *.
-    change (@PArray.get@{repr_array.u0} uint a j) with (@PArray.get@{Set} uint a j) in *.
-    change (@PArray.get@{repr_array.u0} uint b j) with (@PArray.get@{Set} uint b j) in *.
-    change (@PArray.get@{repr_array.u0} uint c j) with (@PArray.get@{Set} uint c j) in *.
-    pose proof (to_Z_bounded (a.[j])). pose proof (to_Z_bounded (b.[j])).
-    pose proof (to_Z_bounded (c.[j])).
-    split; [lia|]. unfold initial.
-    apply nth_error_combine_some; [apply nth_error_combine_some|]; assumption. }
+  pose proof (repr_len a cs Ha) as La.
+  assert (Side : forall j : int, (φ j < Z.of_nat (List.length cs))%Z ->
+    (1 <= φ (fst (fst a.[j])) <= 30 /\ 1 <= φ (snd (fst a.[j])) <= 30 /\
+       1 <= φ (snd a.[j]) <= 30)%Z /\
+    nth_error cs (Z.to_nat (φ j)) = Some (toN (fst (fst a.[j])), toN (snd (fst a.[j])), toN (snd a.[j]))).
+  { intros j Hj. split; [exact (side_bounds a _ cs Hv Ha j Hj)|exact (repr_nth a cs Ha j Hj)]. }
   unfold winner_impl.
   set (n := PArray.length a).
-  assert (Hna : (φ n) = Z.of_nat (List.length xs)) by exact La.
-  set (Mx := for_ (fun i m => imax m (imax a.[i] (imax b.[i] c.[i]))) 0 n 0).
+  assert (Hna : (φ n) = Z.of_nat (List.length cs)) by exact La.
+  pose proof (vi_n _ _ Hv) as Hcount. unfold len in Hcount.
+  set (Mx := for_ (max_side_step a) 0 n 0).
   assert (HM : (0 <= (φ Mx) <= 30)%Z /\ forall j, ((φ j) < (φ n))%Z ->
-     ((φ (PArray.get@{Set} a j)) <= (φ Mx) /\ (φ (PArray.get@{Set} b j)) <= (φ Mx) /\
-      (φ (PArray.get@{Set} c j)) <= (φ Mx))%Z).
+     ((φ (fst (fst a.[j]))) <= (φ Mx) /\ (φ (snd (fst a.[j]))) <= (φ Mx) /\
+      (φ (snd a.[j])) <= (φ Mx))%Z).
   { unfold Mx.
     apply (for_spec _ _ 0 n (fun i mm => (0 <= (φ mm) <= 30)%Z /\ forall j, ((φ j) < (φ i))%Z ->
-     ((φ (PArray.get@{Set} a j)) <= (φ mm) /\ (φ (PArray.get@{Set} b j)) <= (φ mm) /\
-      (φ (PArray.get@{Set} c j)) <= (φ mm))%Z));
+     ((φ (fst (fst a.[j]))) <= (φ mm) /\ (φ (snd (fst a.[j]))) <= (φ mm) /\
+      (φ (snd a.[j])) <= (φ mm))%Z));
       change (φ 0) with 0%Z.
     - pose proof (to_Z_bounded n). lia.
     - split; [lia|]. intros j Hj. pose proof (to_Z_bounded j). lia.
     - intros i mm Hi [H1 H2].
-      destruct (Side i ltac:(lia)) as [Bi _].
+      destruct (Side i ltac:(lia)) as [(Bi & Bj & Bk) _].
       rewrite (succ_small i n) by lia.
-      rewrite !imax_spec. split; [lia|].
+      unfold max_side_step; rewrite !imax_spec.
+      set (xi := φ (fst (fst a.[i]))) in *.
+      set (yi := φ (snd (fst a.[i]))) in *.
+      set (zi := φ (snd a.[i])) in *.
+      split.
+      { split; [pose proof (Z.le_max_l (φ mm) (Z.max xi (Z.max yi zi))); lia|].
+        repeat apply Z.max_lub; lia. }
       intros j Hj. destruct (Z.eq_dec (φ j) (φ i)) as [E | E].
       + assert (j = i) by (apply to_Z_inj; exact E). subst j. lia.
       + specialize (H2 j ltac:(lia)). lia. }
@@ -1405,36 +1425,27 @@ Proof.
   { apply canon_to_full; [apply gL_sym12 | apply gL_sym23 |].
     intros x y z B1 B2 B3 B4. apply HG; try lia.
     unfold idxN. apply idx_lt; lia. }
-  assert (Hj : forall k, (k < List.length xs)%nat ->
+  assert (Hj : forall k, (k < List.length cs)%nat ->
      exists j : int, (φ j) = Z.of_nat k /\ Z.to_nat (φ j) = k /\ ((φ j) < (φ n))%Z).
   { intros k Hk. exists (of_Z (Z.of_nat k)).
     assert (E : (φ (of_Z (Z.of_nat k))) = Z.of_nat k)
       by (rewrite of_Z_spec; apply Z.mod_small; rewrite wB_val; lia).
     rewrite E. lia. }
-  assert (Hlen : List.length (initial xs ys zs) = List.length xs).
-  { unfold initial.
-    assert (C1 : forall (l : list (N * N)) (l' : list N),
-               List.length (combine l l') = Nat.min (List.length l) (List.length l'))
-      by (intros; apply length_combine).
-    assert (C2 : forall (l : list N) (l' : list N),
-               List.length (combine l l') = Nat.min (List.length l) (List.length l'))
-      by (intros; apply length_combine).
-    rewrite C1, C2. lia. }
-  assert (Hbd : bounded Mn (initial xs ys zs)).
+  assert (Hbd : bounded Mn (cs)).
   { intros x y z Hin. apply In_nth_error in Hin as (k & Hk).
-    assert (Hkl : (k < List.length xs)%nat).
-    { rewrite <- Hlen. exact (nth_error_lt _ _ _ _ Hk). }
+    assert (Hkl : (k < List.length cs)%nat).
+    { exact (nth_error_lt _ _ _ _ Hk). }
     destruct (Hj k Hkl) as (j & E1 & E2 & E3).
     destruct (Side j ltac:(lia)) as [Bs Hn'].
     rewrite E2 in Hn'. pose proof (some_inj _ _ _ _ Hk Hn') as Ex.
     injection Ex as -> -> ->.
     pose proof (HMs j E3). unfold Mn. lia. }
-  set (gx := for_ (fun i acc => acc lxor look T D a.[i] b.[i] c.[i]) 0 n 0).
-  assert (Hgx : toN gx = xorG g (initial xs ys zs)).
-  { assert (H : toN gx = xorG g (firstn (Z.to_nat (φ n)) (initial xs ys zs))).
+  set (gx := for_ (xor_side_step a T D) 0 n 0).
+  assert (Hgx : toN gx = xorG g (cs)).
+  { assert (H : toN gx = xorG g (firstn (Z.to_nat (φ n)) (cs))).
     { unfold gx.
       apply (for_spec _ _ 0 n (fun i acc =>
-               toN acc = xorG g (firstn (Z.to_nat (φ i)) (initial xs ys zs))));
+               toN acc = xorG g (firstn (Z.to_nat (φ i)) (cs))));
         change (φ 0) with 0%Z.
       - pose proof (to_Z_bounded n). lia.
       - reflexivity.
@@ -1442,11 +1453,12 @@ Proof.
         destruct (Side i ltac:(lia)) as [_ Hnth].
         rewrite (succ_small i n) by lia.
         rewrite Z2Nat.inj_add, Nat.add_1_r by lia.
+        unfold xor_side_step.
         rewrite (firstn_S_nth _ _ _ _ Hnth), xorG_app, toN_lxor, IH.
         cbn [xorG fold_right Gc]. rewrite N.lxor_0_r. unfold g. rewrite gL_toN.
         reflexivity. }
-    rewrite H. f_equal. apply firstn_all2. rewrite Hlen. lia. }
-  destruct (sprague_grundy Mn g Hg0 Hmex (initial xs ys zs) Hbd) as [HW HLs].
+    rewrite H. f_equal. apply firstn_all2. lia. }
+  destruct (sprague_grundy Mn g Hg0 Hmex (cs) Hbd) as [HW HLs].
   destruct (gx =? 0) eqn:E.
   - apply eqb_spec in E. rewrite E in Hgx. change (toN 0) with 0%N in Hgx.
     exists (opponent s). split; [reflexivity|].
@@ -1455,7 +1467,7 @@ Proof.
       intros Hw. exfalso. exact (wins_loses_excl _ Hw Hl).
     + split; [intros _; exact Hl | intros _; reflexivity].
   - apply eqb_false_spec in E.
-    assert (Hne : xorG g (initial xs ys zs) <> 0%N).
+    assert (Hne : xorG g (cs) <> 0%N).
     { rewrite <- Hgx. intro H. apply E. apply toN_inj. exact H. }
     pose proof (HW Hne) as Hw.
     exists s. split; [reflexivity|]. split.
@@ -1468,16 +1480,10 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition winner : player -> array uint -> array uint -> array uint -> player :=
-  winner_impl.
+Definition winner : player -> array (uint * uint * uint) -> player := winner_impl.
 Elpi complexity winner.
 
-Definition winner_correct :
-  forall (s : player) (xs ys zs : list N)
-         (s' : player) (a b c : array uint),
-  valid_input xs ys zs -> repr s' s -> repr a xs -> repr b ys -> repr c zs ->
-  exists o : player, repr (winner s' a b c) o /\ winner_spec s xs ys zs o
-  := winner_impl_correct.
+Definition winner_correct := winner_impl_correct.
 
 (* ================================================================== *)
 (* Part E. Cost                                                       *)
@@ -1863,17 +1869,29 @@ Proof. destruct pC; cbv; lia. Qed.
 Definition TB (DN LN : nat) : nat :=
   ((((((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300) + 50) * DN + 90) * DN + 90) * DN + 100.
 
-Lemma winner_impl_time p pC xs xsC ys ysC zs zsC MN :
-  Z.to_nat (φ (for_ (fun i m => imax m (imax xs.[i] (imax ys.[i] zs.[i]))) 0%uint63 (PArray.length xs) 0%uint63)) = MN ->
+Ltac cuboid_cost a aC i :=
+  unfold fst_cost, snd_cost;
+  let p := fresh "p" in let w := fresh "w" in
+  set (w := array_elems aC i) in *;
+  set (p := a.[i]) in *;
+  clearbody w p;
+  destruct w;
+  match goal with w : prod_cost _ uint _ uint _ _ |- _ => destruct w end;
+  cost_simpl.
+
+Lemma winner_impl_time p pC xs xsC MN :
+  Z.to_nat (φ (for_ (max_side_step xs) 0%uint63 (PArray.length xs) 0%uint63)) = MN ->
   (MN <= 30)%nat ->
-  (cost (extract (extract (extract (winner_impl_cost stepsCM p pC) xs xsC) ys ysC) zs zsC)
+  (cost (extract (winner_impl_cost stepsCM p pC) xs xsC)
     <= Z.to_nat (φ (PArray.length xs)) * 300 + TB (MN + 1) ((MN + 1) * (MN + 1) * (MN + 1)) + 300)%nat.
 Proof.
   intros HM HM30. seal_rhs. unfold winner_impl_cost. cbn.
   abs_body (fun _ : int => True) 60%nat.
-  { intros i iC s0 sC0 _. seal_rhs. cost_simpl. zero_layers. bnd. subst RHS0. lia. }
+  { intros i iC s0 sC0 _. seal_rhs. unfold max_side_step_cost.
+    cost_simpl. cuboid_cost xs xsC i. zero_layers. bnd. subst RHS0. lia. }
   abs_body (fun _ : int => True) 100%nat.
-  { intros i iC s0 sC0 _. seal_rhs. cost_simpl. zero_layers. bnd. subst RHS0. lia. }
+  { intros i iC s0 sC0 _. seal_rhs. unfold xor_side_step_cost.
+    cost_simpl. cuboid_cost xs xsC i. zero_layers. bnd. subst RHS0. lia. }
   cost_simpl. zero_layers. repeat (rewrite cost_bind; cbn beta). cost_simpl. zero_layers.
   use_for 60%nat; [ intros i iC s0 sC0 _; exact (HF i iC s0 sC0 I) | ].
   use_for 100%nat; [ intros i iC s0 sC0 _; exact (HF0 i iC s0 sC0 I) | ].
@@ -1899,79 +1917,41 @@ Proof.
   - cost_simpl. subst RHS. lia.
 Qed.
 
-Lemma fold_max (g : nat -> nat) : forall l acc,
-  (acc <= fold_left (fun acc i => Nat.max acc (g i)) l acc)%nat /\
-  (forall k, In k l -> (g k <= fold_left (fun acc i => Nat.max acc (g i)) l acc)%nat).
+Lemma largest_side_bound cs c : In c cs -> (cuboid_max_side c <= largest_side cs)%nat.
 Proof.
-  induction l as [|h l IH]; intros acc; cbn [fold_left In]; split.
-  - lia.
-  - intros k [].
-  - destruct (IH (Nat.max acc (g h))) as [H1 _]. lia.
-  - intros k [<-|Hk].
-    + destruct (IH (Nat.max acc (g h))) as [H1 _]. lia.
-    + exact (proj2 (IH _) k Hk).
+  induction cs as [|h rest IH]; cbn [In largest_side].
+  - intros [].
+  - intros [<- | H].
+    + apply Nat.le_max_l.
+    + eapply Nat.le_trans; [exact (IH H) | apply Nat.le_max_r].
 Qed.
 
-Lemma max_size_ge (t : array uint) (i : int) : (φ i < φ (PArray.length t))%Z ->
-  (Z.to_nat (φ t.[i]) <= max_size t)%nat.
+Lemma M_bound (a : array (uint * uint * uint)) (p : player) (cs : position) :
+  valid_input p cs -> repr a cs ->
+  let m := Z.to_nat (φ (for_ (max_side_step a) 0%uint63 (PArray.length a) 0%uint63)) in
+  (m <= 30 /\ m <= largest_side cs)%nat.
 Proof.
-  intros Hi. unfold max_size.
-  pose proof (to_Z_bounded i).
-  assert (Hin : In (Z.to_nat (φ i)) (seq 0 (size t))).
-  { apply in_seq. unfold size, size_array. lia. }
-  pose proof (proj2 (fold_max (fun k => size t.[Uint63.of_Z (Z.of_nat k)]) (seq 0 (size t)) 0%nat) _ Hin) as HH.
-  cbv beta in HH. rewrite Z2Nat.id, of_to_Z in HH by lia.
-  exact HH.
-Qed.
-
-Lemma max4_bound (m u v w : Z) (Su Sv Sw : nat) :
-  (0 <= m)%Z -> (Z.to_nat m <= 30)%nat -> (Z.to_nat m <= Su + Sv + Sw)%nat ->
-  (1 <= u <= 30)%Z -> (1 <= v <= 30)%Z -> (1 <= w <= 30)%Z ->
-  (Z.to_nat u <= Su)%nat -> (Z.to_nat v <= Sv)%nat -> (Z.to_nat w <= Sw)%nat ->
-  (Z.to_nat (Z.max m (Z.max u (Z.max v w))) <= 30)%nat /\ (Z.to_nat (Z.max m (Z.max u (Z.max v w))) <= Su + Sv + Sw)%nat.
-Proof. intros. split; lia. Qed.
-
-Lemma M_bound (a b c : array uint) (xs ys zs : list N) :
-  valid_input xs ys zs -> repr a xs -> repr b ys -> repr c zs ->
-  (Z.to_nat (φ (for_ (fun i m => imax m (imax a.[i] (imax b.[i] c.[i]))) 0%uint63 (PArray.length a) 0%uint63)) <= 30)%nat /\
-  (Z.to_nat (φ (for_ (fun i m => imax m (imax a.[i] (imax b.[i] c.[i]))) 0%uint63 (PArray.length a) 0%uint63))
-     <= max_size a + max_size b + max_size c)%nat.
-Proof.
-  intros Hv Ha Hb Hc.
-  destruct Hv as [Hn Hyl Hzl Fx Fy Fz]. unfold len in Hn, Hyl, Hzl.
-  pose proof (repr_len a xs Ha) as La. pose proof (repr_len b ys Hb) as Lb.
-  pose proof (repr_len c zs Hc) as Lc.
-  assert (Side : forall j : int, ((φ j) < Z.of_nat (List.length xs))%Z ->
-     (1 <= (φ (PArray.get@{Set} a j)) <= 30 /\ 1 <= (φ (PArray.get@{Set} b j)) <= 30 /\
-      1 <= (φ (PArray.get@{Set} c j)) <= 30)%Z).
-  { intros j Hj.
-    assert (E1 := repr_nth a xs Ha j ltac:(lia)).
-    assert (E2 := repr_nth b ys Hb j ltac:(lia)).
-    assert (E3 := repr_nth c zs Hc j ltac:(lia)).
-    pose proof (Forall_nth _ _ _ _ _ Fx E1). pose proof (Forall_nth _ _ _ _ _ Fy E2).
-    pose proof (Forall_nth _ _ _ _ _ Fz E3). cbv beta in *.
-    change (@PArray.get@{repr_array.u0} uint a j) with (@PArray.get@{Set} uint a j) in *.
-    change (@PArray.get@{repr_array.u0} uint b j) with (@PArray.get@{Set} uint b j) in *.
-    change (@PArray.get@{repr_array.u0} uint c j) with (@PArray.get@{Set} uint c j) in *.
-    pose proof (to_Z_bounded (a.[j])). pose proof (to_Z_bounded (b.[j])).
-    pose proof (to_Z_bounded (c.[j])). lia. }
-  assert (Mx : forall j : int, ((φ j) < Z.of_nat (List.length xs))%Z ->
-     (Z.to_nat (φ (PArray.get@{Set} a j)) <= max_size a /\ Z.to_nat (φ (PArray.get@{Set} b j)) <= max_size b /\
-      Z.to_nat (φ (PArray.get@{Set} c j)) <= max_size c)%nat).
-  { intros j Hj. split; [|split].
-    - exact (max_size_ge a j ltac:(lia)).
-    - exact (max_size_ge b j ltac:(lia)).
-    - exact (max_size_ge c j ltac:(lia)). }
-  set (S := (max_size a + max_size b + max_size c)%nat).
-  pose proof (to_Z_bounded (PArray.length a)) as Bn.
-  refine (for_spec _ _ 0 (PArray.length a) (fun i mm => Z.to_nat (φ mm) <= 30 /\ Z.to_nat (φ mm) <= S)%nat 0 _ _ _).
+  intros Hv Ha. cbv zeta. pose proof (repr_len a cs Ha) as L.
+  refine (for_spec _ _ 0 (PArray.length a)
+    (fun _ m => (Z.to_nat (φ m) <= 30 /\ Z.to_nat (φ m) <= largest_side cs)%nat) 0 _ _ _).
+  - change (φ 0) with 0%Z. pose proof (to_Z_bounded (PArray.length a)). lia.
   - change (φ 0) with 0%Z. lia.
-  - change (φ 0) with 0%Z. cbn. lia.
-  - intros i mm Hi [H1 H2]. change (φ 0) with 0%Z in Hi.
-    destruct (Side i ltac:(change (φ (PArray.length@{Set} a)) with (φ (PArray.length a)) in Hi; lia)) as (B1 & B2 & B3).
-    destruct (Mx i ltac:(change (φ (PArray.length@{Set} a)) with (φ (PArray.length a)) in Hi; lia)) as (C1 & C2 & C3).
-    rewrite !imax_spec. pose proof (to_Z_bounded mm). unfold S in *.
-    refine (max4_bound _ _ _ _ _ _ _ _ H1 H2 _ _ _ _ _ _); [lia|exact B1|exact B2|exact B3|exact C1|exact C2|exact C3].
+  - intros i mm Hi [H1 H2].
+    assert (Hi' : (φ i < Z.of_nat (List.length cs))%Z) by lia.
+    pose proof (side_bounds a _ cs Hv Ha i Hi') as B.
+    pose proof (repr_nth a cs Ha i Hi') as E. apply nth_error_In in E.
+    pose proof (largest_side_bound cs _ E) as Hmax.
+    unfold max_side_step. rewrite !imax_spec.
+    change (N.to_nat (N.max (Z.to_N (φ (fst (fst a.[i]))))
+      (N.max (Z.to_N (φ (snd (fst a.[i])))) (Z.to_N (φ (snd a.[i]))))) <= largest_side cs)%nat in Hmax.
+    rewrite !N2Nat.inj_max, !Z_N_nat in Hmax.
+    rewrite !Z2Nat.inj_max. destruct B as (Bx & By & Bz).
+    split; [ | apply Nat.max_lub; assumption].
+    apply Nat.max_lub; [exact H1|].
+    assert (step : forall z : Z, (1 <= z <= 30)%Z -> (Z.to_nat z <= 30)%nat).
+    { intros z Hz. change 30%nat with (Z.to_nat 30). apply Z2Nat.inj_le; lia. }
+    apply Nat.max_lub; [exact (step _ Bx)|].
+    apply Nat.max_lub; [exact (step _ By)|exact (step _ Bz)].
 Qed.
 
 Lemma TB_le (d : nat) : (1 <= d)%nat -> (TB d (d * d * d) <= d ^ 6 * 1670 + 100)%nat.
@@ -1990,29 +1970,21 @@ Proof.
 Qed.
 
 Theorem winner_time : exists c1 c2 : nat,
-  forall (first_player : player)
-  (x_lengths y_lengths z_lengths : list N)
-  (first_player_arg : player)
-  (x_lengths_arr y_lengths_arr z_lengths_arr : array
-  uint),
-  valid_input x_lengths y_lengths z_lengths ->
-  repr first_player_arg first_player ->
-  repr x_lengths_arr x_lengths
-  -> repr y_lengths_arr y_lengths ->
-  repr z_lengths_arr z_lengths ->
-  (cost4 winner_cost first_player_arg x_lengths_arr y_lengths_arr z_lengths_arr <= c1 * ((max_size x_lengths_arr + max_size y_lengths_arr + max_size z_lengths_arr + 1) ^ 6 + size x_lengths_arr) + c2)%nat.
+  forall (p : player) (cs : position) (p' : player) (a : array (uint * uint * uint)),
+  valid_input p cs -> repr p' p -> repr a cs ->
+  winner_time_spec c1 c2 (largest_side cs) (size a) (cost2 winner_cost p' a).
 Proof.
-  exists 2000%nat, 1000%nat.
-  intros p xs ys zs p' a b c Hv Hp Ha Hb Hc.
-  destruct (M_bound a b c xs ys zs Hv Ha Hb Hc) as [HM30 HMS].
-  seal_rhs. unfold cost4, winner_cost. cost_simpl. zero_layers.
-  set (MN := Z.to_nat (φ (for_ (fun i m => imax m (imax a.[i] (imax b.[i] c.[i]))) 0%uint63 (PArray.length a) 0%uint63))) in *.
-  refine (Nat.le_trans _ _ _ (proj1 (Nat.add_le_mono_l _ _ _) (winner_impl_time p' (witness p') a (witness a) b (witness b) c (witness c) MN eq_refl HM30)) _).
+  exists 2000%nat, 1000%nat. intros p cs p' a Hv Hp Ha.
+  destruct (M_bound a p cs Hv Ha) as [HM30 HMS].
+  unfold winner_time_spec.
+  seal_rhs. unfold cost2, winner_cost. cost_simpl. zero_layers.
+  set (MN := Z.to_nat (φ (for_ (max_side_step a) 0%uint63 (PArray.length a) 0%uint63))) in *.
+  refine (Nat.le_trans _ _ _ (proj1 (Nat.add_le_mono_l _ _ _) (winner_impl_time p' (witness p') a (witness a) MN eq_refl HM30)) _).
   pose proof (TB_le (MN + 1) ltac:(lia)) as HT.
-  pose proof (Nat.pow_le_mono_l (MN + 1) (max_size a + max_size b + max_size c + 1) 6 ltac:(lia)) as HP.
+  pose proof (Nat.pow_le_mono_l (MN + 1) (largest_side cs + 1) 6 ltac:(lia)) as HP.
   match goal with |- context [(Z.to_nat (φ ?L) * 300)%nat] => change (Z.to_nat (φ L)) with (size a) end.
   subst RHS. clearbody MN.
-  generalize dependent ((MN + 1) ^ 6)%nat. generalize dependent ((max_size a + max_size b + max_size c + 1) ^ 6)%nat.
+  generalize dependent ((MN + 1) ^ 6)%nat. generalize dependent ((largest_side cs + 1) ^ 6)%nat.
   generalize dependent (TB (MN + 1) ((MN + 1) * (MN + 1) * (MN + 1))).
   generalize dependent (size a). intros. lia.
 Qed.

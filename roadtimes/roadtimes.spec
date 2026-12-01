@@ -43,25 +43,19 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        roadtimes
-   @signature       array (array sint) -> array uint -> array uint ->
-                    array uint -> array uint -> array uint ->
-                    array (float * float)
-   @math_signature  list (list Z) -> list N -> list N -> list N -> list N ->
-                    list N -> list (R * R)
-   @summary         [roadtimes distances past_sources past_destinations
-                    past_minutes query_sources query_destinations]:
-                    distances is the n x n matrix of road lengths in km
-                    (-1: no road), delivery k went from past_sources_k to
-                    past_destinations_k in past_minutes_k minutes, query j
-                    asks about the trip query_sources_j ->
-                    query_destinations_j. Every road has an unknown real
-                    speed limit in [30, 60] km/h and every trip drives its
-                    unique minimum-distance route at those speeds. Cell j
-                    of the result is the least and the greatest possible
-                    duration in minutes of trip j over all speed limits
-                    consistent with the deliveries, each within absolute or
-                    relative error 10^-6. The harness prints
-                    query_sources_j query_destinations_j first.
+   @signature       array (array sint) -> array (observation uint) ->
+                    array (uint * uint) -> array (float * float)
+   @math_signature  list (list Z) -> list (observation N) -> list (N * N) -> list (R * R)
+   @summary         [roadtimes distances observations queries]: [distances] is
+                    the road-length matrix in kilometres ($-1$ means no road). Observations give
+                    records with a source, destination, and observed minutes;
+                    queries give [(source, destination)]. Each journey uses its unique shortest-distance
+                    route, with a fixed unknown speed between $30$ and $60$ km/h
+                    on each road.
+                    Each answer gives the least and greatest possible durations
+                    in minutes consistent with the deliveries, each within
+                    absolute or relative error $10^{-6}$. The harness prints each query's
+                    source and destination before its duration bounds.
 *)
 From Stdlib Require Import ZArith NArith List Uint63 PArray
   Floats Reals.
@@ -69,11 +63,10 @@ From StdGalilei Require Import repr.
 Import ListNotations.
 Open Scope N_scope.
 
-(* Cities are 0 .. n-1; the deliveries and the
-   queries are parallel lists, one per column of their
-   input lines. A delivery time is a uint: the statement
-   says integer, and a consistent delivery time
-   (vi_consistent) is never negative. *)
+(* Cities are numbered $0$ through $n-1$. Each delivery and query line
+   supplies one record. A delivery time is a [uint]: the statement gives
+   integer minutes, and a consistent delivery time ([vi_consistent]) is
+   never negative. *)
 
 (** ** Definitions *)
 
@@ -92,16 +85,14 @@ Definition entry (distances : list (list Z)) (i j : N) : Z
 
 (** An input road leads from [source] to [destination]. Roads are directed. *)
 Definition road (distances : list (list Z))
-  (source destination : N)
-    : Prop :=
+  (source destination : N) : Prop :=
   source < len distances /\ destination < len distances /\
   (0 < entry distances source destination)%Z.
 
 (** The number of roads: the positive values of the
     matrix. *)
 Definition road_count (distances : list (list Z)) : N :=
-  len (filter (fun value => Z.ltb 0 value) (concat
-    distances)).
+  len (filter (fun value => Z.ltb 0 value) (concat distances)).
 
 (** [route distances source destination cities] means that [cities] lists a
     directed route from [source] to [destination] in the road matrix [distances],
@@ -111,17 +102,14 @@ Inductive route (distances : list (list Z)) : N -> N -> list
 | route_here : forall source, source < len distances ->
     route distances source source [source]
 | route_step : forall source next destination cities,
-    road distances source next -> route distances next
-      destination cities ->
+    road distances source next -> route distances next destination cities ->
     route distances source destination (source :: cities).
 
 (** The total road distance along [cities], in kilometres. *)
-Fixpoint distance (distances : list (list Z)) (cities :
-  list N ) : Z :=
+Fixpoint distance (distances : list (list Z)) (cities : list N ) : Z :=
   match cities with
   | city :: (next :: _) as rest =>
-      (entry distances city next + distance distances
-        rest)%Z
+      (entry distances city next + distance distances rest)%Z
   | _ => 0%Z
   end.
 
@@ -129,18 +117,14 @@ Fixpoint distance (distances : list (list Z)) (cities :
 Definition shortest_route distances source destination
   cities : Prop :=
   route distances source destination cities /\
-  forall cities', route distances source destination cities'
-    ->
-    (distance distances cities <= distance distances
-      cities')%Z.
+  forall cities', route distances source destination cities' ->
+    (distance distances cities <= distance distances cities')%Z.
 
 (** Exactly one route has minimum total road distance between the endpoints. *)
 Definition unique_shortest_route distances source
   destination : Prop :=
-  exists cities, shortest_route distances source destination
-    cities /\
-    forall cities', shortest_route distances source
-      destination cities' ->
+  exists cities, shortest_route distances source destination cities /\
+    forall cities', shortest_route distances source destination cities' ->
       cities' = cities.
 
 (** The journey duration along [cities], in minutes, using the road speeds supplied
@@ -149,8 +133,7 @@ Fixpoint duration distances (speed : N -> N -> R)
   (cities : list N) : R :=
   match cities with
   | city :: (next :: _) as rest =>
-      (60 * IZR (entry distances city next) / speed city
-        next
+      (60 * IZR (entry distances city next) / speed city next
        + duration distances speed rest)%R
   | _ => 0%R
   end.
@@ -159,159 +142,109 @@ Fixpoint duration distances (speed : N -> N -> R)
     km/h. *)
 Definition speeds_ok distances (speed : N -> N -> R) : Prop
   :=
-  forall source destination, road distances source
-    destination ->
+  forall source destination, road distances source destination ->
     (30 <= speed source destination <= 60)%R.
 
 (** Every minimum-distance route from [source] to [destination] takes [minutes]
     minutes at the supplied road speeds. Valid inputs require the minimum-distance
     route to be unique. *)
 Definition trip_takes distances speed source destination
-  (minutes : R)
-    : Prop :=
-  forall cities, shortest_route distances source destination
-    cities ->
+  (minutes : R) : Prop :=
+  forall cities, shortest_route distances source destination cities ->
     duration distances speed cities = minutes.
 
-(** The road speeds reproduce every observed delivery duration in [past_minutes]. *)
+(** A past delivery with a source, destination, and observed
+    duration in whole minutes. *)
+Record observation (A : Type) := Observation {
+  observation_source : A;
+  observation_destination : A;
+  observed_minutes : A;
+}.
+
+(** [@hide] Constructor and projection arguments. *)
+Arguments Observation {A}.
+Arguments observation_source {A}.
+Arguments observation_destination {A}.
+Arguments observed_minutes {A}.
+
+(** [@hide] Machine observations represent each mathematical field. *)
+Instance repr_observation : Repr (observation uint) (observation N) :=
+  fun obs_int obs =>
+    repr (observation_source obs_int) (observation_source obs) /\
+    repr (observation_destination obs_int) (observation_destination obs) /\
+    repr (observed_minutes obs_int) (observed_minutes obs).
+
+(** Every observed duration must be reproduced by the same choice of speeds. *)
 Definition matches_deliveries distances
-    (past_sources past_destinations past_minutes : list N)
-      speed : Prop :=
-  forall k, k < len past_sources ->
-    trip_takes distances speed (get_list_N past_sources k)
-      (get_list_N past_destinations k)
-      (IZR (Z.of_N (get_list_N past_minutes k))).
+  (observations : list (observation N)) speed : Prop :=
+  Forall (fun obs => trip_takes distances speed
+    (observation_source obs) (observation_destination obs)
+    (IZR (Z.of_N (observed_minutes obs)))) observations.
 
-(** Some road speeds satisfying the limits and all observed deliveries give the
-    queried journey duration [minutes]. *)
-Definition possible distances past_sources past_destinations
-  past_minutes
-    source destination (minutes : R) : Prop :=
-  exists speed, speeds_ok distances speed /\
-    matches_deliveries distances past_sources
-      past_destinations
-      past_minutes speed /\
-    trip_takes distances speed source destination minutes.
+(** The queried trip from [src] to [dst] can take [minutes] under a single
+    choice of road speeds that respects the limits and fits every observation. *)
+Definition possible distances observations src dst minutes : Prop :=
+  exists speed, speeds_ok distances speed /\ matches_deliveries distances observations speed /\
+    trip_takes distances speed src dst minutes.
 
-(** [minutes] is an attainable journey duration, and no consistent choice of road
-    speeds gives a smaller duration. *)
-Definition least_possible distances past_sources
-  past_destinations
-    past_minutes source destination (minutes : R) : Prop :=
-  possible distances past_sources past_destinations
-    past_minutes
-    source destination minutes /\
-  forall minutes', possible distances past_sources
-    past_destinations
-    past_minutes source destination minutes' -> (minutes <=
-      minutes')%R.
+(** Some choice of speeds consistent with all observations attains [minutes]
+    for this trip, and no consistent choice yields a shorter duration. *)
+Definition least_possible distances observations src dst minutes : Prop :=
+  possible distances observations src dst minutes /\
+  forall other, possible distances observations src dst other -> (minutes <= other)%R.
 
-(** [minutes] is an attainable journey duration, and no consistent choice of road
-    speeds gives a larger duration. *)
-Definition greatest_possible distances past_sources
-  past_destinations
-    past_minutes source destination (minutes : R) : Prop :=
-  possible distances past_sources past_destinations
-    past_minutes
-    source destination minutes /\
-  forall minutes', possible distances past_sources
-    past_destinations
-    past_minutes source destination minutes' -> (minutes' <=
-      minutes)%R.
+(** Some choice of speeds consistent with all observations attains [minutes]
+    for this trip, and no consistent choice yields a longer duration. *)
+Definition greatest_possible distances observations src dst minutes : Prop :=
+  possible distances observations src dst minutes /\
+  forall other, possible distances observations src dst other -> (other <= minutes)%R.
 
 (** [approx] is within absolute or relative error $10^{-6}$ of [exact]. *)
 Definition close (approx exact : R) : Prop :=
   (Rabs (approx - exact) <= / 1000000 \/
    Rabs (approx - exact) <= Rabs exact / 1000000)%R.
 
-(** [@inside roadtimes_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
+(** Both city indices are in range, and the shortest route by distance is
+    unique. This fixes which roads the trip uses before speeds are considered. *)
+Definition valid_route distances src dst : Prop :=
+  src < len distances /\ dst < len distances /\ unique_shortest_route distances src dst.
+
+(** [@inside roadtimes_correct] Bounds on the network, observed deliveries, and queries. *)
 Record valid_input (distances : list (list Z))
-    (past_sources past_destinations past_minutes : list N)
-    (query_sources query_destinations : list N) : Prop := {
+  (observations : list (observation N)) (queries : list (N * N)) : Prop := {
   (* an integer n (1 <= n <= 30) indicating the number of
      cities *)
   vi_n : 1 <= len distances <= 30;
   (* n lines each containing n integers *)
-  vi_rows : Forall (fun row => len row = len distances)
-    distances;
+  vi_rows : Forall (fun row => len row = len distances) distances;
   (* the distance from any city to itself is always 0 *)
-  vi_diag : forall i, i < len distances -> entry distances i
-    i = 0%Z;
+  vi_diag : forall i, i < len distances -> entry distances i i = 0%Z;
   (* a value of -1 indicates there is no road ...; all
      other distances are positive and at most 10^3 *)
-  vi_dist : forall i j, i < len distances -> j < len
-    distances -> i <> j ->
+  vi_dist : forall i j, i < len distances -> j < len distances -> i <> j ->
     entry distances i j = (-1)%Z \/
       (1 <= entry distances i j <= 1000)%Z;
   (* there are at most 100 roads *)
   vi_roads : road_count distances <= 100;
-  (* an integer r (1 <= r <= 100) indicating the number
-     of previously executed routes; r lines each contain
-     s, d and t *)
-  vi_r : 1 <= len past_sources <= 100;
-  vi_rd : len past_destinations = len past_sources;
-  vi_rt : len past_minutes = len past_sources;
-  (* an integer q (1 <= q <= 100) indicating the number
-     of queries; q lines each contain s and d *)
-  vi_q : 1 <= len query_sources <= 100;
-  vi_qd : len query_destinations = len query_sources;
-  (* s and d are cities, numbered 0 to n-1 *)
-  vi_r_cities : forall k, k < len past_sources ->
-    get_list_N past_sources k < len distances /\
-    get_list_N past_destinations k < len distances;
-  vi_q_cities : forall k, k < len query_sources ->
-    get_list_N query_sources k < len distances /\
-    get_list_N query_destinations k < len distances;
-  (* for each of the r+q source/destination pairs in the
-     input there is a unique minimum-distance route *)
-  vi_r_unique : forall k, k < len past_sources ->
-    unique_shortest_route distances
-      (get_list_N past_sources k)
-      (get_list_N past_destinations k);
-  (* idem, for the queries *)
-  vi_q_unique : forall k, k < len query_sources ->
-    unique_shortest_route distances
-      (get_list_N query_sources k)
-      (get_list_N query_destinations k);
-  (* the deliveries were performed: trucks take the
-     minimum-distance route at each road's speed limit,
-     between 30 and 60 km/h, so some speed limits explain
-     all the delivery times *)
-  vi_consistent : exists speed, speeds_ok distances speed /\
-    matches_deliveries distances past_sources
-      past_destinations
-      past_minutes speed;
+  vi_r : 1 <= len observations <= 100;
+  vi_q : 1 <= len queries <= 100;
+  vi_observations : Forall (fun obs => valid_route distances
+    (observation_source obs) (observation_destination obs)) observations;
+  vi_queries : Forall (fun '(src, dst) => valid_route distances src dst) queries;
+  vi_consistent : exists speed, speeds_ok distances speed /\ matches_deliveries distances observations speed;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    Each output entry approximates the tight minimum and maximum travel times consistent
-    with all observations and speed constraints, within the specified tolerance. *)
-Definition roadtimes_spec
-  (distances : list (list Z))
-  (past_sources past_destinations past_minutes : list N)
-  (query_sources query_destinations : list N)
-  (output : list (R * R))
-  : Prop :=
-  len output = len query_sources /\
-  forall j, j < len query_sources ->
+(** [@requirement] Each answer approximates the tight lower and upper duration for its queried route. *)
+Definition roadtimes_spec distances observations (queries : list (N * N)) (output : list (R * R)) : Prop :=
+  len output = len queries /\
+  forall j route, nth_error queries j = Some route ->
+    let '(src, dst) := route in
+    let '(lo, hi) := nth j output (0, 0)%R in
     exists least greatest,
-      least_possible distances past_sources
-        past_destinations past_minutes
-        (get_list_N query_sources j) (get_list_N
-          query_destinations j)
-        least /\
-      greatest_possible distances past_sources
-        past_destinations
-        past_minutes
-        (get_list_N query_sources j) (get_list_N
-          query_destinations j)
-        greatest /\
-      close (fst (nth (N.to_nat j) output (0, 0)%R)) least
-        /\
-      close (snd (nth (N.to_nat j) output (0, 0)%R))
-        greatest.
+      least_possible distances observations src dst least /\
+      greatest_possible distances observations src dst greatest /\ close lo least /\ close hi greatest.
 
 (** ** Interface *)
 
@@ -320,25 +253,17 @@ Definition roadtimes_spec
     shortest-distance route, and each road has a fixed unknown speed between 30 and 60 km/h
     consistent with the observations.
     - Input [distances]: Square matrix with zero-based source rows and destination columns. Positive entries are directed road lengths in kilometres; -1 denotes no road and diagonal entries are zero.
-    - Input [past_sources]: Zero-based starting city of each observed journey.
-    - Input [past_destinations]: Zero-based destination city of each observed journey.
-    - Input [past_minutes]: Recorded duration of each journey, in minutes.
-    - Input [query_sources]: Zero-based starting city of each queried journey.
-    - Input [query_destinations]: Zero-based destination city of each queried journey.
-    - Output [output]: A pair (minimum, maximum) of travel times in minutes per query, in query order, approximating the tight bounds consistent with all observations within the specified tolerance. *)
-Program roadtimes : array (array sint) -> array uint ->
-  array uint ->
-  array uint -> array uint -> array uint -> array (float *
-    float).
+    - Input [observations]: Delivery records with source and destination cities (zero-based), and observed minutes.
+    - Input [queries]: [(source, destination)] pairs with zero-based cities.
+    - Output [output]: A pair [(minimum, maximum)] of travel times in minutes per query, in query order, approximating the tight bounds consistent with all observations within the specified tolerance. *)
+Program roadtimes : array (array sint) -> array (observation uint) ->
+  array (uint * uint) -> array (float * float).
 
 (** [@example roadtimes]
     - Sample: 1
     - Input [distances]: [[0; 50; -1]; [55; 0; 40]; [-1; 40; 0]]%Z
-    - Input [past_sources]: [0]
-    - Input [past_destinations]: [2]
-    - Input [past_minutes]: [120]
-    - Input [query_sources]: [0; 1; 1]
-    - Input [query_destinations]: [1; 2; 0]
+    - Input [observations]: [Observation 0 2 120]%N
+    - Input [queries]: [(0,1); (1,2); (1,0)]%N
     - Output [output]: [(50, 80); (40, 70); (55, 110)]%R
 *)
 
@@ -349,33 +274,17 @@ Program roadtimes : array (array sint) -> array uint ->
     returns a represented [output] satisfying
     [roadtimes_spec]. *)
 Specification roadtimes_correct :
-  forall (distances : list (list Z))
-         (past_sources past_destinations past_minutes :
-           list N )
-         (query_sources query_destinations : list N)
-         (distances_arr : array (array sint))
-         (past_sources_arr past_destinations_arr
-           past_minutes_arr : array uint )
-         (query_sources_arr query_destinations_arr :
-           array uint ),
-    valid_input distances past_sources past_destinations
-      past_minutes
-      query_sources query_destinations ->
-    repr distances_arr distances ->
-    repr past_sources_arr past_sources ->
-    repr past_destinations_arr past_destinations ->
-    repr past_minutes_arr past_minutes ->
-    repr query_sources_arr query_sources ->
-    repr query_destinations_arr query_destinations ->
-    exists output : list (R * R),
-      repr (roadtimes distances_arr past_sources_arr
-        past_destinations_arr
-              past_minutes_arr query_sources_arr
-            query_destinations_arr)
-        output /\
-      roadtimes_spec distances past_sources
-        past_destinations past_minutes
-        query_sources query_destinations output.
+  forall (distances : list (list Z)) (observations : list (observation N))
+         (queries : list (N * N)) (distances_arr : array (array sint))
+         (observations_arr : array (observation uint))
+         (queries_arr : array (uint * uint)),
+  valid_input distances observations queries ->
+  repr distances_arr distances ->
+  repr observations_arr observations ->
+  repr queries_arr queries ->
+  exists output : list (R * R),
+    repr (roadtimes distances_arr observations_arr queries_arr) output /\
+    roadtimes_spec distances observations queries output.
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

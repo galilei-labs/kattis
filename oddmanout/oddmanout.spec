@@ -133,10 +133,11 @@ Program odd_one : array uint -> uint.
     satisfying [odd_one_spec]. *)
 Specification odd_one_correct :
   forall (codes : list N) (codes_arr : array uint),
-  valid_input codes -> repr codes_arr codes ->
+  valid_input codes ->
+  repr codes_arr codes ->
   exists output : N,
-    repr (odd_one codes_arr) output /\ odd_one_spec codes
-      output.
+    repr (odd_one codes_arr) output /\
+    odd_one_spec codes output.
 
 (** ** Complexity *)
 

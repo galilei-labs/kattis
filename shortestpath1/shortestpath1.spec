@@ -43,19 +43,18 @@ Impossible
 (** ** [@hide] Environment *)
 
 (* @function        dijkstra
-   @signature       uint -> array uint -> array uint -> array uint -> uint
-                    -> array (option uint)
-   @math_signature  N -> list N -> list N -> list N -> N -> list (option N)
-   @summary         [dijkstra node_count edge_sources edge_targets
-                    edge_weights source] returns, for every node of the
-                    directed graph on the nodes 0 .. node_count - 1 with the
-                    edges edge_sources[k] -> edge_targets[k] of weight
-                    edge_weights[k], Some the least cost of a path from
-                    source to that node, or None when there is no such path
-                    It runs in at most c1 * (n + m + 1) * (log2 (n + m) + 1)
-                    + c2 steps of the cost model on a valid input, n the
-                    number of nodes and m of edges (Dijkstra with a binary
-                    heap), for two constants c1, c2.
+   @signature       uint -> array (uint * uint * uint) -> uint ->
+                    array (option uint)
+   @math_signature  N -> list (N * N * N) -> N -> list (option N)
+   @summary         [dijkstra node_count edges source] takes a directed graph with
+                    zero-based vertices and [(source, destination, weight)]
+                    edge records. For each vertex it returns [Some distance]
+                    for the minimum cost from [source], or [None] if the
+                    vertex is unreachable.
+                    It runs in at most $c_1 (n + m + 1) (\log_2 (n + m) + 1) + c_2$
+                    steps of the cost model on a valid input, $n$ the
+                    number of nodes and $m$ of edges (Dijkstra with a binary
+                    heap), for two constants $c_1,c_2$.
 *)
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
 From StdGalilei Require Import repr.
@@ -81,113 +80,54 @@ Definition get_list_option (l : list (option N)) (k : N) :
 Definition vertex (node_count node : N) : Prop :=
   node < node_count.
 
-(** [k] is a valid zero-based index into the edge lists. *)
-Definition edge_index (edge_sources : list N) (k : N) : Prop
-  :=
-  k < len edge_sources.
+(** A directed edge [(source, destination, weight)] with a nonnegative
+    weight. The edge can be traversed only from source to destination. *)
+Definition edge_record := (N * N * N)%type.
 
-(** An input edge leads from [from_node] to [to_node] with weight [weight]. *)
-Definition edge
-  (edge_sources edge_targets edge_weights : list N)
-    (from_node to_node weight : N) : Prop :=
-  exists k, edge_index edge_sources k /\
-    get_list_N edge_sources k = from_node /\
-    get_list_N edge_targets k = to_node /\
-    get_list_N edge_weights k = weight.
+(** Walks may repeat vertices and edges. *)
+Inductive path (edges : list edge_record)
+  (source : N) : N -> N -> Prop :=
+| path_refl : path edges source source 0
+| path_step : forall u v weight distance,
+    path edges source u distance -> In (u, v, weight) edges ->
+    path edges source v (distance + weight).
 
-(** [path edge_sources edge_targets edge_weights source node cost] means that a
-    directed walk from [source] to [node] has total weight [cost], using the graph
-    given by the parallel edge lists. Vertices and edges may repeat. *)
-Inductive path (edge_sources edge_targets edge_weights :
-  list N )
-    (source : N) : N -> N -> Prop :=
-  | path_refl :
-      path edge_sources edge_targets edge_weights source
-        source 0
-  | path_step : forall from_node to_node weight cost,
-      path edge_sources edge_targets edge_weights source
-        from_node cost ->
-      edge edge_sources edge_targets edge_weights from_node
-        to_node weight ->
-      path edge_sources edge_targets edge_weights source
-        to_node
-        (cost + weight).
+(** A walk from [source] reaches [node], regardless of its total weight. *)
+Definition reachable edges source node := exists distance, path edges source node distance.
 
-(** Some path from [source] reaches [node]. *)
-Definition reachable (edge_sources edge_targets edge_weights
-  : list N )
-    (source node : N) : Prop :=
-  exists cost, path edge_sources edge_targets edge_weights
-    source node cost.
+(** Some walk from [source] to [node] attains [distance], and none has
+    smaller total weight. *)
+Definition shortest_distance edges source node distance :=
+  path edges source node distance /\
+  forall other, path edges source node other -> distance <= other.
 
-(** A path from [source] to [node] attains [cost], and no such path has smaller
-    weight. *)
-Definition shortest_distance
-  (edge_sources edge_targets edge_weights : list N)
-    (source node cost : N) : Prop :=
-  path edge_sources edge_targets edge_weights source node
-    cost /\
-  forall cost', path edge_sources edge_targets edge_weights
-    source node cost' ->
-    cost <= cost'.
-
-(** [@inside dijkstra_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
+(** [@inside dijkstra_correct] Bounds on the source and weighted edges. *)
 Record valid_input (node_count : N)
-    (edge_sources edge_targets edge_weights : list N)
-      (source : N) : Prop := {
-  (* 1 <= n <= 10^4 *)
+  (edges : list edge_record) (source : N) : Prop := {
   vi_n : 1 <= node_count <= 10 ^ 4;
-  (* 0 <= m <= 3 * 10^4 *)
-  vi_m : len edge_sources <= 3 * 10 ^ 4;
-  (* one pair of endpoints and one weight per edge *)
-  vi_vs_length : len edge_targets = len edge_sources;
-  vi_ws_length : len edge_weights = len edge_sources;
-  (* endpoints are vertices *)
-  vi_endpoints : forall k, edge_index edge_sources k ->
-    vertex node_count (get_list_N edge_sources k) /\
-    vertex node_count (get_list_N edge_targets k);
-  (* 0 <= w <= 10^3 *)
-  vi_weights : Forall (fun weight => weight <= 1000)
-    edge_weights;
-  (* 0 <= s < n *)
+  vi_m : len edges <= 3 * 10 ^ 4;
+  vi_edges : Forall (fun '(u, v, w) => vertex node_count u /\ vertex node_count v /\ w <= 1000) edges;
   vi_source : vertex node_count source;
 }.
 
-(** The vertex result is [Some] of the shortest distance from [source], or [None]
-    exactly when the vertex is unreachable. *)
-Definition distance_of
-  (edge_sources edge_targets edge_weights : list N)
-    (source node : N) (entry : option N) : Prop :=
-  match entry with
-  | Some cost =>
-      shortest_distance edge_sources edge_targets
-        edge_weights source node cost
-  | None => ~ reachable edge_sources edge_targets
-    edge_weights source node
-  end.
-
 (** ** Correctness *)
 
-(** [@requirement]
-    The output has one entry per vertex in zero-based vertex order. Each entry
-    gives the shortest distance from [source], or [None] if unreachable. *)
-Definition dijkstra_spec
-  (node_count : N)
-  (edge_sources edge_targets edge_weights : list N)
-  (source : N)
-  (output : list (option N))
-  : Prop :=
+(** [@requirement] The output contains the minimum distance to each vertex,
+    or [None] if that vertex is unreachable. *)
+Definition dijkstra_spec (node_count : N) (edges : list edge_record) (source : N)
+  (output : list (option N)) : Prop :=
   len output = node_count /\
   forall node, vertex node_count node ->
-    distance_of edge_sources edge_targets edge_weights
-      source node
-      (get_list_option output node).
+    match get_list_option output node with
+    | Some distance => shortest_distance edges source node distance
+    | None => ~ reachable edges source node
+    end.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O((V+E+1)\log(V+E+2))$ steps, where $V$ is the node count and $E$ the edge count. *)
-Definition dijkstra_time_spec (c1 c2 n_node_count n_edge_sources steps : nat) : Prop :=
-  (steps <= c1 * ((n_node_count + n_edge_sources + 1) * (Nat.log2 (n_node_count + n_edge_sources) + 1)) + c2)%nat.
+Definition dijkstra_time_spec (c1 c2 n_node_count n_edges steps : nat) : Prop :=
+  (steps <= c1 * ((n_node_count + n_edges + 1) * (Nat.log2 (n_node_count + n_edges) + 1)) + c2)%nat.
 
 (** ** Interface *)
 
@@ -195,22 +135,16 @@ Definition dijkstra_time_spec (c1 c2 n_node_count n_edge_sources steps : nat) : 
     nonnegative edge weights, identifying unreachable vertices. The Kattis text
     interface prints only the requested vertices from this complete result.
     - Input [node_count]: Number of graph vertices.
-    - Input [edge_sources]: Source vertex of each directed edge.
-    - Input [edge_targets]: Destination vertex of each directed edge.
-    - Input [edge_weights]: Nonnegative weight of each edge.
+    - Input [edges]: Directed [(source, destination, weight)] records.
     - Input [source]: Zero-based vertex from which distances are measured.
     - Output [output]: One entry per vertex, in zero-based vertex order: [Some distance] for its shortest distance or [None] if unreachable. *)
-Program dijkstra : uint -> array uint -> array uint -> array
-  uint ->
-                     uint -> array (option uint).
+Program dijkstra : uint -> array (uint * uint * uint) -> uint -> array (option uint).
 
 (** [@example dijkstra]
     - Sample: 1
     - Case: 1
     - Input [node_count]: 4
-    - Input [edge_sources]: [0; 1; 3]
-    - Input [edge_targets]: [1; 2; 0]
-    - Input [edge_weights]: [2; 2; 2]
+    - Input [edges]: [(0,1,2); (1,2,2); (3,0,2)]%N
     - Input [source]: 0
     - Output [output]: [Some 0; Some 2; Some 4; None]
 *)
@@ -219,9 +153,7 @@ Program dijkstra : uint -> array uint -> array uint -> array
     - Sample: 1
     - Case: 2
     - Input [node_count]: 2
-    - Input [edge_sources]: [0]
-    - Input [edge_targets]: [1]
-    - Input [edge_weights]: [100]
+    - Input [edges]: [(0,1,100)]%N
     - Input [source]: 0
     - Output [output]: [Some 0; Some 100]
 *)
@@ -233,26 +165,13 @@ Program dijkstra : uint -> array uint -> array uint -> array
     returns a represented [output] satisfying
     [dijkstra_spec]. *)
 Specification dijkstra_correct :
-  forall (node_count : N)
-    (edge_sources edge_targets edge_weights : list N)
-         (source : N) (node_count_int : uint)
-         (edge_sources_arr edge_targets_arr edge_weights_arr
-           : array uint)
-         (source_int : uint),
-  valid_input node_count edge_sources edge_targets
-    edge_weights source ->
-  repr node_count_int node_count -> repr edge_sources_arr
-    edge_sources ->
-  repr edge_targets_arr edge_targets -> repr
-    edge_weights_arr edge_weights ->
-  repr source_int source ->
+  forall (n : N) (edges : list edge_record) (s : N)
+         (xn : uint) (xe : array (uint * uint * uint)) (xs : uint),
+  valid_input n edges s ->
+  repr xn n ->
+  repr xe edges -> repr xs s ->
   exists output : list (option N),
-    repr (dijkstra node_count_int edge_sources_arr
-      edge_targets_arr
-                   edge_weights_arr source_int) output /\
-    dijkstra_spec node_count edge_sources edge_targets
-      edge_weights source
-      output.
+    repr (dijkstra xn xe xs) output /\ dijkstra_spec n edges s output.
 
 (** ** Complexity *)
 
@@ -260,23 +179,17 @@ Specification dijkstra_correct :
     recomputes it and compares) ... *)
 Complexity dijkstra_cost for dijkstra.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + m + 1) * (log2 (n + m) + 1) + c2 steps of the cost model on a valid input, n the number of nodes and m of edges (Dijkstra with a binary heap), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + m + 1) (\log_2 (n + m) + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of nodes and $m$ of edges (Dijkstra with a binary heap), for two constants
     quantified before the inputs, on every valid input. [@requirement dijkstra_time_spec] *)
 Specification dijkstra_time : exists c1 c2 : nat,
-  forall (node_count : N)
-  (edge_sources edge_targets edge_weights : list N)
-  (source : N) (node_count_int : uint)
-  (edge_sources_arr edge_targets_arr edge_weights_arr
-  : array uint)
-  (source_int : uint),
-  valid_input node_count edge_sources edge_targets
-  edge_weights source ->
-  repr node_count_int node_count -> repr edge_sources_arr
-  edge_sources ->
-  repr edge_targets_arr edge_targets -> repr
-  edge_weights_arr edge_weights ->
-  repr source_int source ->
-  dijkstra_time_spec c1 c2 (size node_count_int) (size edge_sources_arr) (cost5 dijkstra_cost node_count_int edge_sources_arr edge_targets_arr edge_weights_arr source_int).
+  forall (n : N) (edges : list edge_record)
+         (s : N)
+         (xn : uint)
+         (xe : array (uint * uint * uint)) (xs : uint),
+  valid_input n edges s ->
+  repr xn n ->
+  repr xe edges -> repr xs s ->
+  dijkstra_time_spec c1 c2 (size xn) (size xe) (cost3 dijkstra_cost xn xe xs).
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

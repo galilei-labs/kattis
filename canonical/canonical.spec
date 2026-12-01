@@ -72,8 +72,8 @@ Definition coin (denominations : list N) (k : N) : N :=
 (** [sums_to denominations amount coin_count] means that [amount] is the sum of
     exactly [coin_count] coins from [denominations], allowing any denomination
     to be used repeatedly. *)
-Inductive sums_to (denominations : list N) : N -> N
-  -> Prop :=
+Inductive sums_to (denominations : list N) : N -> N ->
+  Prop :=
 | sums_nil : sums_to denominations 0 0
 | sums_cons : forall denomination amount coin_count,
     In denomination denominations ->
@@ -85,17 +85,14 @@ Inductive sums_to (denominations : list N) : N -> N
     using exactly [coin_count] coins with values from [denominations], and no
     smaller number of coins suffices. Each value may be used repeatedly. *)
 Definition min_coins (denominations : list N)
-  (amount coin_count : N)
-  : Prop :=
+  (amount coin_count : N) : Prop :=
   sums_to denominations amount coin_count /\
-  forall coin_count', sums_to denominations amount
-    coin_count' ->
+  forall coin_count', sums_to denominations amount coin_count' ->
     coin_count <= coin_count'.
 
 (** [denomination] is the largest listed coin denomination not exceeding [amount]. *)
 Definition largest_le (denominations : list N)
-  (amount denomination : N)
-  : Prop :=
+  (amount denomination : N) : Prop :=
   In denomination denominations /\ denomination <= amount /\
   forall other, In other denominations -> other <= amount ->
     other <= denomination.
@@ -103,12 +100,12 @@ Definition largest_le (denominations : list N)
 (** [greedy_uses denominations amount greedy_count] means that repeatedly
     choosing the largest coin in [denominations] not exceeding the remaining
     amount dispenses [amount] using [greedy_count] coins. *)
-Inductive greedy_uses (denominations : list N) : N -> N
-  -> Prop :=
+Inductive greedy_uses (denominations : list N) : N -> N ->
+  Prop :=
 | greedy_nil : greedy_uses denominations 0 0
 | greedy_step : forall amount denomination greedy_count,
-    0 < amount
-      -> largest_le denominations amount denomination ->
+    0 < amount ->
+      largest_le denominations amount denomination ->
     greedy_uses denominations
       (amount - denomination) greedy_count ->
     greedy_uses denominations amount (greedy_count + 1).
@@ -147,8 +144,7 @@ Record valid_input (denominations : list N) : Prop := {
     taking the largest coin value in [denominations] that does not exceed the
     remaining amount uses the fewest possible coins. *)
 Definition canonical_spec (denominations : list N)
-  (output : bool)
-  : Prop :=
+  (output : bool) : Prop :=
   output = true <->
     forall amount, ~ counterexample denominations amount.
 
@@ -181,10 +177,9 @@ Program canonical : array uint -> bool.
     the program returns a represented output satisfying
     [canonical_spec]. *)
 Specification canonical_correct :
-  forall (denominations : list N)
-    (denominations_arr : array uint),
-  valid_input denominations
-    -> repr denominations_arr denominations ->
+  forall (denominations : list N) (denominations_arr : array uint),
+  valid_input denominations ->
+  repr denominations_arr denominations ->
   exists output : bool,
     repr (canonical denominations_arr) output /\
     canonical_spec denominations output.
@@ -198,10 +193,9 @@ Complexity canonical_cost for canonical.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (c_n + 1) + c2 steps of the cost model on a valid input, n the number of denominations and c_n the largest ([max_size]; the minimum-coin and greedy tables over the amounts below twice c_n), for two constants
     quantified before the inputs, on every valid input. [@requirement canonical_time_spec] *)
 Specification canonical_time : exists c1 c2 : nat,
-  forall (denominations : list N)
-  (denominations_arr : array uint),
-  valid_input denominations
-  -> repr denominations_arr denominations ->
+  forall (denominations : list N) (denominations_arr : array uint),
+  valid_input denominations ->
+  repr denominations_arr denominations ->
   canonical_time_spec c1 c2 (size denominations_arr) (max_size denominations_arr) (cost1 canonical_cost denominations_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

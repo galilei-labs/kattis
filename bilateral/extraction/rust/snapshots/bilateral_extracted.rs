@@ -43,6 +43,8 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
 pub type uint = Int63;
 
+pub type project_array = Array<(Int63, Int63)>;
+
 // Rocq: Bilateral.bilateral_implem.NV
 pub fn NV() -> Int63 {
   int63!(1000)
@@ -67,28 +69,37 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
 // Rocq: Bilateral.bilateral_implem.deg_loop
 // Variant: uncurried
-pub fn deg_loop_1(x: Array<Int63>, ex: Int63, m: Int63, k: Int63, d: Array<Int63>) -> Array<Int63> {
+pub fn deg_loop_1(x: Array<(Int63, Int63)>, ex: Int63, m: Int63, k: Int63, d: Array<Int63>) -> Array<Int63> {
   deg_loop(x, ex, m, k, d, ())
 }
 
 // Rocq: Bilateral.bilateral_implem.deg_loop (local: deg_loop)
 // Variant: uncurried, lifted
-pub fn deg_loop(x: Array<Int63>, ex: Int63, m: Int63, k: Int63, d: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn deg_loop(x: Array<(Int63, Int63)>, ex: Int63, m: Int63, k: Int63, d: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = k < m;
   match bdec(tmp) {
     sumbool::left => {
-      let a_1 = x.get_cloned(k);
-      let tmp_1 = k + int63!(1);
-      let tmp_2 = if a_1 == ex {
+      let x_ref = &x;
+      let tmp_1 = x_ref.get_cloned(k);
+      let a_1 = fst::<Int63, Int63>(tmp_1);
+      let tmp_2 = k + int63!(1);
+      let tmp_3 = if a_1 == ex {
         d
       } else {
         let u = a_1 - int63!(1000);
-        let tmp_3 = d.get_cloned(u);
-        d.set(u, tmp_3 + int63!(1))
+        let tmp_4 = d.get_cloned(u);
+        d.set(u, tmp_4 + int63!(1))
       };
-      deg_loop(x, ex, m, tmp_1, tmp_2, ())
+      deg_loop(x, ex, m, tmp_2, tmp_3, ())
     },
     sumbool::right => {
       std::mem::drop(x);
@@ -106,7 +117,7 @@ pub fn off_loop_1(d: Array<Int63>, u: Int63, o: Array<Int63>) -> Array<Int63> {
 // Rocq: Bilateral.bilateral_implem.off_loop (local: off_loop)
 // Variant: uncurried, lifted
 pub fn off_loop(d: Array<Int63>, u: Int63, o: Array<Int63>, _H: ()) -> Array<Int63> {
-  let tmp = u < __rocq_global_132;
+  let tmp = u < __rocq_global_137;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = u + int63!(1);
@@ -122,33 +133,42 @@ pub fn off_loop(d: Array<Int63>, u: Int63, o: Array<Int63>, _H: ()) -> Array<Int
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Bilateral.bilateral_implem.fill_loop
 // Variant: uncurried
-pub fn fill_loop_1(x: Array<Int63>, y: Array<Int63>, ex: Int63, m: Int63, k: Int63, pos: Array<Int63>, tg: Array<Int63>) -> Array<Int63> {
-  fill_loop(x, y, ex, m, k, pos, tg, ())
+pub fn fill_loop_1(x: Array<(Int63, Int63)>, ex: Int63, m: Int63, k: Int63, pos: Array<Int63>, tg: Array<Int63>) -> Array<Int63> {
+  fill_loop(x, ex, m, k, pos, tg, ())
 }
 
 // Rocq: Bilateral.bilateral_implem.fill_loop (local: fill_loop)
 // Variant: uncurried, lifted
-pub fn fill_loop(x: Array<Int63>, y: Array<Int63>, ex: Int63, m: Int63, k: Int63, pos: Array<Int63>, tg: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn fill_loop(x: Array<(Int63, Int63)>, ex: Int63, m: Int63, k: Int63, pos: Array<Int63>, tg: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = k < m;
   match bdec(tmp) {
     sumbool::left => {
-      let a_1 = x.get_cloned(k);
+      let x_ref = &x;
+      let tmp_1 = x_ref.get_cloned(k);
+      let a_1 = fst::<Int63, Int63>(tmp_1);
       if a_1 == ex {
-        fill_loop(x, y, ex, m, k + int63!(1), pos, tg, ())
+        fill_loop(x, ex, m, k + int63!(1), pos, tg, ())
       } else {
         let u = a_1 - int63!(1000);
         let p = pos.get_cloned(u);
-        let tmp_1 = k + int63!(1);
-        let tmp_2 = pos.set(u, p + int63!(1));
-        let tmp_3 = y.get_cloned(k);
-        fill_loop(x, y, ex, m, tmp_1, tmp_2, tg.set(p, tmp_3 - int63!(2000)), ())
+        let tmp_2 = k + int63!(1);
+        let tmp_3 = pos.set(u, p + int63!(1));
+        let x_ref_1 = &x;
+        let tmp_4 = x_ref_1.get_cloned(k);
+        fill_loop(x, ex, m, tmp_2, tmp_3, tg.set(p, snd::<Int63, Int63>(tmp_4) - int63!(2000)), ())
       }
     },
     sumbool::right => {
       std::mem::drop(x);
-      std::mem::drop(y);
       std::mem::drop(pos);
       tg
     },
@@ -164,11 +184,11 @@ pub fn root_loop_1(mL: Array<Int63>, u: Int63, Q: Array<Int63>, qp: Array<Int63>
 // Rocq: Bilateral.bilateral_implem.root_loop (local: root_loop)
 // Variant: uncurried, lifted
 pub fn root_loop(mL: Array<Int63>, u: Int63, Q: Array<Int63>, qp: Array<Int63>, t: Int63, _H: ()) -> ((Array<Int63>, Array<Int63>), Int63) {
-  let tmp = u < __rocq_global_132;
+  let tmp = u < __rocq_global_137;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = mL.get_cloned(u);
-      if tmp_1 < __rocq_global_132 {
+      if tmp_1 < __rocq_global_137 {
         root_loop(mL, u + int63!(1), Q, qp, t, ())
       } else {
         root_loop(mL, u + int63!(1), Q.set(t, u), qp.set(u, t + int63!(1)), t + int63!(1), ())
@@ -198,7 +218,7 @@ pub fn scan(tg: Array<Int63>, mR: Array<Int63>, u: Int63, pe: Int63, p: Int63, Q
       if tmp_1 == int63!(0) {
         let pr_1 = pr.set(v, u + int63!(1));
         let w = mR.get_cloned(v);
-        if w < __rocq_global_132 {
+        if w < __rocq_global_137 {
           let tmp_2 = qp.get_cloned(w);
           if tmp_2 == int63!(0) {
             scan(tg, mR, u, pe, p + int63!(1), Q.set(t, w), qp.set(w, t + int63!(1)), pr_1, t + int63!(1), ())
@@ -232,7 +252,7 @@ pub fn bfs_1(off: Array<Int63>, tg: Array<Int63>, mR: Array<Int63>, h: Int63, t:
 // Rocq: Bilateral.bilateral_implem.bfs (local: bfs)
 // Variant: uncurried, lifted
 pub fn bfs(off: Array<Int63>, tg: Array<Int63>, mR: Array<Int63>, h: Int63, t: Int63, Q: Array<Int63>, qp: Array<Int63>, pr: Array<Int63>, _H: ()) -> Rc<bres> {
-  let tmp = h < __rocq_global_132;
+  let tmp = h < __rocq_global_137;
   match bdec(tmp) {
     sumbool::left => {
       if h < t {
@@ -287,7 +307,7 @@ pub fn walk(qp: Array<Int63>, pr: Array<Int63>, v: Int63, mL: Array<Int63>, mR: 
   let old = mL.get_cloned(u);
   let mL_ = mL.set(u, v);
   let mR_ = mR.set(v, u);
-  if old < __rocq_global_132 {
+  if old < __rocq_global_137 {
     let tmp_1 = pr.get_cloned(old);
     let tmp_2 = qp.get_cloned(tmp_1 - int63!(1));
     let tmp_3 = pr.get_cloned(v);
@@ -319,18 +339,18 @@ pub fn phases_1(off: Array<Int63>, tg: Array<Int63>, it: Int63, mL: Array<Int63>
 // Rocq: Bilateral.bilateral_implem.phases (local: phases)
 // Variant: uncurried, lifted
 pub fn phases(off: Array<Int63>, tg: Array<Int63>, it: Int63, mL: Array<Int63>, mR: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
-  let tmp = it < __rocq_global_182;
+  let tmp = it < __rocq_global_187;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = Array::<Int63>::make(__rocq_global_132, int63!(0));
-      let tmp_2 = Array::<Int63>::make(__rocq_global_132, int63!(0));
+      let tmp_1 = Array::<Int63>::make(__rocq_global_137, int63!(0));
+      let tmp_2 = Array::<Int63>::make(__rocq_global_137, int63!(0));
       let mL_clone = Clone::clone(&mL);
       let tmp_3 = root_loop_1(mL_clone, int63!(0), tmp_1, tmp_2, int63!(0));
       match &tmp_3 {
         (t, p) => {
           match t {
             (qp, Q) => {
-              let tmp_4 = Array::<Int63>::make(__rocq_global_132, int63!(0));
+              let tmp_4 = Array::<Int63>::make(__rocq_global_137, int63!(0));
               let off_clone = Clone::clone(&off);
               let tg_clone = Clone::clone(&tg);
               let mR_clone = Clone::clone(&mR);
@@ -369,7 +389,7 @@ pub fn phases(off: Array<Int63>, tg: Array<Int63>, it: Int63, mL: Array<Int63>, 
       std::mem::drop(tg);
       std::mem::drop(mL);
       std::mem::drop(mR);
-      (Array::<Int63>::make(__rocq_global_132, int63!(0)), Array::<Int63>::make(__rocq_global_132, int63!(0)))
+      (Array::<Int63>::make(__rocq_global_137, int63!(0)), Array::<Int63>::make(__rocq_global_137, int63!(0)))
     },
   }
 }
@@ -383,11 +403,11 @@ pub fn mark_loop_1(qp: Array<Int63>, pr: Array<Int63>, i: Int63, mk: Array<Int63
 // Rocq: Bilateral.bilateral_implem.mark_loop (local: mark_loop)
 // Variant: uncurried, lifted
 pub fn mark_loop(qp: Array<Int63>, pr: Array<Int63>, i: Int63, mk: Array<Int63>, _H: ()) -> Array<Int63> {
-  let tmp = i < __rocq_global_707;
+  let tmp = i < __rocq_global_713;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = i + int63!(1);
-      let tmp_2 = __rocq_global_132;
+      let tmp_2 = __rocq_global_137;
       let tmp_3 = if i < tmp_2 {
         let tmp_4 = qp.get_cloned(i);
         if tmp_4 == int63!(0) {
@@ -396,7 +416,7 @@ pub fn mark_loop(qp: Array<Int63>, pr: Array<Int63>, i: Int63, mk: Array<Int63>,
           mk
         }
       } else {
-        let tmp_5 = pr.get_cloned(i - __rocq_global_132);
+        let tmp_5 = pr.get_cloned(i - __rocq_global_137);
         if tmp_5 == int63!(0) {
           mk
         } else {
@@ -415,21 +435,21 @@ pub fn mark_loop(qp: Array<Int63>, pr: Array<Int63>, i: Int63, mk: Array<Int63>,
 
 // Rocq: Bilateral.bilateral_implem.engine
 // Variant: uncurried
-pub fn engine(x: Array<Int63>, y: Array<Int63>, ex: Int63) -> Array<Int63> {
+pub fn engine(x: Array<(Int63, Int63)>, ex: Int63) -> Array<Int63> {
   let m = x.length();
-  let tmp = Array::<Int63>::make(__rocq_global_132, int63!(0));
+  let tmp = Array::<Int63>::make(__rocq_global_137, int63!(0));
   let x_clone = Clone::clone(&x);
   let d = deg_loop_1(x_clone, ex, m, int63!(0), tmp);
-  let tmp_1 = Array::<Int63>::make(__rocq_global_182, int63!(0));
+  let tmp_1 = Array::<Int63>::make(__rocq_global_187, int63!(0));
   let d_clone = Clone::clone(&d);
   let off = off_loop_1(d_clone, int63!(0), tmp_1);
-  let pos = off_loop_1(d, int63!(0), Array::<Int63>::make(__rocq_global_182, int63!(0)));
+  let pos = off_loop_1(d, int63!(0), Array::<Int63>::make(__rocq_global_187, int63!(0)));
   let tmp_2 = Array::<Int63>::make(m, int63!(0));
-  let tg = fill_loop_1(x, y, ex, m, int63!(0), pos, tmp_2);
-  let tmp_3 = phases_1(off, tg, int63!(0), Array::<Int63>::make(__rocq_global_132, __rocq_global_132), Array::<Int63>::make(__rocq_global_132, __rocq_global_132));
+  let tg = fill_loop_1(x, ex, m, int63!(0), pos, tmp_2);
+  let tmp_3 = phases_1(off, tg, int63!(0), Array::<Int63>::make(__rocq_global_137, __rocq_global_137), Array::<Int63>::make(__rocq_global_137, __rocq_global_137));
   match tmp_3 {
-    (v119, v121) => {
-      mark_loop_1(v119, v121, int63!(0), Array::<Int63>::make(__rocq_global_707, int63!(0)))
+    (v116, v118) => {
+      mark_loop_1(v116, v118, int63!(0), Array::<Int63>::make(__rocq_global_713, int63!(0)))
     },
   }
 }
@@ -443,7 +463,7 @@ pub fn out_loop_1(mk: Array<Int63>, i: Int63, p: Int63, out: Array<Int63>) -> Ar
 // Rocq: Bilateral.bilateral_implem.out_loop (local: out_loop)
 // Variant: uncurried, lifted
 pub fn out_loop(mk: Array<Int63>, i: Int63, p: Int63, out: Array<Int63>, _H: ()) -> Array<Int63> {
-  let tmp = i < __rocq_global_707;
+  let tmp = i < __rocq_global_713;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = mk.get_cloned(i);
@@ -469,7 +489,7 @@ pub fn cnt_loop_1(mk: Array<Int63>, i: Int63, c: Int63) -> Int63 {
 // Rocq: Bilateral.bilateral_implem.cnt_loop (local: cnt_loop)
 // Variant: uncurried, lifted
 pub fn cnt_loop(mk: Array<Int63>, i: Int63, c: Int63, _H: ()) -> Int63 {
-  let tmp = i < __rocq_global_707;
+  let tmp = i < __rocq_global_713;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = i + int63!(1);
@@ -501,12 +521,10 @@ pub fn build(mk: Array<Int63>) -> Array<Int63> {
 }
 
 // Rocq: Bilateral.bilateral_implem.bilateral_impl
-// Variant: uncurried
-pub fn bilateral_impl(x: Array<Int63>, y: Array<Int63>) -> Array<Int63> {
+pub fn bilateral_impl(x: Array<(Int63, Int63)>) -> Array<Int63> {
   let x_clone = Clone::clone(&x);
-  let y_clone = Clone::clone(&y);
-  let mk1 = engine(x_clone, y_clone, int63!(1009));
-  let mk0 = engine(x, y, int63!(0));
+  let mk1 = engine(x_clone, int63!(1009));
+  let mk0 = engine(x, int63!(0));
   let mk1_clone = Clone::clone(&mk1);
   let tmp = count_marks(mk1_clone) + int63!(1);
   let mk0_clone = Clone::clone(&mk0);
@@ -520,6 +538,6 @@ pub fn bilateral_impl(x: Array<Int63>, y: Array<Int63>) -> Array<Int63> {
   };
   build(tmp_2)
 }
-const __rocq_global_132: Int63 = int63!(1000);
-const __rocq_global_182: Int63 = int63!(1001);
-const __rocq_global_707: Int63 = int63!(2000);
+const __rocq_global_137: Int63 = int63!(1000);
+const __rocq_global_187: Int63 = int63!(1001);
+const __rocq_global_713: Int63 = int63!(2000);

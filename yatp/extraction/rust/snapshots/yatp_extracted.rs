@@ -86,45 +86,59 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Yatp.yatp_implem.hsrc
 // Variant: uncurried
-pub fn hsrc(xu: Array<Int63>, xv: Array<Int63>, h: Int63) -> Int63 {
+pub fn hsrc(xe: Array<((Int63, Int63), Int63)>, h: Int63) -> Int63 {
   let tmp = h % int63!(2);
   if tmp == int63!(0) {
-    std::mem::drop(xv);
-    let tmp_1 = xu.get_cloned(h / int63!(2));
-    std::mem::drop(xu);
-    tmp_1
+    let tmp_1 = h / int63!(2);
+    let xe_ref = &xe;
+    let tmp_2 = xe_ref.get_cloned(tmp_1);
+    std::mem::drop(xe);
+    fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_2))
   } else {
-    std::mem::drop(xu);
-    let tmp_2 = xv.get_cloned(h / int63!(2));
-    std::mem::drop(xv);
-    tmp_2
+    let tmp_3 = h / int63!(2);
+    let xe_ref_1 = &xe;
+    let tmp_4 = xe_ref_1.get_cloned(tmp_3);
+    std::mem::drop(xe);
+    snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_4))
   }
 }
 
 // Rocq: Yatp.yatp_implem.deg_loop
 // Variant: uncurried
-pub fn deg_loop_1(xu: Array<Int63>, xv: Array<Int63>, hh: Int63, h: Int63, deg: Array<Int63>) -> Array<Int63> {
-  deg_loop(xu, xv, hh, h, deg, ())
+pub fn deg_loop_1(xe: Array<((Int63, Int63), Int63)>, hh: Int63, h: Int63, deg: Array<Int63>) -> Array<Int63> {
+  deg_loop(xe, hh, h, deg, ())
 }
 
 // Rocq: Yatp.yatp_implem.deg_loop (local: deg_loop)
 // Variant: uncurried, lifted
-pub fn deg_loop(xu: Array<Int63>, xv: Array<Int63>, hh: Int63, h: Int63, deg: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn deg_loop(xe: Array<((Int63, Int63), Int63)>, hh: Int63, h: Int63, deg: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = h < hh;
   match bdec(tmp) {
     sumbool::left => {
-      let xu_clone = Clone::clone(&xu);
-      let xv_clone = Clone::clone(&xv);
-      let x = hsrc(xu_clone, xv_clone, h);
+      let xe_clone = Clone::clone(&xe);
+      let x = hsrc(xe_clone, h);
       let tmp_1 = h + int63!(1);
       let tmp_2 = deg.get_cloned(x);
-      deg_loop(xu, xv, hh, tmp_1, deg.set(x, tmp_2 + int63!(1)), ())
+      deg_loop(xe, hh, tmp_1, deg.set(x, tmp_2 + int63!(1)), ())
     },
     sumbool::right => {
-      std::mem::drop(xu);
-      std::mem::drop(xv);
+      std::mem::drop(xe);
       deg
     },
   }
@@ -157,60 +171,53 @@ pub fn start_loop(deg: Array<Int63>, n1: Int63, x: Int63, sa: Array<Int63>, pos:
 
 // Rocq: Yatp.yatp_implem.hdst
 // Variant: uncurried
-pub fn hdst(xu: Array<Int63>, xv: Array<Int63>, h: Int63) -> Int63 {
+pub fn hdst(xe: Array<((Int63, Int63), Int63)>, h: Int63) -> Int63 {
   let tmp = h % int63!(2);
   if tmp == int63!(0) {
-    std::mem::drop(xu);
-    let tmp_1 = xv.get_cloned(h / int63!(2));
-    std::mem::drop(xv);
-    tmp_1
+    let tmp_1 = h / int63!(2);
+    let xe_ref = &xe;
+    let tmp_2 = xe_ref.get_cloned(tmp_1);
+    std::mem::drop(xe);
+    snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_2))
   } else {
-    std::mem::drop(xv);
-    let tmp_2 = xu.get_cloned(h / int63!(2));
-    std::mem::drop(xu);
-    tmp_2
+    let tmp_3 = h / int63!(2);
+    let xe_ref_1 = &xe;
+    let tmp_4 = xe_ref_1.get_cloned(tmp_3);
+    std::mem::drop(xe);
+    fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_4))
   }
 }
 
 // Rocq: Yatp.yatp_implem.fill_loop
 // Variant: uncurried
-pub fn fill_loop_1(xu: Array<Int63>, xv: Array<Int63>, xw: Array<Int63>, hh: Int63, h: Int63, pos: Array<Int63>, nbr: Array<Int63>, wt: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
-  fill_loop(xu, xv, xw, hh, h, pos, nbr, wt, ())
+pub fn fill_loop_1(xe: Array<((Int63, Int63), Int63)>, hh: Int63, h: Int63, pos: Array<Int63>, nbr: Array<Int63>, wt: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+  fill_loop(xe, hh, h, pos, nbr, wt, ())
 }
 
 // Rocq: Yatp.yatp_implem.fill_loop (local: fill_loop)
 // Variant: uncurried, lifted
-pub fn fill_loop(xu: Array<Int63>, xv: Array<Int63>, xw: Array<Int63>, hh: Int63, h: Int63, pos: Array<Int63>, nbr: Array<Int63>, wt: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn fill_loop(xe: Array<((Int63, Int63), Int63)>, hh: Int63, h: Int63, pos: Array<Int63>, nbr: Array<Int63>, wt: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = h < hh;
   match bdec(tmp) {
     sumbool::left => {
-      let xu_clone = Clone::clone(&xu);
-      let xv_clone = Clone::clone(&xv);
-      let x = hsrc(xu_clone, xv_clone, h);
+      let xe_clone = Clone::clone(&xe);
+      let x = hsrc(xe_clone, h);
       let i = pos.get_cloned(x);
       let tmp_1 = h + int63!(1);
       let tmp_2 = pos.set(x, i + int63!(1));
-      let xu_clone_1 = Clone::clone(&xu);
-      let xv_clone_1 = Clone::clone(&xv);
-      let tmp_3 = nbr.set(i, hdst(xu_clone_1, xv_clone_1, h));
-      let tmp_4 = xw.get_cloned(h / int63!(2));
-      fill_loop(xu, xv, xw, hh, tmp_1, tmp_2, tmp_3, wt.set(i, tmp_4), ())
+      let xe_clone_1 = Clone::clone(&xe);
+      let tmp_3 = nbr.set(i, hdst(xe_clone_1, h));
+      let tmp_4 = h / int63!(2);
+      let xe_ref = &xe;
+      let tmp_5 = xe_ref.get_cloned(tmp_4);
+      fill_loop(xe, hh, tmp_1, tmp_2, tmp_3, wt.set(i, snd::<(Int63, Int63), Int63>(tmp_5)), ())
     },
     sumbool::right => {
-      std::mem::drop(xu);
-      std::mem::drop(xv);
-      std::mem::drop(xw);
+      std::mem::drop(xe);
       std::mem::drop(pos);
       (nbr, wt)
     },
   }
-}
-
-// Rocq: Corelib.Init.Datatypes.snd
-pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
-  let p_1_clone = Clone::clone(&p.1);
-  std::mem::drop(p);
-  p_1_clone
 }
 
 // Rocq: Yatp.yatp_implem.max_loop
@@ -542,13 +549,6 @@ pub fn sz_acc(comp: Array<Int63>, par: Array<Int63>, i: Int63, sz: Array<Int63>,
       (sz, big)
     },
   }
-}
-
-// Rocq: Corelib.Init.Datatypes.fst
-pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
-  let p_0_clone = Clone::clone(&p.0);
-  std::mem::drop(p);
-  p_0_clone
 }
 
 // Rocq: Yatp.yatp_implem.argmin
@@ -959,7 +959,7 @@ pub fn lc_query(X: Int63, s: Int63, lo: Int63, hi: Int63, x: Int63, T: &Rc<lct>,
     std::mem::drop(tmp_5);
     tmp_4 + tmp_6
   } else {
-    __rocq_global_443
+    __rocq_global_440
   };
   let tmp_7 = lo_1 < hi_1;
   match bdec(tmp_7) {
@@ -1167,16 +1167,15 @@ pub fn sum_loop(best: Array<Int63>, n1: Int63, i: Int63, acc: Int63, _H: ()) -> 
 
 // Rocq: Yatp.yatp_implem.yatp_impl
 // Variant: uncurried
-pub fn yatp_impl(xp: Array<Int63>, xu: Array<Int63>, xv: Array<Int63>, xw: Array<Int63>) -> Int63 {
+pub fn yatp_impl(xp: Array<Int63>, xe: Array<((Int63, Int63), Int63)>) -> Int63 {
   let n = xp.length();
   let n1 = n + int63!(1);
-  let tmp = xu.length();
-  let tmp_1 = xu.length();
+  let tmp = xe.length();
+  let tmp_1 = xe.length();
   let hh = tmp + tmp_1;
   let tmp_2 = Array::<Int63>::make(n1, int63!(0));
-  let xu_clone = Clone::clone(&xu);
-  let xv_clone = Clone::clone(&xv);
-  let deg = deg_loop_1(xu_clone, xv_clone, hh, int63!(0), tmp_2);
+  let xe_clone = Clone::clone(&xe);
+  let deg = deg_loop_1(xe_clone, hh, int63!(0), tmp_2);
   let tmp_3 = Array::<Int63>::make(n1 + int63!(1), int63!(0));
   let tmp_4 = Array::<Int63>::make(n1, int63!(0));
   let sp = start_loop_1(deg, n1, int63!(0), tmp_3, tmp_4);
@@ -1184,7 +1183,7 @@ pub fn yatp_impl(xp: Array<Int63>, xu: Array<Int63>, xv: Array<Int63>, xw: Array
   let tmp_5 = snd::<Array<Int63>, Array<Int63>>(sp_clone);
   let tmp_6 = Array::<Int63>::make(hh, int63!(0));
   let tmp_7 = Array::<Int63>::make(hh, int63!(0));
-  let nw = fill_loop_1(xu, xv, xw, hh, int63!(0), tmp_5, tmp_6, tmp_7);
+  let nw = fill_loop_1(xe, hh, int63!(0), tmp_5, tmp_6, tmp_7);
   let xp_clone = Clone::clone(&xp);
   let X = max_loop_1(xp_clone, n, int63!(0), int63!(0)) + int63!(1);
   let tmp_8 = Array::<bool>::make(n1, false);
@@ -1196,10 +1195,10 @@ pub fn yatp_impl(xp: Array<Int63>, xu: Array<Int63>, xv: Array<Int63>, xw: Array
   let tmp_13 = Array::<Int63>::make(n1, int63!(0));
   let tmp_14 = Array::<Int63>::make(n1, int63!(0));
   let tmp_15 = Rc::new(lct { l_st: Array::<Int63>::make(X + X, int63!(0)), l_m: Array::<Int63>::make(X + X, int63!(0)), l_b: Array::<Int63>::make(X + X, int63!(0)) });
-  let S = Rc::new(mst { m_vis: tmp_9, m_comp: tmp_10, m_par: tmp_11, m_d: tmp_12, m_sz: tmp_13, m_big: tmp_14, m_T: tmp_15, m_best: Array::<Int63>::make(n1, __rocq_global_443) });
+  let S = Rc::new(mst { m_vis: tmp_9, m_comp: tmp_10, m_par: tmp_11, m_d: tmp_12, m_sz: tmp_13, m_big: tmp_14, m_T: tmp_15, m_best: Array::<Int63>::make(n1, __rocq_global_440) });
   let tmp_16 = fst::<Array<Int63>, Array<Int63>>(sp);
   let nw_clone = Clone::clone(&nw);
   let best = main_loop_1(tmp_16, fst::<Array<Int63>, Array<Int63>>(nw_clone), snd::<Array<Int63>, Array<Int63>>(nw), xp, X, int63!(1), int63!(1), alive, S);
   sum_loop_1(best, n1, int63!(1), int63!(0))
 }
-const __rocq_global_443: Int63 = int63!(4611686018427387904);
+const __rocq_global_440: Int63 = int63!(4611686018427387904);

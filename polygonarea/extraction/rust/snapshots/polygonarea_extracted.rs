@@ -24,48 +24,57 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Polygonarea.polygonarea_implem.add_edge
+// Variant: uncurried
+pub fn add_edge(acc: Int63, p: (Int63, Int63), q: (Int63, Int63)) -> Int63 {
+  match p {
+    (v4, v6) => {
+      match q {
+        (v9, v11) => {
+          acc + v4 * v11 - v9 * v6
+        },
+      }
+    },
+  }
+}
+
 // Rocq: Polygonarea.polygonarea_implem.area_loop
 // Variant: uncurried
-pub fn area_loop_1(x: Array<Int63>, y: Array<Int63>, m: Int63, i: Int63, acc: Int63) -> Int63 {
-  area_loop(x, y, m, i, acc, ())
+pub fn area_loop_1(x: Array<(Int63, Int63)>, m: Int63, i: Int63, acc: Int63) -> Int63 {
+  area_loop(x, m, i, acc, ())
 }
 
 // Rocq: Polygonarea.polygonarea_implem.area_loop (local: area_loop)
 // Variant: uncurried, lifted
-pub fn area_loop(x: Array<Int63>, y: Array<Int63>, m: Int63, i: Int63, acc: Int63, _H: ()) -> Int63 {
+pub fn area_loop(x: Array<(Int63, Int63)>, m: Int63, i: Int63, acc: Int63, _H: ()) -> Int63 {
   let tmp = i < m;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = i + int63!(1);
-      let tmp_2 = x.get_cloned(i);
-      let tmp_3 = y.get_cloned(i + int63!(1));
-      let tmp_4 = acc + tmp_2 * tmp_3;
-      let tmp_5 = x.get_cloned(i + int63!(1));
-      let tmp_6 = y.get_cloned(i);
-      area_loop(x, y, m, tmp_1, tmp_4 - tmp_5 * tmp_6, ())
+      let x_ref = &x;
+      let tmp_2 = x_ref.get_cloned(i);
+      let tmp_3 = i + int63!(1);
+      let x_ref_1 = &x;
+      let tmp_4 = x_ref_1.get_cloned(tmp_3);
+      area_loop(x, m, tmp_1, add_edge(acc, tmp_2, tmp_4), ())
     },
     sumbool::right => {
       std::mem::drop(x);
-      std::mem::drop(y);
       acc
     },
   }
 }
 
 // Rocq: Polygonarea.polygonarea_implem.signed_area2_impl
-// Variant: uncurried
-pub fn signed_area2_impl(x: Array<Int63>, y: Array<Int63>) -> Int63 {
+pub fn signed_area2_impl(x: Array<(Int63, Int63)>) -> Int63 {
   let tmp = x.length();
   let m = tmp - int63!(1);
   let x_clone = Clone::clone(&x);
-  let y_clone = Clone::clone(&y);
-  let s = area_loop_1(x_clone, y_clone, m, int63!(0), int63!(0));
-  let tmp_1 = x.get_cloned(m);
-  let tmp_2 = y.get_cloned(int63!(0));
-  let tmp_3 = s + tmp_1 * tmp_2;
-  let tmp_4 = x.get_cloned(int63!(0));
+  let s = area_loop_1(x_clone, m, int63!(0), int63!(0));
+  let x_ref = &x;
+  let tmp_1 = x_ref.get_cloned(m);
+  let x_ref_1 = &x;
+  let tmp_2 = x_ref_1.get_cloned(int63!(0));
   std::mem::drop(x);
-  let tmp_5 = y.get_cloned(m);
-  std::mem::drop(y);
-  tmp_3 - tmp_4 * tmp_5
+  add_edge(s, tmp_1, tmp_2)
 }

@@ -75,9 +75,7 @@ For input polynomials $A$ and $B$ of degrees $n$ and $m$, the output polynomial 
 - has degree $n + m$;
 - satisfies $C(x) = A(x)B(x)$ at every integer point $x \in ℤ$. *)
 Definition polymul_spec
-  (A_coeffs B_coeffs : list ℤ)
-  (output : list ℤ)
-  : Prop :=
+  (A_coeffs B_coeffs : list ℤ) (output : list ℤ) : Prop :=
   len output =
     (len A_coeffs + len B_coeffs - 1)%ℕ /\
   forall point : ℤ,
@@ -92,19 +90,14 @@ Record valid_input
   vi_a_length : (2 <= len A_coeffs <= 2 ^ 17)%ℕ;
   vi_b_length : (2 <= len B_coeffs <= 2 ^ 17)%ℕ;
   (* all coefficients fit in a signed 32-bit integer *)
-  vi_a_coeffs :
-    Forall (fun coeff => - 2 ^ 31 <= coeff < 2 ^ 31)
-      A_coeffs;
-  vi_b_coeffs :
-    Forall (fun coeff => - 2 ^ 31 <= coeff < 2 ^ 31)
-      B_coeffs;
+  vi_a_coeffs : Forall (fun coeff => - 2 ^ 31 <= coeff < 2 ^ 31) A_coeffs;
+  vi_b_coeffs : Forall (fun coeff => - 2 ^ 31 <= coeff < 2 ^ 31) B_coeffs;
   (* all coefficients in the result fit in a signed
      32-bit integer : a guarantee of the statement on the
      output, hence a condition on the inputs *)
   vi_product : forall product_coeffs,
     polymul_spec A_coeffs B_coeffs product_coeffs ->
-    Forall (fun coeff => - 2 ^ 31 <= coeff < 2 ^ 31)
-      product_coeffs;
+    Forall (fun coeff => - 2 ^ 31 <= coeff < 2 ^ 31) product_coeffs;
 }.
 
 (** ** Complexity *)
@@ -136,8 +129,7 @@ Program polymul : array sint -> array sint -> array sint.
     returns a represented [output] satisfying
     [polymul_spec]. *)
 Specification polymul_correct :
-  forall (A_coeffs B_coeffs : list ℤ)
-         (A_coeffs_arr B_coeffs_arr : array sint),
+  forall (A_coeffs B_coeffs : list ℤ) (A_coeffs_arr B_coeffs_arr : array sint),
   valid_input A_coeffs B_coeffs ->
   repr A_coeffs_arr A_coeffs ->
   repr B_coeffs_arr B_coeffs ->
@@ -155,8 +147,7 @@ Complexity polymul_cost for polymul.
 (** [@fold complexity bound] ... and runs in at most c1 * (p + q) * (log2 (p + q) + 1) + c2 steps of the cost model on a valid input, p and q the lengths of the two inputs, for two constants
     quantified before the inputs, on every valid input. [@requirement polymul_time_spec] *)
 Specification polymul_time : exists c1 c2 : nat,
-  forall (A_coeffs B_coeffs : list ℤ)
-         (A_coeffs_arr B_coeffs_arr : array sint),
+  forall (A_coeffs B_coeffs : list ℤ) (A_coeffs_arr B_coeffs_arr : array sint),
   valid_input A_coeffs B_coeffs ->
   repr A_coeffs_arr A_coeffs ->
   repr B_coeffs_arr B_coeffs ->

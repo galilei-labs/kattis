@@ -79,25 +79,23 @@ Definition len {A} (l : list A) : N :=
 
 (** [intersection] is a valid intersection number. *)
 Definition is_intersection (neighbour_lists : list (list N))
-    (intersection : N) : Prop :=
+  (intersection : N) : Prop :=
   1 <= intersection <= len neighbour_lists.
 
 (** The list of neighbours supplied for [intersection]. *)
 Definition line (neighbour_lists : list (list N))
-  (intersection : N)
-    : list N :=
+  (intersection : N) : list N :=
   nth (N.to_nat (intersection - 1)) neighbour_lists [].
 
 (** [other] is listed as a neighbour of [intersection]. *)
 Definition neighbours (neighbour_lists : list (list N))
-    (intersection other : N) : Prop :=
+  (intersection other : N) : Prop :=
   In other (line neighbour_lists intersection).
 
 (** [drone_spots] contains [drone_count] distinct intersections, with no two
     adjacent. *)
 Definition placement (neighbour_lists : list (list N))
-  (drone_count : N)
-    (drone_spots : list N) : Prop :=
+  (drone_count : N) (drone_spots : list N) : Prop :=
   len drone_spots = drone_count /\
   NoDup drone_spots /\
   (forall intersection, In intersection drone_spots ->
@@ -108,8 +106,7 @@ Definition placement (neighbour_lists : list (list N))
 
 (** [@inside basincity_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (drone_count : N)
-  (neighbour_lists : list (list N))
-    : Prop := {
+  (neighbour_lists : list (list N)) : Prop := {
   (* 0 <= k <= 15, k the number of drones *)
   vi_k : drone_count <= 15;
   (* 1 <= n <= 10^5, the total number of intersections *)
@@ -146,11 +143,9 @@ Record valid_input (drone_count : N)
     The output is true exactly when the requested number of drones can be
     placed at distinct intersections with no two at neighboring intersections. *)
 Definition basincity_spec (drone_count : N)
-  (neighbour_lists : list (list N))
-    (output : bool) : Prop :=
+  (neighbour_lists : list (list N)) (output : bool) : Prop :=
   output = true <->
-    exists drone_spots, placement neighbour_lists
-      drone_count drone_spots.
+    exists drone_spots, placement neighbour_lists drone_count drone_spots.
 
 (** ** Complexity *)
 
@@ -182,14 +177,12 @@ Program basincity : uint -> array (array uint) -> bool.
     [basincity_spec]. *)
 Specification basincity_correct :
   forall (drone_count : N) (neighbour_lists : list (list N))
-         (drone_count_int : uint)
-           (neighbour_lists_arr : array (array uint)),
+         (drone_count_int : uint) (neighbour_lists_arr : array (array uint)),
   valid_input drone_count neighbour_lists ->
   repr drone_count_int drone_count ->
   repr neighbour_lists_arr neighbour_lists ->
   exists output : bool,
-    repr (basincity drone_count_int neighbour_lists_arr)
-      output /\
+    repr (basincity drone_count_int neighbour_lists_arr) output /\
     basincity_spec drone_count neighbour_lists output.
 
 (** ** Complexity *)
@@ -202,8 +195,7 @@ Complexity basincity_cost for basincity.
     quantified before the inputs, on every valid input. [@requirement basincity_time_spec] *)
 Specification basincity_time : exists c1 c2 : nat,
   forall (drone_count : N) (neighbour_lists : list (list N))
-  (drone_count_int : uint)
-  (neighbour_lists_arr : array (array uint)),
+         (drone_count_int : uint) (neighbour_lists_arr : array (array uint)),
   valid_input drone_count neighbour_lists ->
   repr drone_count_int drone_count ->
   repr neighbour_lists_arr neighbour_lists ->

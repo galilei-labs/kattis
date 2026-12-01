@@ -105,8 +105,7 @@ Definition f_is (perm_size : N) (candidate : list N)
   (amount : N) : Prop :=
   has_count
     (fun rotated => is_rotation_of candidate rotated /\
-                            derangement perm_size rotated)
-                              amount.
+      derangement perm_size rotated) amount.
 
 (** The derangements of size [perm_size] having exactly [perm_size - 2] distinct
     derangement rotations. *)
@@ -132,8 +131,7 @@ Record valid_input (perm_size prime_modulus : N) : Prop := {
     [perm_size - 2] cyclic rotations that are also derangements, modulo
     [prime_modulus]. *)
 Definition derangement_rotations_spec
-  (perm_size prime_modulus : N)
-    (output : N) : Prop :=
+  (perm_size prime_modulus : N) (output : N) : Prop :=
   exists total, has_count (counted perm_size) total /\
     output = total mod prime_modulus.
 
@@ -167,17 +165,13 @@ Program derangement_rotations : uint -> uint -> uint.
     inputs, the program returns a represented output
     satisfying [derangement_rotations_spec]. *)
 Specification derangement_rotations_correct :
-  forall (perm_size prime_modulus : N)
-         (perm_size_int prime_modulus_int : uint),
+  forall (perm_size prime_modulus : N) (perm_size_int prime_modulus_int : uint),
   valid_input perm_size prime_modulus ->
-  repr perm_size_int perm_size
-    -> repr prime_modulus_int prime_modulus ->
+  repr perm_size_int perm_size ->
+  repr prime_modulus_int prime_modulus ->
   exists output : N,
-    repr (derangement_rotations perm_size_int
-      prime_modulus_int)
-      output /\
-    derangement_rotations_spec perm_size prime_modulus
-      output.
+    repr (derangement_rotations perm_size_int prime_modulus_int) output /\
+    derangement_rotations_spec perm_size prime_modulus output.
 
 (** ** Complexity *)
 
@@ -188,11 +182,10 @@ Complexity derangement_rotations_cost for derangement_rotations.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + log2 p + 1) + c2 steps of the cost model on a valid input, n the permutation size and p the modulus (one pass over d with a gcd and a modular power each), for two constants
     quantified before the inputs, on every valid input. [@requirement derangement_rotations_time_spec] *)
 Specification derangement_rotations_time : exists c1 c2 : nat,
-  forall (perm_size prime_modulus : N)
-  (perm_size_int prime_modulus_int : uint),
+  forall (perm_size prime_modulus : N) (perm_size_int prime_modulus_int : uint),
   valid_input perm_size prime_modulus ->
-  repr perm_size_int perm_size
-  -> repr prime_modulus_int prime_modulus ->
+  repr perm_size_int perm_size ->
+  repr prime_modulus_int prime_modulus ->
   derangement_rotations_time_spec c1 c2 (size perm_size_int) (size prime_modulus_int) (cost2 derangement_rotations_cost perm_size_int prime_modulus_int).
 
 (** [@hide] The kernel primitives (int, array, float,

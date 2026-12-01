@@ -82,7 +82,7 @@ Definition slen (word : String.string) : N :=
 (** Every character of [word] is a lowercase English letter. *)
 Definition lowercase (word : String.string) : Prop :=
   forall (k : nat)
-    (letter : ascii), String.get k word = Some letter ->
+         (letter : ascii), String.get k word = Some letter ->
     97 <= N_of_ascii letter <= 122.
 
 (** [prefix] is a prefix of [word]. *)
@@ -93,13 +93,12 @@ Definition starts_with
 (** [prefix_length] is the length of the longest common prefix of [word] and
     [word']. *)
 Definition lcp_length (word word' : String.string)
-  (prefix_length : N)
-  : Prop :=
+  (prefix_length : N) : Prop :=
   exists prefix,
     starts_with word prefix /\ starts_with word' prefix /\
     slen prefix = prefix_length /\
-    forall other, starts_with word other
-      -> starts_with word' other ->
+    forall other, starts_with word other ->
+      starts_with word' other ->
       slen other <= prefix_length.
 
 (** The search compares [query] with the first [compared] database entries, stopping
@@ -171,8 +170,7 @@ Definition baza_time_spec (c1 c2 total_database total_queries n_database n_queri
     - Input [queries]: Words whose search costs are requested.
     - Output [output]: Each output entry counts the words examined plus their common-prefix lengths when searching the ordered dictionary for the corresponding query. *)
 Program baza :
-  array PrimString.string -> array PrimString.string
-    -> array uint.
+  array PrimString.string -> array PrimString.string -> array uint.
 
 (** [@example baza]
     - Sample: 1
@@ -188,10 +186,10 @@ Program baza :
     returns a represented output satisfying [baza_spec]. *)
 Specification baza_correct :
   forall (database queries : list String.string)
-         (database_arr queries_arr : array
-           PrimString.string),
+         (database_arr queries_arr : array PrimString.string),
   valid_input database queries ->
-  repr database_arr database -> repr queries_arr queries ->
+  repr database_arr database ->
+  repr queries_arr queries ->
   exists output : list N,
     repr (baza database_arr queries_arr) output /\
     baza_spec database queries output.
@@ -206,10 +204,10 @@ Complexity baza_cost for baza.
     quantified before the inputs, on every valid input. [@requirement baza_time_spec] *)
 Specification baza_time : exists c1 c2 : nat,
   forall (database queries : list String.string)
-  (database_arr queries_arr : array
-  PrimString.string),
+         (database_arr queries_arr : array PrimString.string),
   valid_input database queries ->
-  repr database_arr database -> repr queries_arr queries ->
+  repr database_arr database ->
+  repr queries_arr queries ->
   baza_time_spec c1 c2 (sizes database_arr) (sizes queries_arr) (size database_arr) (size queries_arr) (cost2 baza_cost database_arr queries_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

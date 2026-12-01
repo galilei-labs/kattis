@@ -28,6 +28,20 @@ pub enum sumbool {
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
+pub struct link<A: 'static, B: 'static> {
+  pub link_source: A,
+  pub link_target: A,
+  pub link_fraction: B,
+}
+
+impl<A: Clone + 'static, B: Clone + 'static> Clone for link<A, B> {
+  fn clone(&self) -> Self {
+    match self {
+      link { link_source: __field0, link_target: __field1, link_fraction: __field2 } => link { link_source: Clone::clone(__field0), link_target: Clone::clone(__field1), link_fraction: Clone::clone(__field2) },
+    }
+  }
+}
+
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::PositiveTag>; };
 
 const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<b::NaturalTag>; };
@@ -95,42 +109,66 @@ pub fn loop_<St: Clone + 'static>(hi: Int63, f: Rc<dyn Fn(Int63, St) -> St>, i: 
   wloop_1::<St>(hi, f, i, s)
 }
 
+// Rocq: Timing.spec.Prelude.link_source
+pub fn link_source<A: Clone + 'static, B: 'static>(l: link<A, B>) -> A {
+  let l_link_source_clone = Clone::clone(&l.link_source);
+  std::mem::drop(l);
+  l_link_source_clone
+}
+
+// Rocq: Timing.spec.Prelude.link_target
+pub fn link_target<A: Clone + 'static, B: 'static>(l: link<A, B>) -> A {
+  let l_link_target_clone = Clone::clone(&l.link_target);
+  std::mem::drop(l);
+  l_link_target_clone
+}
+
 // Rocq: Timing.timing_implem.cnt_step
 // Variant: uncurried
-pub fn cnt_step(xs: Array<Int63>, xd: Array<Int63>, j: Int63, c: Array<Int63>) -> Array<Int63> {
-  let s = xs.get_cloned(j);
-  let d = xd.get_cloned(j);
+pub fn cnt_step(xl: Array<link<Int63, f64>>, j: Int63, c: Array<Int63>) -> Array<Int63> {
+  let xl_ref = &xl;
+  let tmp = xl_ref.get_cloned(j);
+  let s = link_source::<Int63, f64>(tmp);
+  let xl_ref_1 = &xl;
+  let tmp_1 = xl_ref_1.get_cloned(j);
+  let d = link_target::<Int63, f64>(tmp_1);
   if s == d {
-    std::mem::drop(xs);
-    std::mem::drop(xd);
+    std::mem::drop(xl);
     c
   } else {
-    std::mem::drop(xs);
-    std::mem::drop(xd);
-    let tmp = c.get_cloned(s);
-    let c1 = c.set(s, tmp + int63!(1));
-    let tmp_1 = c1.get_cloned(d);
-    c1.set(d, tmp_1 + int63!(1))
+    std::mem::drop(xl);
+    let tmp_2 = c.get_cloned(s);
+    let c1 = c.set(s, tmp_2 + int63!(1));
+    let tmp_3 = c1.get_cloned(d);
+    c1.set(d, tmp_3 + int63!(1))
   }
+}
+
+// Rocq: Timing.spec.Prelude.link_fraction
+pub fn link_fraction<A: 'static, B: Clone + 'static>(l: link<A, B>) -> B {
+  let l_link_fraction_clone = Clone::clone(&l.link_fraction);
+  std::mem::drop(l);
+  l_link_fraction_clone
 }
 
 // Rocq: Timing.timing_implem.out_step
 // Variant: uncurried
-pub fn out_step(xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>, j: Int63, o: Array<f64>) -> Array<f64> {
-  let s = xs.get_cloned(j);
-  let d = xd.get_cloned(j);
+pub fn out_step(xl: Array<link<Int63, f64>>, j: Int63, o: Array<f64>) -> Array<f64> {
+  let xl_ref = &xl;
+  let tmp = xl_ref.get_cloned(j);
+  let s = link_source::<Int63, f64>(tmp);
+  let xl_ref_1 = &xl;
+  let tmp_1 = xl_ref_1.get_cloned(j);
+  let d = link_target::<Int63, f64>(tmp_1);
   if s == d {
-    std::mem::drop(xs);
-    std::mem::drop(xf);
-    std::mem::drop(xd);
+    std::mem::drop(xl);
     o
   } else {
-    std::mem::drop(xs);
-    std::mem::drop(xd);
-    let tmp = o.get_cloned(s);
-    let tmp_1 = xf.get_cloned(j);
-    std::mem::drop(xf);
-    o.set(s, rocq_float64::add(tmp, tmp_1))
+    let tmp_2 = o.get_cloned(s);
+    let xl_ref_2 = &xl;
+    let tmp_3 = xl_ref_2.get_cloned(j);
+    std::mem::drop(xl);
+    o.set(s, rocq_float64::add(tmp_2, link_fraction::<Int63, f64>(tmp_3)))
   }
 }
 
@@ -150,22 +188,22 @@ pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
 
 // Rocq: Timing.timing_implem.elink
 // Variant: borrowed, uncurried
-pub fn elink(xs: &Array<Int63>, xd: &Array<Int63>, xf: &Array<f64>, v: &Array<f64>, e: &Array<f64>, j: Int63, st: (Array<f64>, Array<f64>)) -> (Array<f64>, Array<f64>) {
+pub fn elink(xl: &Array<link<Int63, f64>>, v: &Array<f64>, e: &Array<f64>, j: Int63, st: (Array<f64>, Array<f64>)) -> (Array<f64>, Array<f64>) {
   let j_1 = j;
   let st_1 = st;
-  let s = xs.get_cloned(j_1);
-  let d = xd.get_cloned(j_1);
+  let s = link_source::<Int63, f64>(xl.get_cloned(j_1));
+  let d = link_target::<Int63, f64>(xl.get_cloned(j_1));
   if s == d {
     st_1
   } else {
-    let a_1 = rocq_float64::abs(rocq_float64::mul(xf.get_cloned(j_1), v.get_cloned(s)));
+    let a_1 = rocq_float64::abs(rocq_float64::mul(link_fraction::<Int63, f64>(xl.get_cloned(j_1)), v.get_cloned(s)));
     let st_clone = Clone::clone(&st_1);
     let ein = fst::<Array<f64>, Array<f64>>(st_clone);
     let mac = snd::<Array<f64>, Array<f64>>(st_1);
     let tmp = mac.get_cloned(d);
     let mac1 = mac.set(d, rocq_float64::add(tmp, a_1));
     let tmp_1 = ein.get_cloned(d);
-    let tmp_2 = ein.set(d, rocq_float64::add(tmp_1, rocq_float64::mul(xf.get_cloned(j_1), e.get_cloned(s))));
+    let tmp_2 = ein.set(d, rocq_float64::add(tmp_1, rocq_float64::mul(link_fraction::<Int63, f64>(xl.get_cloned(j_1)), e.get_cloned(s))));
     let tmp_3 = mac1.get_cloned(s);
     (tmp_2, mac1.set(s, rocq_float64::add(tmp_3, a_1)))
   }
@@ -173,21 +211,21 @@ pub fn elink(xs: &Array<Int63>, xd: &Array<Int63>, xf: &Array<f64>, v: &Array<f6
 
 // Rocq: Timing.timing_implem.up
 pub fn up(y: f64) -> f64 {
-  rocq_float64::add(rocq_float64::mul(y, __rocq_global_416), __rocq_global_419)
+  rocq_float64::add(rocq_float64::mul(y, __rocq_global_428), __rocq_global_431)
 }
 
 // Rocq: Timing.timing_implem.coef
 // Variant: borrowed, uncurried
 pub fn coef(ou: &Array<f64>, x: Int63) -> f64 {
   let x_1 = x;
-  rocq_float64::add(rocq_float64::abs(rocq_float64::sub(f64::from_bits(4607182418800017408u64), ou.get_cloned(x_1))), __rocq_global_444)
+  rocq_float64::add(rocq_float64::abs(rocq_float64::sub(f64::from_bits(4607182418800017408u64), ou.get_cloned(x_1))), __rocq_global_456)
 }
 
 // Rocq: Timing.timing_implem.kx
 // Variant: borrowed, uncurried
 pub fn kx(c: &Array<Int63>, x: Int63) -> f64 {
   let x_1 = x;
-  rocq_float64::mul(rocq_float64::of_uint63(c.get_cloned(x_1) + c.get_cloned(x_1) + int63!(3)), __rocq_global_419)
+  rocq_float64::mul(rocq_float64::of_uint63(c.get_cloned(x_1) + c.get_cloned(x_1) + int63!(3)), __rocq_global_431)
 }
 
 // Rocq: Corelib.Init.Datatypes.andb
@@ -216,17 +254,15 @@ pub fn efort(ou: &Array<f64>, c: &Array<Int63>, v: &Array<f64>, e: &Array<f64>, 
 
 // Rocq: Timing.timing_implem.ebound
 // Variant: uncurried
-pub fn ebound(n: Int63, L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>, ou: Array<f64>, c: Array<Int63>, v: Array<f64>, e: Array<f64>) -> (Array<f64>, bool) {
+pub fn ebound(n: Int63, L: Int63, xl: Array<link<Int63, f64>>, ou: Array<f64>, c: Array<Int63>, v: Array<f64>, e: Array<f64>) -> (Array<f64>, bool) {
   let v_clone = Clone::clone(&v);
   let e_clone = Clone::clone(&e);
   let callback: Rc<dyn Fn(Int63, (Array<f64>, Array<f64>)) -> (Array<f64>, Array<f64>)> = Rc::new({
-    move |v33: Int63, v34: (Array<f64>, Array<f64>)| -> (Array<f64>, Array<f64>) {
-      let xs = &xs;
-      let xd = &xd;
-      let xf = &xf;
+    move |v23: Int63, v24: (Array<f64>, Array<f64>)| -> (Array<f64>, Array<f64>) {
+      let xl = &xl;
       let v = &v_clone;
       let e = &e_clone;
-      let tmp = elink(xs, xd, xf, v, e, v33, v34);
+      let tmp = elink(xl, v, e, v23, v24);
       tmp
     }
   });
@@ -235,16 +271,16 @@ pub fn ebound(n: Int63, L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<
   let tmp_1 = fst::<Array<f64>, Array<f64>>(st_clone);
   let tmp_2 = snd::<Array<f64>, Array<f64>>(st);
   let callback_1: Rc<dyn Fn(Int63, (Array<f64>, bool)) -> (Array<f64>, bool)> = Rc::new({
-    let __anf_capture_108 = v;
-    let __anf_capture_110 = e;
-    move |v116: Int63, v117: (Array<f64>, bool)| -> (Array<f64>, bool) {
+    let __anf_capture_96 = v;
+    let __anf_capture_98 = e;
+    move |v104: Int63, v105: (Array<f64>, bool)| -> (Array<f64>, bool) {
       let ou = &ou;
       let c = &c;
-      let v = &__anf_capture_108;
-      let e = &__anf_capture_110;
-      let v112 = &tmp_1;
-      let v114 = &tmp_2;
-      let tmp_3 = efort(ou, c, v, e, v112, v114, v116, v117);
+      let v = &__anf_capture_96;
+      let e = &__anf_capture_98;
+      let v100 = &tmp_1;
+      let v102 = &tmp_2;
+      let tmp_3 = efort(ou, c, v, e, v100, v102, v104, v105);
       tmp_3
     }
   });
@@ -254,41 +290,41 @@ pub fn ebound(n: Int63, L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<
 
 // Rocq: Timing.timing_implem.link_f
 // Variant: uncurried
-pub fn link_f(xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>, v: Array<f64>, j: Int63, w: Array<f64>) -> Array<f64> {
-  let s = xs.get_cloned(j);
-  let d = xd.get_cloned(j);
+pub fn link_f(xl: Array<link<Int63, f64>>, v: Array<f64>, j: Int63, w: Array<f64>) -> Array<f64> {
+  let xl_ref = &xl;
+  let tmp = xl_ref.get_cloned(j);
+  let s = link_source::<Int63, f64>(tmp);
+  let xl_ref_1 = &xl;
+  let tmp_1 = xl_ref_1.get_cloned(j);
+  let d = link_target::<Int63, f64>(tmp_1);
   if s == d {
-    std::mem::drop(xs);
-    std::mem::drop(xf);
     std::mem::drop(v);
-    std::mem::drop(xd);
+    std::mem::drop(xl);
     w
   } else {
-    std::mem::drop(xs);
-    std::mem::drop(xd);
-    let tmp = xf.get_cloned(j);
-    std::mem::drop(xf);
-    let tmp_1 = v.get_cloned(s);
+    let xl_ref_2 = &xl;
+    let tmp_2 = xl_ref_2.get_cloned(j);
+    std::mem::drop(xl);
+    let tmp_3 = link_fraction::<Int63, f64>(tmp_2);
+    let tmp_4 = v.get_cloned(s);
     std::mem::drop(v);
-    let a_1 = rocq_float64::mul(tmp, tmp_1);
-    let tmp_2 = w.get_cloned(d);
-    let w1 = w.set(d, rocq_float64::add(tmp_2, a_1));
-    let tmp_3 = w1.get_cloned(s);
-    w1.set(s, rocq_float64::sub(tmp_3, a_1))
+    let a_1 = rocq_float64::mul(tmp_3, tmp_4);
+    let tmp_5 = w.get_cloned(d);
+    let w1 = w.set(d, rocq_float64::add(tmp_5, a_1));
+    let tmp_6 = w1.get_cloned(s);
+    w1.set(s, rocq_float64::sub(tmp_6, a_1))
   }
 }
 
 // Rocq: Timing.timing_implem.unit_f
 // Variant: uncurried
-pub fn unit_f(L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>, v: Array<f64>) -> Array<f64> {
+pub fn unit_f(L: Int63, xl: Array<link<Int63, f64>>, v: Array<f64>) -> Array<f64> {
   let v_clone = Clone::clone(&v);
   let callback: Rc<dyn Fn(Int63, Array<f64>) -> Array<f64>> = Rc::new({
-    move |v24: Int63, v25: Array<f64>| -> Array<f64> {
-      let xs_clone = Clone::clone(&xs);
-      let xd_clone = Clone::clone(&xd);
-      let xf_clone = Clone::clone(&xf);
+    move |v14: Int63, v15: Array<f64>| -> Array<f64> {
+      let xl_clone = Clone::clone(&xl);
       let tmp = Clone::clone(&v_clone);
-      link_f(xs_clone, xd_clone, xf_clone, tmp, v24, v25)
+      link_f(xl_clone, tmp, v14, v15)
     }
   });
   let tmp_1 = int63!(0);
@@ -300,7 +336,7 @@ pub fn unit_f(L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>, v: A
 
 // Rocq: Timing.timing_implem.tstep
 // Variant: borrowed, uncurried
-pub fn tstep(n: Int63, L: Int63, xs: &Array<Int63>, xd: &Array<Int63>, xf: &Array<f64>, ou: &Array<f64>, c: &Array<Int63>, _j: Int63, st: ((Array<f64>, Array<f64>), bool)) -> ((Array<f64>, Array<f64>), bool) {
+pub fn tstep(n: Int63, L: Int63, xl: &Array<link<Int63, f64>>, ou: &Array<f64>, c: &Array<Int63>, _j: Int63, st: ((Array<f64>, Array<f64>), bool)) -> ((Array<f64>, Array<f64>), bool) {
   let n_1 = n;
   let L_1 = L;
   let st_1 = st;
@@ -309,13 +345,11 @@ pub fn tstep(n: Int63, L: Int63, xs: &Array<Int63>, xd: &Array<Int63>, xf: &Arra
       match ok {
         (e, v) => {
           if *p {
-            let r = ebound(n_1, L_1, Clone::clone(xs), Clone::clone(xd), Clone::clone(xf), Clone::clone(ou), Clone::clone(c), Clone::clone(e), Clone::clone(v));
-            let xs_clone = Clone::clone(xs);
-            let xd_clone = Clone::clone(xd);
-            let xf_clone = Clone::clone(xf);
+            let r = ebound(n_1, L_1, Clone::clone(xl), Clone::clone(ou), Clone::clone(c), Clone::clone(e), Clone::clone(v));
+            let xl_clone = Clone::clone(xl);
             let e_clone = Clone::clone(e);
             std::mem::drop(st_1);
-            let tmp = unit_f(L_1, xs_clone, xd_clone, xf_clone, e_clone);
+            let tmp = unit_f(L_1, xl_clone, e_clone);
             let r_clone = Clone::clone(&r);
             ((tmp, fst::<Array<f64>, bool>(r_clone)), snd::<Array<f64>, bool>(r))
           } else {
@@ -329,16 +363,18 @@ pub fn tstep(n: Int63, L: Int63, xs: &Array<Int63>, xd: &Array<Int63>, xf: &Arra
 
 // Rocq: Timing.timing_implem.adj_step
 // Variant: uncurried
-pub fn adj_step(n: Int63, xs: Array<Int63>, xd: Array<Int63>, l: Int63, a_1: Array<bool>) -> Array<bool> {
-  let s = xs.get_cloned(l);
-  let d = xd.get_cloned(l);
+pub fn adj_step(n: Int63, xl: Array<link<Int63, f64>>, l: Int63, a_1: Array<bool>) -> Array<bool> {
+  let xl_ref = &xl;
+  let tmp = xl_ref.get_cloned(l);
+  let s = link_source::<Int63, f64>(tmp);
+  let xl_ref_1 = &xl;
+  let tmp_1 = xl_ref_1.get_cloned(l);
+  let d = link_target::<Int63, f64>(tmp_1);
   if s == d {
-    std::mem::drop(xs);
-    std::mem::drop(xd);
+    std::mem::drop(xl);
     a_1
   } else {
-    std::mem::drop(xs);
-    std::mem::drop(xd);
+    std::mem::drop(xl);
     a_1.set(s * n + d, true).set(d * n + s, true)
   }
 }
@@ -644,23 +680,26 @@ pub fn fixv(f: f64) -> Rc<BigInt> {
 
 // Rocq: Timing.timing_implem.link_step
 // Variant: uncurried
-pub fn link_step(m: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>, l: Int63, A: Array<Rc<BigInt>>) -> Array<Rc<BigInt>> {
-  let s = xs.get_cloned(l);
-  std::mem::drop(xs);
-  let d = xd.get_cloned(l);
-  std::mem::drop(xd);
-  let tmp = xf.get_cloned(l);
-  std::mem::drop(xf);
-  let F = fixv(tmp);
-  let tmp_1 = d * m + s;
-  let tmp_2 = A.get_cloned(d * m + s);
+pub fn link_step(m: Int63, xl: Array<link<Int63, f64>>, l: Int63, A: Array<Rc<BigInt>>) -> Array<Rc<BigInt>> {
+  let xl_ref = &xl;
+  let tmp = xl_ref.get_cloned(l);
+  let s = link_source::<Int63, f64>(tmp);
+  let xl_ref_1 = &xl;
+  let tmp_1 = xl_ref_1.get_cloned(l);
+  let d = link_target::<Int63, f64>(tmp_1);
+  let xl_ref_2 = &xl;
+  let tmp_2 = xl_ref_2.get_cloned(l);
+  std::mem::drop(xl);
+  let F = fixv(link_fraction::<Int63, f64>(tmp_2));
+  let tmp_3 = d * m + s;
+  let tmp_4 = A.get_cloned(d * m + s);
   let F_clone = Rc::clone(&F);
-  let tmp_3 = b::add(tmp_2, F_clone);
-  let A1 = A.set(tmp_1, tmp_3);
-  let tmp_4 = s * m + s;
-  let tmp_5 = A1.get_cloned(s * m + s);
-  let tmp_6 = b::sub(tmp_5, F);
-  A1.set(tmp_4, tmp_6)
+  let tmp_5 = b::add(tmp_4, F_clone);
+  let A1 = A.set(tmp_3, tmp_5);
+  let tmp_6 = s * m + s;
+  let tmp_7 = A1.get_cloned(s * m + s);
+  let tmp_8 = b::sub(tmp_7, F);
+  A1.set(tmp_6, tmp_8)
 }
 
 // Rocq: Timing.timing_implem.build
@@ -707,15 +746,13 @@ pub fn ident(m: Int63) -> Array<Rc<BigInt>> {
 
 // Rocq: Timing.timing_implem.amat
 // Variant: uncurried
-pub fn amat(m: Int63, L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>) -> Array<Rc<BigInt>> {
+pub fn amat(m: Int63, L: Int63, xl: Array<link<Int63, f64>>) -> Array<Rc<BigInt>> {
   let callback: Rc<dyn Fn(Int63, Array<Rc<BigInt>>) -> Array<Rc<BigInt>>> = Rc::new({
-    let __anf_capture_15 = m;
-    move |v23: Int63, v24: Array<Rc<BigInt>>| -> Array<Rc<BigInt>> {
-      let tmp = Clone::clone(&__anf_capture_15);
-      let xs_clone = Clone::clone(&xs);
-      let xd_clone = Clone::clone(&xd);
-      let xf_clone = Clone::clone(&xf);
-      link_step(tmp, xs_clone, xd_clone, xf_clone, v23, v24)
+    let __anf_capture_9 = m;
+    move |v13: Int63, v14: Array<Rc<BigInt>>| -> Array<Rc<BigInt>> {
+      let tmp = Clone::clone(&__anf_capture_9);
+      let xl_clone = Clone::clone(&xl);
+      link_step(tmp, xl_clone, v13, v14)
     }
   });
   loop_::<Array<Rc<BigInt>>>(L, callback, int63!(0), ident(m))
@@ -723,7 +760,7 @@ pub fn amat(m: Int63, L: Int63, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f6
 
 // Rocq: Timing.timing_implem.splitb
 pub fn splitb(s: Int63) -> bool {
-  andb(__rocq_global_1401 < s, s % int63!(2) == int63!(0))
+  andb(__rocq_global_1390 < s, s % int63!(2) == int63!(0))
 }
 
 // Rocq: Timing.timing_implem.quad
@@ -1153,30 +1190,29 @@ pub fn conv(z: Rc<BigInt>) -> f64 {
 
 // Rocq: Timing.timing_implem.timing_exact
 // Variant: uncurried
-pub fn timing_exact(xt: Int63, xu: Array<f64>, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>) -> f64 {
+pub fn timing_exact(xt: Int63, xu: Array<f64>, xl: Array<link<Int63, f64>>) -> f64 {
   let n = xu.length();
-  let L = xs.length();
+  let L = xl.length();
   let m = (n + int63!(7)) / int63!(8) * int63!(8);
-  let xs_clone = Clone::clone(&xs);
-  let xd_clone = Clone::clone(&xd);
-  let A = amat(m, L, xs_clone, xd_clone, xf);
+  let xl_clone = Clone::clone(&xl);
+  let A = amat(m, L, xl_clone);
   let tmp = pw_1(m, xt, Rc::new(option::<Array<Rc<BigInt>>>::None), A);
-  let (v60, v61) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
-  std::mem::drop(v61);
-  let Rf = match v60 {
-    option::Some(v66) => {
-      v66
+  let (v53, v54) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
+  std::mem::drop(v54);
+  let Rf = match v53 {
+    option::Some(v59) => {
+      v59
     },
     option::None => {
       ident(m)
     },
   };
   let callback: Rc<dyn Fn(Int63) -> Rc<BigInt>> = Rc::new({
-    let __anf_capture_83 = n;
-    let __anf_capture_85 = xu;
+    let __anf_capture_76 = n;
+    let __anf_capture_78 = xu;
     move |s: Int63| -> Rc<BigInt> {
-      let n = &__anf_capture_83;
-      let xu = &__anf_capture_85;
+      let n = &__anf_capture_76;
+      let xu = &__anf_capture_78;
       let n_clone = Clone::clone(n);
       if s < n_clone {
         let tmp_1 = xu.get_cloned(s);
@@ -1188,11 +1224,11 @@ pub fn timing_exact(xt: Int63, xu: Array<f64>, xs: Array<Int63>, xd: Array<Int63
   });
   let uh = build(m, callback);
   let callback_1: Rc<dyn Fn(Int63) -> Rc<BigInt>> = Rc::new({
-    let __anf_capture_129 = m;
+    let __anf_capture_122 = m;
     move |i: Int63| -> Rc<BigInt> {
       let Rf = &Rf;
       let uh = &uh;
-      let m = &__anf_capture_129;
+      let m = &__anf_capture_122;
       let m_clone = Clone::clone(m);
       let Rf_clone = Clone::clone(Rf);
       let uh_clone = Clone::clone(uh);
@@ -1215,128 +1251,114 @@ pub fn timing_exact(xt: Int63, xu: Array<f64>, xs: Array<Int63>, xd: Array<Int63
   });
   let v = build(m, callback_1);
   let callback_3: Rc<dyn Fn(Int63, Array<bool>) -> Array<bool>> = Rc::new({
-    let __anf_capture_215 = n;
-    let __anf_capture_217 = xs;
-    let __anf_capture_219 = xd;
-    move |v221: Int63, v222: Array<bool>| -> Array<bool> {
-      let tmp_6 = Clone::clone(&__anf_capture_215);
-      let tmp_7 = Clone::clone(&__anf_capture_217);
-      let tmp_8 = Clone::clone(&__anf_capture_219);
-      adj_step(tmp_6, tmp_7, tmp_8, v221, v222)
+    let __anf_capture_206 = n;
+    let __anf_capture_208 = xl;
+    move |v210: Int63, v211: Array<bool>| -> Array<bool> {
+      let tmp_6 = Clone::clone(&__anf_capture_206);
+      let tmp_7 = Clone::clone(&__anf_capture_208);
+      adj_step(tmp_6, tmp_7, v210, v211)
     }
   });
   let adj = loop_::<Array<bool>>(L, callback_3, int63!(0), Array::<bool>::make(n * n, false));
   let adj_clone = Clone::clone(&adj);
   let v_clone = Clone::clone(&v);
   let callback_4: Rc<dyn Fn(Int63, Rc<BigInt>) -> Rc<BigInt>> = Rc::new({
-    let __anf_capture_273 = n;
+    let __anf_capture_260 = n;
     move |i: Int63, b_1: Rc<BigInt>| -> Rc<BigInt> {
-      let tmp_9 = faced_z(Clone::clone(&__anf_capture_273), &adj_clone, &v_clone, i);
-      b::min(b_1, tmp_9)
+      let tmp_8 = faced_z(Clone::clone(&__anf_capture_260), &adj_clone, &v_clone, i);
+      b::min(b_1, tmp_8)
     }
   });
-  let tmp_10 = faced_z_owned(n, adj, v, int63!(0));
-  let best = loop_::<Rc<BigInt>>(n, callback_4, int63!(1), tmp_10);
+  let tmp_9 = faced_z_owned(n, adj, v, int63!(0));
+  let best = loop_::<Rc<BigInt>>(n, callback_4, int63!(1), tmp_9);
   conv(best)
 }
 
 // Rocq: Timing.timing_implem.timing_impl
 // Variant: uncurried
-pub fn timing_impl(xt: Int63, xu: Array<f64>, xs: Array<Int63>, xd: Array<Int63>, xf: Array<f64>) -> f64 {
+pub fn timing_impl(xt: Int63, xu: Array<f64>, xl: Array<link<Int63, f64>>) -> f64 {
   let n = xu.length();
-  let L = xs.length();
-  let xs_clone = Clone::clone(&xs);
-  let xd_clone = Clone::clone(&xd);
+  let L = xl.length();
+  let xl_clone = Clone::clone(&xl);
   let callback: Rc<dyn Fn(Int63, Array<Int63>) -> Array<Int63>> = Rc::new({
-    move |v21: Int63, v22: Array<Int63>| -> Array<Int63> {
-      let tmp = Clone::clone(&xs_clone);
-      let tmp_1 = Clone::clone(&xd_clone);
-      cnt_step(tmp, tmp_1, v21, v22)
+    move |v14: Int63, v15: Array<Int63>| -> Array<Int63> {
+      let tmp = Clone::clone(&xl_clone);
+      cnt_step(tmp, v14, v15)
     }
   });
   let c = loop_::<Array<Int63>>(L, callback, int63!(0), Array::<Int63>::make(n, int63!(0)));
-  let xs_clone_1 = Clone::clone(&xs);
-  let xd_clone_1 = Clone::clone(&xd);
-  let xf_clone = Clone::clone(&xf);
+  let xl_clone_1 = Clone::clone(&xl);
   let callback_1: Rc<dyn Fn(Int63, Array<f64>) -> Array<f64>> = Rc::new({
-    move |v72: Int63, v73: Array<f64>| -> Array<f64> {
-      let tmp_2 = Clone::clone(&xs_clone_1);
-      let tmp_3 = Clone::clone(&xd_clone_1);
-      let tmp_4 = Clone::clone(&xf_clone);
-      out_step(tmp_2, tmp_3, tmp_4, v72, v73)
+    move |v53: Int63, v54: Array<f64>| -> Array<f64> {
+      let tmp_1 = Clone::clone(&xl_clone_1);
+      out_step(tmp_1, v53, v54)
     }
   });
   let ou = loop_::<Array<f64>>(L, callback_1, int63!(0), Array::<f64>::make(n, f64::from_bits(0u64)));
-  let xs_clone_2 = Clone::clone(&xs);
-  let xd_clone_2 = Clone::clone(&xd);
-  let xf_clone_1 = Clone::clone(&xf);
+  let xl_clone_2 = Clone::clone(&xl);
   let ou_clone = Clone::clone(&ou);
   let c_clone = Clone::clone(&c);
   let callback_2: Rc<dyn Fn(Int63, ((Array<f64>, Array<f64>), bool)) -> ((Array<f64>, Array<f64>), bool)> = Rc::new({
-    let __anf_capture_129 = n;
-    let __anf_capture_131 = L;
-    move |v143: Int63, v144: ((Array<f64>, Array<f64>), bool)| -> ((Array<f64>, Array<f64>), bool) {
-      let n = &__anf_capture_129;
-      let L = &__anf_capture_131;
-      let xs = &xs_clone_2;
-      let xd = &xd_clone_2;
-      let xf = &xf_clone_1;
+    let __anf_capture_100 = n;
+    let __anf_capture_102 = L;
+    move |v110: Int63, v111: ((Array<f64>, Array<f64>), bool)| -> ((Array<f64>, Array<f64>), bool) {
+      let n = &__anf_capture_100;
+      let L = &__anf_capture_102;
+      let xl = &xl_clone_2;
       let ou = &ou_clone;
       let c = &c_clone;
-      let tmp_5 = tstep(Clone::clone(n), Clone::clone(L), xs, xd, xf, ou, c, v143, v144);
-      tmp_5
+      let tmp_2 = tstep(Clone::clone(n), Clone::clone(L), xl, ou, c, v110, v111);
+      tmp_2
     }
   });
-  let tmp_6 = Array::<f64>::make(n, f64::from_bits(0u64));
+  let tmp_3 = Array::<f64>::make(n, f64::from_bits(0u64));
   let xu_clone = Clone::clone(&xu);
-  let tmp_7 = loop_::<((Array<f64>, Array<f64>), bool)>(xt, callback_2, int63!(0), ((xu_clone, tmp_6), true));
-  match tmp_7 {
-    (v198, v200) => {
-      let p = &v200;
-      match v198 {
-        (v204, v206) => {
-          let e = &v204;
-          let v = &v206;
+  let tmp_4 = loop_::<((Array<f64>, Array<f64>), bool)>(xt, callback_2, int63!(0), ((xu_clone, tmp_3), true));
+  match tmp_4 {
+    (v163, v165) => {
+      let p = &v165;
+      match v163 {
+        (v169, v171) => {
+          let e = &v169;
+          let v = &v171;
           if *p {
-            let xs_clone_3 = Clone::clone(&xs);
-            let xd_clone_3 = Clone::clone(&xd);
+            let xl_clone_3 = Clone::clone(&xl);
             let callback_3: Rc<dyn Fn(Int63, Array<bool>) -> Array<bool>> = Rc::new({
-              let __anf_capture_221 = n;
-              move |v227: Int63, v228: Array<bool>| -> Array<bool> {
-                let tmp_8 = Clone::clone(&__anf_capture_221);
-                let tmp_9 = Clone::clone(&xs_clone_3);
-                let tmp_10 = Clone::clone(&xd_clone_3);
-                adj_step(tmp_8, tmp_9, tmp_10, v227, v228)
+              let __anf_capture_183 = n;
+              move |v187: Int63, v188: Array<bool>| -> Array<bool> {
+                let tmp_5 = Clone::clone(&__anf_capture_183);
+                let tmp_6 = Clone::clone(&xl_clone_3);
+                adj_step(tmp_5, tmp_6, v187, v188)
               }
             });
             let adj = loop_::<Array<bool>>(L, callback_3, int63!(0), Array::<bool>::make(n * n, false));
             let adj_clone = Clone::clone(&adj);
             let e_clone = Clone::clone(e);
             let callback_4: Rc<dyn Fn(Int63, f64) -> f64> = Rc::new({
-              let __anf_capture_278 = n;
+              let __anf_capture_236 = n;
               move |i: Int63, b_1: f64| -> f64 {
-                let tmp_11 = faced_f(Clone::clone(&__anf_capture_278), &adj_clone, &e_clone, i);
-                fmin(b_1, tmp_11)
+                let tmp_7 = faced_f(Clone::clone(&__anf_capture_236), &adj_clone, &e_clone, i);
+                fmin(b_1, tmp_7)
               }
             });
-            let tmp_12 = int63!(0);
+            let tmp_8 = int63!(0);
             let adj_clone_1 = Clone::clone(&adj);
-            let tmp_13 = faced_f_owned(n, adj_clone_1, Clone::clone(e), tmp_12);
-            let o = loop_::<f64>(n, callback_4, int63!(1), tmp_13);
-            let nu = rocq_float64::mul(rocq_float64::of_uint63(n + int63!(1)), __rocq_global_419);
+            let tmp_9 = faced_f_owned(n, adj_clone_1, Clone::clone(e), tmp_8);
+            let o = loop_::<f64>(n, callback_4, int63!(1), tmp_9);
+            let nu = rocq_float64::mul(rocq_float64::of_uint63(n + int63!(1)), __rocq_global_431);
             let adj_clone_2 = Clone::clone(&adj);
             let e_clone_1 = Clone::clone(e);
             let v_clone = Clone::clone(v);
             let callback_5: Rc<dyn Fn(Int63) -> f64> = Rc::new({
-              let __anf_capture_360 = n;
-              move |v370: Int63| -> f64 {
-                let n = &__anf_capture_360;
+              let __anf_capture_318 = n;
+              move |v328: Int63| -> f64 {
+                let n = &__anf_capture_318;
                 let adj = &adj_clone_2;
                 let e = &e_clone_1;
                 let v = &v_clone;
                 let n_clone = Clone::clone(n);
                 let nu_clone = Clone::clone(&nu);
-                fbound(n_clone, adj, e, v, nu_clone, v370)
+                fbound(n_clone, adj, e, v, nu_clone, v328)
               }
             });
             let B = gmax(n, callback_5);
@@ -1345,33 +1367,31 @@ pub fn timing_impl(xt: Int63, xu: Array<f64>, xs: Array<Int63>, xd: Array<Int63>
               std::mem::drop(ou);
               std::mem::drop(c);
               std::mem::drop(xu);
-              std::mem::drop(xf);
-              std::mem::drop(xd);
-              std::mem::drop(xs);
-              std::mem::drop(v206);
-              std::mem::drop(v204);
+              std::mem::drop(xl);
+              std::mem::drop(v171);
+              std::mem::drop(v169);
               o
             } else {
               std::mem::drop(adj);
               std::mem::drop(ou);
               std::mem::drop(c);
-              std::mem::drop(v206);
-              std::mem::drop(v204);
-              timing_exact(xt, xu, xs, xd, xf)
+              std::mem::drop(v171);
+              std::mem::drop(v169);
+              timing_exact(xt, xu, xl)
             }
           } else {
             std::mem::drop(ou);
             std::mem::drop(c);
-            std::mem::drop(v206);
-            std::mem::drop(v204);
-            timing_exact(xt, xu, xs, xd, xf)
+            std::mem::drop(v171);
+            std::mem::drop(v169);
+            timing_exact(xt, xu, xl)
           }
         },
       }
     },
   }
 }
-const __rocq_global_416: f64 = f64::from_bits(4607182418804211712u64);
-const __rocq_global_419: f64 = f64::from_bits(4372995238176751616u64);
-const __rocq_global_444: f64 = f64::from_bits(4472074429978902528u64);
-const __rocq_global_1401: Int63 = int63!(16);
+const __rocq_global_428: f64 = f64::from_bits(4607182418804211712u64);
+const __rocq_global_431: f64 = f64::from_bits(4372995238176751616u64);
+const __rocq_global_456: f64 = f64::from_bits(4472074429978902528u64);
+const __rocq_global_1390: Int63 = int63!(16);

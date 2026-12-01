@@ -130,26 +130,30 @@ Definition insert (K : array pstr) (p : int) (s : pstr) : array pstr * int :=
 Elpi complexity insert.
 Arguments insert_cost : simpl never.
 
-Fixpoint build (y z : array pstr) (m i : int) (K : array pstr) (p : int)
+Definition conflict_array := array (pstr * pstr).
+Elpi complexity fst.
+Elpi complexity snd.
+
+Fixpoint build (y : conflict_array) (m i : int) (K : array pstr) (p : int)
     (H : Acc (Zwf 0) (gap m i)) {struct H} : array pstr * int :=
   match bdec (i <? m) with
   | left Hi =>
-      let (K1, p1) := insert K p y.[i] in
-      let (K2, p2) := insert K1 p1 z.[i] in
-      build y z m (i + 1) K2 p2 (Acc_inv H (dec_step m i Hi))
+      let (K1, p1) := insert K p (fst y.[i]) in
+      let (K2, p2) := insert K1 p1 (snd y.[i]) in
+      build y m (i + 1) K2 p2 (Acc_inv H (dec_step m i Hi))
   | right _ => (K, p)
   end.
 Elpi complexity build.
 Arguments build_cost : simpl never.
 
 (* The conflict graph, a flat p*p table. *)
-Fixpoint fill (y z K : array pstr) (p m i : int) (tbl : array bool)
+Fixpoint fill (y : conflict_array) (K : array pstr) (p m i : int) (tbl : array bool)
     (H : Acc (Zwf 0) (gap m i)) {struct H} : array bool :=
   match bdec (i <? m) with
   | left Hi =>
-      let u := look K p y.[i] in
-      let v := look K p z.[i] in
-      fill y z K p m (i + 1) tbl.[u * p + v <- true].[v * p + u <- true]
+      let u := look K p (fst y.[i]) in
+      let v := look K p (snd y.[i]) in
+      fill y K p m (i + 1) tbl.[u * p + v <- true].[v * p + u <- true]
         (Acc_inv H (dec_step m i Hi))
   | right _ => tbl
   end.
@@ -249,11 +253,11 @@ Fixpoint deepen (tbl : array bool) (p P k : int) (col : array int)
 Elpi complexity deepen.
 Arguments deepen_cost : simpl never.
 
-Definition committees_impl (n : uint) (y z : array pstr) : uint :=
+Definition committees_impl (n : uint) (y : conflict_array) : uint :=
   let m := PArray.length y in
-  let (K, p) := build y z m 0 (PArray.make (m + m) ""%pstring) 0
+  let (K, p) := build y m 0 (PArray.make (m + m) ""%pstring) 0
                   (Zwf_well_founded 0 (gap m 0)) in
-  let tbl := fill y z K p m 0 (PArray.make (p * p) false)
+  let tbl := fill y K p m 0 (PArray.make (p * p) false)
                (Zwf_well_founded 0 (gap m 0)) in
   let P := if p <? 1 then 1 else p in
   deepen tbl p P 1 (PArray.make P 0) (Zwf_well_founded 0 (gap P 1)).
@@ -286,22 +290,22 @@ Lemma shift_eq : forall K t j H, shift K t j H =
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma build_eq : forall y z m i K p H, build y z m i K p H =
+Lemma build_eq : forall y m i K p H, build y m i K p H =
   match bdec (i <? m) with
   | left Hi =>
-      let (K1, p1) := insert K p y.[i] in
-      let (K2, p2) := insert K1 p1 z.[i] in
-      build y z m (i + 1) K2 p2 (Acc_inv H (dec_step m i Hi))
+      let (K1, p1) := insert K p (fst y.[i]) in
+      let (K2, p2) := insert K1 p1 (snd y.[i]) in
+      build y m (i + 1) K2 p2 (Acc_inv H (dec_step m i Hi))
   | right _ => (K, p)
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma fill_eq : forall y z K p m i tbl H, fill y z K p m i tbl H =
+Lemma fill_eq : forall y K p m i tbl H, fill y K p m i tbl H =
   match bdec (i <? m) with
   | left Hi =>
-      let u := look K p y.[i] in
-      let v := look K p z.[i] in
-      fill y z K p m (i + 1) tbl.[u * p + v <- true].[v * p + u <- true]
+      let u := look K p (fst y.[i]) in
+      let v := look K p (snd y.[i]) in
+      fill y K p m (i + 1) tbl.[u * p + v <- true].[v * p + u <- true]
         (Acc_inv H (dec_step m i Hi))
   | right _ => tbl
   end.
@@ -571,26 +575,26 @@ Proof.
         split; [lia|]. rewrite G3 by lia. f_equal. apply int_eq. sia.
 Qed.
 
-Lemma build_spec : forall (y z : array pstr) (m : int),
+Lemma build_spec : forall (y : conflict_array) (m : int),
   ((φ m) <= 4194303)%Z ->
   forall (zz : Z) (i : int) (K : array pstr) (p : int) (H : Acc (Zwf 0) (gap m i)) K' p',
   gap m i = zz -> ((φ i) <= (φ m))%Z ->
   (φ (PArray.length K)) = (2 * (φ m))%Z -> ((φ p) <= 2 * (φ i))%Z -> sorted K p ->
-  (forall j, ((φ j) < (φ i))%Z -> mem K p y.[j] /\ mem K p z.[j]) ->
-  build y z m i K p H = (K', p') ->
+  (forall j, ((φ j) < (φ i))%Z -> mem K p (fst y.[j]) /\ mem K p (snd y.[j])) ->
+  build y m i K p H = (K', p') ->
   (φ (PArray.length K')) = (2 * (φ m))%Z /\ ((φ p') <= 2 * (φ m))%Z /\ sorted K' p' /\
-  (forall j, ((φ j) < (φ m))%Z -> mem K' p' y.[j] /\ mem K' p' z.[j]).
+  (forall j, ((φ j) < (φ m))%Z -> mem K' p' (fst y.[j]) /\ mem K' p' (snd y.[j])).
 Proof.
-  intros y z m Hm zz.
+  intros y m Hm zz.
   induction zz as [zz IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i K p H K' p' Hz Him HK Hp Hs Hmem Hb.
   rewrite build_eq in Hb. destruct (bdec (i <? m)) as [Hi | Hi].
   - pose proof Hi as Hi'. rewrite ltb_spec in Hi'.
     assert (Ei : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
-    destruct (insert K p y.[i]) as [K1 p1] eqn:E1.
-    destruct (insert K1 p1 z.[i]) as [K2 p2] eqn:E2.
-    destruct (insert_spec K p y.[i] K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
-    destruct (insert_spec K1 p1 z.[i] K2 p2 A3 ltac:(rewrite A1; lia) E2)
+    destruct (insert K p (fst y.[i])) as [K1 p1] eqn:E1.
+    destruct (insert K1 p1 (snd y.[i])) as [K2 p2] eqn:E2.
+    destruct (insert_spec K p (fst y.[i]) K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
+    destruct (insert_spec K1 p1 (snd y.[i]) K2 p2 A3 ltac:(rewrite A1; lia) E2)
       as (B1 & B2 & B3 & B4 & B5).
     refine (IH (gap m (i + 1)) _ (i + 1) K2 p2 _ K' p' eq_refl _ _ _ B3 _ Hb);
       [rewrite <- Hz; apply dec_step; exact Hi | lia | rewrite B1, A1; exact HK | lia | ].
@@ -639,25 +643,25 @@ Proof.
     rewrite aget_other by exact N. tauto.
 Qed.
 
-Definition edge (y z K : array pstr) (p : int) (i u v : int) : Prop :=
+Definition edge (y : conflict_array) (K : array pstr) (p : int) (i u v : int) : Prop :=
   exists j : int, ((φ j) < (φ i))%Z /\
-    ((u = look K p y.[j] /\ v = look K p z.[j]) \/
-     (u = look K p z.[j] /\ v = look K p y.[j])).
+    ((u = look K p (fst y.[j]) /\ v = look K p (snd y.[j])) \/
+     (u = look K p (snd y.[j]) /\ v = look K p (fst y.[j]))).
 
-Lemma fill_spec : forall (y z K : array pstr) (p m : int),
+Lemma fill_spec : forall (y : conflict_array) (K : array pstr) (p m : int),
   ((φ p) * (φ p) <= 4194303)%Z ->
   (forall j, ((φ j) < (φ m))%Z ->
-     ((φ (look K p y.[j])) < (φ p))%Z /\ ((φ (look K p z.[j])) < (φ p))%Z) ->
+     ((φ (look K p (fst y.[j]))) < (φ p))%Z /\ ((φ (look K p (snd y.[j]))) < (φ p))%Z) ->
   forall (zz : Z) (i : int) (tbl : array bool) (H : Acc (Zwf 0) (gap m i)),
   gap m i = zz -> ((φ i) <= (φ m))%Z ->
   (φ (PArray.length tbl)) = ((φ p) * (φ p))%Z ->
   (forall u v, ((φ u) < (φ p))%Z -> ((φ v) < (φ p))%Z ->
-     (tbl.[u * p + v] = true <-> edge y z K p i u v)) ->
-  (φ (PArray.length (fill y z K p m i tbl H))) = ((φ p) * (φ p))%Z /\
+     (tbl.[u * p + v] = true <-> edge y K p i u v)) ->
+  (φ (PArray.length (fill y K p m i tbl H))) = ((φ p) * (φ p))%Z /\
   (forall u v, ((φ u) < (φ p))%Z -> ((φ v) < (φ p))%Z ->
-     ((fill y z K p m i tbl H).[u * p + v] = true <-> edge y z K p m u v)).
+     ((fill y K p m i tbl H).[u * p + v] = true <-> edge y K p m u v)).
 Proof.
-  intros y z K p m Hp Hid zz.
+  intros y K p m Hp Hid zz.
   induction zz as [zz IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i tbl H Hz Him Hlen Hinv.
   rewrite fill_eq. destruct (bdec (i <? m)) as [Hi | Hi].
@@ -665,7 +669,7 @@ Proof.
     assert (Ei : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
     cbv zeta.
     destruct (Hid i Hi') as [HU HV].
-    set (U := look K p y.[i]) in *. set (V := look K p z.[i]) in *.
+    set (U := look K p (fst y.[i])) in *. set (V := look K p (snd y.[i])) in *.
     destruct (idx_spec p U V Hp HU HV) as [I1 B1].
     destruct (idx_spec p V U Hp HV HU) as [I2 B2].
     apply (IH (gap m (i + 1))); [rewrite <- Hz; apply dec_step; exact Hi | reflexivity
@@ -1051,18 +1055,22 @@ End Colour.
 (* Strings and arrays: the machine side against the math side          *)
 (* ------------------------------------------------------------------ *)
 
-Lemma arr_len : forall (y : array@{Set} pstr) (a : list String.string), repr y a ->
-  (φ (PArray.length@{Set} y)) = Z.of_nat (List.length a).
-Proof. intros y a [Hl _]. symmetry. exact Hl. Qed.
+Definition field_repr (f : pstr * pstr -> pstr) (y : conflict_array) (a : list String.string) :=
+  (φ (PArray.length y) = Z.of_nat (List.length a)) /\
+  forall j : int, (φ j < Z.of_nat (List.length a))%Z ->
+    repr (f y.[j]) (nth (Z.to_nat (φ j)) a String.EmptyString).
 
-Lemma arr_get : forall (y : array@{Set} pstr) (a : list String.string), repr y a ->
-  forall j : int, ((φ j) < Z.of_nat (List.length a))%Z ->
-  repr (PArray.get@{Set} y j) (nth (Z.to_nat (φ j)) a String.EmptyString).
+Lemma conflict_field (f : pstr * pstr -> pstr) (g : String.string * String.string -> String.string)
+    (y : conflict_array) (rows : list (String.string * String.string)) :
+  repr y rows -> (forall c r, repr c r -> repr (f c) (g r)) -> field_repr f y (map g rows).
 Proof.
-  intros y a [Hl Hc] j Hj.
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as (m & Hm & Hr).
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded j); lia).
-  rewrite of_to_Z in Hr. rewrite (nth_error_nth _ _ _ Hm). exact Hr.
+  intros [L H] F. split; [rewrite length_map; symmetry; exact L|].
+  intros j B. rewrite length_map in B. pose proof (to_Z_bounded j) as J.
+  assert (I : (Z.to_nat (φ j) < List.length rows)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by exact (proj1 J); exact B).
+  destruct (H _ I) as (r & E & R). rewrite Z2Nat.id, of_to_Z in R by exact (proj1 J).
+  pose proof (eq_trans (nth_error_map g _ rows) (f_equal (option_map g) E)) as G.
+  rewrite (nth_error_nth _ _ String.EmptyString G). exact (F _ _ R).
 Qed.
 
 Lemma repr_inj_r : forall (x x' : pstr) (s : String.string),
@@ -1147,13 +1155,13 @@ Proof.
 Qed.
 
 (* The committee of a name, read off the colour of the member it denotes. *)
-Definition pick (a b : list String.string) (y z : array pstr) (F : pstr -> N)
+Definition pick (a b : list String.string) (y : conflict_array) (F : pstr -> N)
     (x : String.string) : N :=
   match idx_of x a with
-  | Some j => F (y.[of_Z (Z.of_nat j)])
+  | Some j => F ((fst y.[of_Z (Z.of_nat j)]))
   | None =>
       match idx_of x b with
-      | Some j => F (z.[of_Z (Z.of_nat j)])
+      | Some j => F ((snd y.[of_Z (Z.of_nat j)]))
       | None => 0%N
       end
   end.
@@ -1162,35 +1170,35 @@ Lemma of_nat_small : forall j : nat, (Z.of_nat j <= 4194303)%Z ->
   (φ (of_Z (Z.of_nat j))) = Z.of_nat j.
 Proof. intros j H. rewrite of_Z_spec. apply Z.mod_small. rewrite wB_val. lia. Qed.
 
-Lemma pick_spec : forall a b (y z : array pstr) (F : pstr -> N),
-  repr y a -> repr z b ->
+Lemma pick_spec : forall a b (y : conflict_array) (F : pstr -> N),
+  field_repr fst y a -> field_repr snd y b ->
   (forall j : int, ((φ j) < Z.of_nat (List.length a))%Z ->
-     pick a b y z F (nth (Z.to_nat (φ j)) a String.EmptyString) = F (y.[j])) /\
+     pick a b y F (nth (Z.to_nat (φ j)) a String.EmptyString) = F ((fst y.[j]))) /\
   (forall j : int, ((φ j) < Z.of_nat (List.length b))%Z ->
-     pick a b y z F (nth (Z.to_nat (φ j)) b String.EmptyString) = F (z.[j])).
+     pick a b y F (nth (Z.to_nat (φ j)) b String.EmptyString) = F ((snd y.[j]))).
 Proof.
-  intros a b y z F Hy Hz.
-  pose proof (arr_len y a Hy) as Ly. pose proof (arr_len z b Hz) as Lz.
-  pose proof (alen_bound y). pose proof (alen_bound z).
+  intros a b y F Hy Hz.
+  pose proof (proj1 Hy) as Ly. pose proof (proj1 Hz) as Lz.
+  pose proof (alen_bound y).
   assert (Ka : forall x (j' : nat), idx_of x a = Some j' ->
-     repr (y.[of_Z (Z.of_nat j')]) x).
+     repr ((fst y.[of_Z (Z.of_nat j')])) x).
   { intros x j' E. destruct (idx_of_some _ _ _ E) as [A B].
     assert (Q : (φ (of_Z (Z.of_nat j'))) = Z.of_nat j') by (apply of_nat_small; lia).
-    pose proof (arr_get y a Hy (of_Z (Z.of_nat j')) ltac:(rewrite Q; lia)) as R.
+    pose proof ((proj2 Hy) (of_Z (Z.of_nat j')) ltac:(rewrite Q; lia)) as R.
     rewrite Q, Nat2Z.id, B in R. exact R. }
   assert (Kb : forall x (j' : nat), idx_of x b = Some j' ->
-     repr (z.[of_Z (Z.of_nat j')]) x).
+     repr ((snd y.[of_Z (Z.of_nat j')])) x).
   { intros x j' E. destruct (idx_of_some _ _ _ E) as [A B].
     assert (Q : (φ (of_Z (Z.of_nat j'))) = Z.of_nat j') by (apply of_nat_small; lia).
-    pose proof (arr_get z b Hz (of_Z (Z.of_nat j')) ltac:(rewrite Q; lia)) as R.
+    pose proof ((proj2 Hz) (of_Z (Z.of_nat j')) ltac:(rewrite Q; lia)) as R.
     rewrite Q, Nat2Z.id, B in R. exact R. }
   split.
-  - intros j Hj. pose proof (arr_get y a Hy j Hj) as R. pose proof (to_Z_bounded j).
+  - intros j Hj. pose proof ((proj2 Hy) j Hj) as R. pose proof (to_Z_bounded j).
     unfold pick.
     assert (Hin : In (nth (Z.to_nat (φ j)) a String.EmptyString) a) by (apply nth_In; lia).
     destruct (idx_of_in _ a Hin) as [j' E].
     rewrite E. f_equal. exact (repr_inj_r _ _ _ (Ka _ _ E) R).
-  - intros j Hj. pose proof (arr_get z b Hz j Hj) as R. pose proof (to_Z_bounded j).
+  - intros j Hj. pose proof ((proj2 Hz) j Hj) as R. pose proof (to_Z_bounded j).
     unfold pick.
     destruct (idx_of (nth (Z.to_nat (φ j)) b String.EmptyString) a) as [j'|] eqn:E.
     + f_equal. exact (repr_inj_r _ _ _ (Ka _ _ E) R).
@@ -1222,31 +1230,121 @@ Qed.
 (* The contract                                                        *)
 (* ------------------------------------------------------------------ *)
 
-Lemma committees_impl_correct : forall (n : N) (a b : list String.string)
-  (x : uint) (y z : array PrimString.string),
-  valid_input n a b -> repr x n -> repr y a -> repr z b ->
-  exists k : N, repr (committees_impl x y z) k /\ committees_spec n a b k.
+(** [member] is the name of a member column_listed in some
+    pair. *)
+Definition column_listed
+  (first_names second_names : list String.string)
+    (member : String.string) : Prop :=
+  In member first_names \/ In member second_names.
+
+(** [committee_of] assigns every column_listed member to a committee numbered from zero
+    through [committee_count - 1]. At least one committee is required. Members not
+    appearing in a pair impose no additional separation constraints. *)
+Definition column_assignment
+  (first_names second_names : list String.string)
+    (committee_count : N) (committee_of : String.string
+      -> N) : Prop :=
+  (0 < committee_count)%N /\
+  forall member, column_listed first_names second_names member ->
+    (committee_of member < committee_count)%N.
+
+(** No pair sits on the same committee. *)
+Definition column_separates
+  (first_names second_names : list String.string)
+    (committee_of : String.string -> N) : Prop :=
+  Forall2 (fun member member' => committee_of member <>
+    committee_of member')
+    first_names second_names.
+
+(** Some column_assignment to [committee_count] committees column_separates every input pair. *)
+Definition column_feasible
+  (first_names second_names : list String.string)
+    (committee_count : N) : Prop :=
+  exists committee_of,
+    column_assignment first_names second_names committee_count
+      committee_of /\
+    column_separates first_names second_names committee_of.
+
+
+(** ** Correctness *)
+
+Definition committees_columns_spec (member_count : N)
+    (first_names second_names : list String.string)
+      (output : N)
+  : Prop :=
+  column_feasible first_names second_names output /\
+  forall output', column_feasible first_names second_names output'
+    ->
+    (output <= output')%N.
+
+Lemma listed_columns rows member : listed rows member <-> column_listed (map fst rows) (map snd rows) member.
 Proof.
-  intros n a b x y z Hv _ Hy Hz.
-  destruct Hv as [Vn Vm Vp Vd _ _ _].
+  unfold listed, column_listed. split.
+  - intros (a & b & H & [-> | ->]).
+    + left. exact (in_map fst _ _ H).
+    + right. exact (in_map snd _ _ H).
+  - intros [H | H]; apply in_map_iff in H;
+      destruct H as ([a b] & E & H); cbn in E; exists a, b; auto.
+Qed.
+
+Lemma conflicts_fields (P : String.string -> String.string -> Prop) rows :
+  Forall (fun '(a,b) => P a b) rows <-> Forall2 P (map fst rows) (map snd rows).
+Proof.
+  induction rows as [|[a b] rest IH].
+  - split; intro; constructor.
+  - cbn [map fst snd]. split; intro H; inversion H; subst; constructor; now try apply IH.
+Qed.
+
+Lemma distinct_conflicts n rows : valid_input n rows ->
+  Forall2 (fun a b => a <> b) (map fst rows) (map snd rows).
+Proof.
+  intros [_ _ Hr _]. apply conflicts_fields.
+  eapply Forall_impl; [|exact Hr]. intros [a b] H. cbn in H. tauto.
+Qed.
+
+Lemma listed_members n rows : valid_input n rows ->
+  exists members : list String.string, len members = n /\ NoDup members /\
+    forall member, column_listed (map fst rows) (map snd rows) member -> In member members.
+Proof.
+  intros [_ _ _ (xs & L & D & F)]. exists xs. split; [exact L|]. split; [exact D|].
+  intros x H. apply F. now apply listed_columns.
+Qed.
+
+Lemma feasible_columns rows k : feasible rows k <-> column_feasible (map fst rows) (map snd rows) k.
+Proof.
+  unfold feasible, separates, column_feasible, column_assignment, column_separates. split.
+  - intros (c & N & R & S). exists c. split; [split | apply conflicts_fields; exact S].
+    + exact N.
+    + intros x H. apply R. now apply listed_columns.
+  - intros (c & [N R] & S). exists c. split; [exact N|]. split.
+    + intros x H. apply R. now apply listed_columns.
+    + apply conflicts_fields. exact S.
+Qed.
+
+Lemma committees_impl_correct : forall (n : N) (a b : list String.string)
+  (x : uint) (y : conflict_array),
+  (1 <= n <= 15)%N -> (len a <= n * (n - 1) / 2)%N ->
+  len b = len a -> Forall2 (fun a b => a <> b) a b -> repr x n -> field_repr fst y a -> field_repr snd y b ->
+  exists k : N, repr (committees_impl x y) k /\ committees_columns_spec n a b k.
+Proof.
+  intros n a b x y Vn Vm Vp Vd _ Hy Hz.
   unfold len in Vm, Vp.
   assert (Hm105 : (N.of_nat (List.length a) <= 105)%N).
   { assert (n * (n - 1) <= 15 * 14)%N by (apply N.mul_le_mono; lia).
     assert (n * (n - 1) / 2 <= 105)%N by (apply N.div_le_upper_bound; lia).
     lia. }
-  pose proof (arr_len y a Hy) as Ly. pose proof (arr_len z b Hz) as Lz.
+  pose proof (proj1 Hy) as Ly. pose proof (proj1 Hz) as Lz.
   assert (Lab : List.length b = List.length a) by lia.
   unfold committees_impl.
   set (m := PArray.length y).
   assert (Hm : (φ m) = Z.of_nat (List.length a)) by exact Ly.
-  assert (Hmz : (φ (PArray.length z)) = (φ m)) by lia.
   assert (Hm' : ((φ m) <= 105)%Z) by lia.
   pose proof (to_Z_bounded m) as Bm.
   assert (Hmm : (φ (m + m)) = (2 * (φ m))%Z) by sia.
   (* naming *)
-  destruct (build y z m 0 (PArray.make (m + m) ""%pstring) 0
+  destruct (build y m 0 (PArray.make (m + m) ""%pstring) 0
               (Zwf_well_founded 0 (gap m 0))) as [K p] eqn:Eb.
-  destruct (build_spec y z m ltac:(lia) _ 0 (PArray.make (m + m) ""%pstring) 0
+  destruct (build_spec y m ltac:(lia) _ 0 (PArray.make (m + m) ""%pstring) 0
               (Zwf_well_founded 0 (gap m 0)) K p eq_refl
               ltac:(change (φ 0) with 0%Z; lia)
               ltac:(rewrite alen_make by lia; exact Hmm)
@@ -1259,41 +1357,41 @@ Proof.
   assert (Epp : (φ (p * p)) = ((φ p) * (φ p))%Z)
     by (rewrite mul_spec; apply Z.mod_small; rewrite wB_val; nia).
   assert (Hfy : forall j, ((φ j) < (φ m))%Z ->
-            ((φ (look K p y.[j])) < (φ p))%Z /\ K.[look K p y.[j]] = y.[j])
+            ((φ (look K p (fst y.[j]))) < (φ p))%Z /\ K.[look K p (fst y.[j])] = (fst y.[j]))
     by (intros j Hj; apply look_found; [exact Bs | apply Bmem; exact Hj]).
   assert (Hfz : forall j, ((φ j) < (φ m))%Z ->
-            ((φ (look K p z.[j])) < (φ p))%Z /\ K.[look K p z.[j]] = z.[j])
+            ((φ (look K p (snd y.[j]))) < (φ p))%Z /\ K.[look K p (snd y.[j])] = (snd y.[j]))
     by (intros j Hj; apply look_found; [exact Bs | apply Bmem; exact Hj]).
   assert (Hid : forall j, ((φ j) < (φ m))%Z ->
-            ((φ (look K p y.[j])) < (φ p))%Z /\ ((φ (look K p z.[j])) < (φ p))%Z)
+            ((φ (look K p (fst y.[j]))) < (φ p))%Z /\ ((φ (look K p (snd y.[j]))) < (φ p))%Z)
     by (intros j Hj; split; [apply Hfy | apply Hfz]; exact Hj).
   (* the math names of pair j *)
   assert (Ta : forall j, ((φ j) < (φ m))%Z ->
-            toS y.[j] = nth (Z.to_nat (φ j)) a String.EmptyString)
-    by (intros j Hj; apply repr_toS; apply arr_get; [exact Hy | lia]).
+            toS (fst y.[j]) = nth (Z.to_nat (φ j)) a String.EmptyString)
+    by (intros j Hj; apply repr_toS; apply (proj2 Hy); lia).
   assert (Tb : forall j, ((φ j) < (φ m))%Z ->
-            toS z.[j] = nth (Z.to_nat (φ j)) b String.EmptyString)
-    by (intros j Hj; apply repr_toS; apply arr_get; [exact Hz | lia]).
+            toS (snd y.[j]) = nth (Z.to_nat (φ j)) b String.EmptyString)
+    by (intros j Hj; apply repr_toS; apply (proj2 Hz); lia).
   assert (Sep : forall j, ((φ j) < (φ m))%Z ->
             nth (Z.to_nat (φ j)) a String.EmptyString <>
             nth (Z.to_nat (φ j)) b String.EmptyString).
   { intros j Hj. apply (Forall2_nth' _ a b _ _ Vd). lia. }
   cbv beta iota zeta.
   (* the conflict table *)
-  destruct (fill_spec y z K p m Hpp Hid _ 0 (PArray.make (p * p) false)
+  destruct (fill_spec y K p m Hpp Hid _ 0 (PArray.make (p * p) false)
               (Zwf_well_founded 0 (gap m 0)) eq_refl
               ltac:(change (φ 0) with 0%Z; lia)
               ltac:(rewrite alen_make by lia; exact Epp)) as [Tl Ti].
   { intros u v Hu Hv. rewrite aget_make. split; [discriminate|].
     intros [j [Hj _]]. change (φ 0) with 0%Z in Hj. pose proof (to_Z_bounded j). lia. }
-  set (tbl := fill y z K p m 0 (PArray.make (p * p) false) (Zwf_well_founded 0 (gap m 0))) in *.
+  set (tbl := fill y K p m 0 (PArray.make (p * p) false) (Zwf_well_founded 0 (gap m 0))) in *.
   assert (Hsym : forall u v, ((φ u) < (φ p))%Z -> ((φ v) < (φ p))%Z -> adj tbl p u v -> adj tbl p v u).
   { intros u v Hu Hv. unfold adj. rewrite !Ti by assumption.
     intros [j [Hj [[-> ->] | [-> ->]]]]; exists j; split; auto. }
   assert (Hnl : forall u, ((φ u) < (φ p))%Z -> ~ adj tbl p u u).
   { intros u Hu. unfold adj. rewrite Ti by assumption.
     intros [j [Hj Hor]].
-    assert (E : look K p y.[j] = look K p z.[j]) by (destruct Hor as [[E1 E2]|[E1 E2]]; congruence).
+    assert (E : look K p (fst y.[j]) = look K p (snd y.[j])) by (destruct Hor as [[E1 E2]|[E1 E2]]; congruence).
     destruct (Hfy j Hj) as [_ Ky]. destruct (Hfz j Hj) as [_ Kz].
     apply (Sep j Hj). rewrite <- (Ta j Hj), <- (Tb j Hj), <- Ky, <- Kz, E. reflexivity. }
   (* the colouring *)
@@ -1315,11 +1413,11 @@ Proof.
   - (* r committees suffice *)
     destruct D2 as [g [Gp Gb]].
     set (F := fun s : pstr => Z.to_N (φ (g (look K p s)))).
-    destruct (pick_spec a b y z F Hy Hz) as [Pa Pb].
+    destruct (pick_spec a b y F Hy Hz) as [Pa Pb].
     assert (Hk : forall k : nat, (k < List.length a)%nat ->
               exists j : int, ((φ j) < (φ m))%Z /\ Z.to_nat (φ j) = k).
     { intros k Hk. exists (of_Z (Z.of_nat k)). rewrite of_nat_small by lia. split; lia. }
-    exists (pick a b y z F). split; [split|].
+    exists (pick a b y F). split; [split|].
     + change 0%N with (Z.to_N 0). apply Z2N.inj_lt; lia.
     + intros s [Hin|Hin]; apply (In_nth _ _ String.EmptyString) in Hin as [k [Hk' <-]].
       * destruct (Hk k Hk') as [j [Hj <-]]. rewrite Pa by lia. unfold F.
@@ -1331,12 +1429,12 @@ Proof.
     + apply (Forall2_of_nth _ _ _ String.EmptyString String.EmptyString); [lia|].
       intros k Hk'. destruct (Hk k Hk') as [j [Hj <-]].
       rewrite Pa, Pb by lia. unfold F. intros E.
-      assert (Ad : adj tbl p (look K p y.[j]) (look K p z.[j])).
+      assert (Ad : adj tbl p (look K p (fst y.[j])) (look K p (snd y.[j]))).
       { unfold adj. rewrite Ti by (apply Hid; exact Hj).
         exists j. split; [exact Hj|]. left. split; reflexivity. }
       apply (Gp _ _ (proj1 (Hfy j Hj)) (proj1 (Hfz j Hj)) Ad).
-      pose proof (to_Z_bounded (g (look K p y.[j]))).
-      pose proof (to_Z_bounded (g (look K p z.[j]))).
+      pose proof (to_Z_bounded (g (look K p (fst y.[j])))).
+      pose proof (to_Z_bounded (g (look K p (snd y.[j])))).
       apply int_eq. apply Z2N.inj; [lia | lia | exact E].
   - (* no fewer *)
     intros k' [c [[Hk0 Hc] Hsep]].
@@ -1375,15 +1473,25 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition committees : uint -> array PrimString.string -> array PrimString.string -> uint :=
-  committees_impl.
+Definition committees : uint -> conflict_array -> uint := committees_impl.
 Elpi complexity committees.
 
-Definition committees_correct : forall (n : N) (a b : list String.string)
-         (x : uint) (y z : array PrimString.string),
-  valid_input n a b -> repr x n -> repr y a -> repr z b ->
-  exists k : N, repr (committees x y z) k /\ committees_spec n a b k
-  := committees_impl_correct.
+Lemma committees_correct :
+  forall (n : N) (rows : list (String.string * String.string))
+         (x : uint) (y : array (PrimString.string * PrimString.string)),
+  valid_input n rows -> repr x n -> repr y rows ->
+  exists k : N, repr (committees x y) k /\ committees_spec n rows k.
+Proof.
+  intros n rows x y Hv Hx Hr. unfold committees_spec.
+  pose proof (distinct_conflicts n rows Hv) as Vd.
+  destruct Hv as [Vn Count _ _].
+  assert (Vm : (len (map fst rows) <= n * (n - 1) / 2)%N) by (unfold len; now rewrite length_map).
+  assert (Vp : len (map snd rows) = len (map fst rows)) by (unfold len; now rewrite !length_map).
+  setoid_rewrite feasible_columns.
+  exact (committees_impl_correct n (map fst rows) (map snd rows) x y Vn Vm Vp Vd Hx
+    (conflict_field fst fst y rows Hr (fun _ _ R => proj1 R))
+    (conflict_field snd snd y rows Hr (fun _ _ R => proj2 R))).
+Qed.
 
 (* ================================================================== *)
 (* Cost: the bound committees_time                                     *)
@@ -1401,33 +1509,33 @@ Definition committees_correct : forall (n : N) (a b : list String.string)
    at most (k - c) * (M + GB R-1) + M steps, M = 50 p + 300 the work of
    one node (okc scans the v earlier members); GB R + M <= 2 M (k+1)^R. *)
 
-Lemma build_mono : forall (y z : array pstr) (m : int),
+Lemma build_mono : forall (y : conflict_array) (m : int),
   forall (zz : Z) (i : int) (K : array pstr) (p : int) (H : Acc (Zwf 0) (gap m i)),
   gap m i = zz -> ((φ i) <= (φ m))%Z ->
   (φ (PArray.length K)) = (2 * (φ m))%Z -> ((φ p) <= 2 * (φ i))%Z -> sorted K p ->
-  ((φ p) <= (φ (snd (build y z m i K p H))))%Z.
+  ((φ p) <= (φ (snd (build y m i K p H))))%Z.
 Proof.
-  intros y z m zz.
+  intros y m zz.
   induction zz as [zz IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i K p H Hz Him HK Hp Hs.
   rewrite build_eq. destruct (bdec (i <? m)) as [Hi | Hi].
   - pose proof Hi as Hi'. rewrite ltb_spec in Hi'.
     assert (Ei : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
-    destruct (insert K p y.[i]) as [K1 p1] eqn:E1.
-    destruct (insert K1 p1 z.[i]) as [K2 p2] eqn:E2.
-    destruct (insert_spec K p y.[i] K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
-    destruct (insert_spec K1 p1 z.[i] K2 p2 A3 ltac:(rewrite A1; lia) E2)
+    destruct (insert K p (fst y.[i])) as [K1 p1] eqn:E1.
+    destruct (insert K1 p1 (snd y.[i])) as [K2 p2] eqn:E2.
+    destruct (insert_spec K p (fst y.[i]) K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
+    destruct (insert_spec K1 p1 (snd y.[i]) K2 p2 A3 ltac:(rewrite A1; lia) E2)
       as (B1 & B2 & B3 & B4 & B5).
     pose proof (IH (gap m (i + 1)) ltac:(rewrite <- Hz; apply dec_step; exact Hi) (i + 1) K2 p2 (Acc_inv H (dec_step m i Hi)) eq_refl
        ltac:(lia) ltac:(rewrite B1, A1; exact HK) ltac:(lia) B3). lia.
   - cbn. lia.
 Qed.
 
-Lemma build_unfold : forall y z m i K p H (e : (i <? m) = true) K1 p1 K2 p2,
-  insert K p y.[i] = (K1, p1) -> insert K1 p1 z.[i] = (K2, p2) ->
-  build y z m i K p H = build y z m (i + 1) K2 p2 (Acc_inv H (dec_step m i e)).
+Lemma build_unfold : forall y m i K p H (e : (i <? m) = true) K1 p1 K2 p2,
+  insert K p (fst y.[i]) = (K1, p1) -> insert K1 p1 (snd y.[i]) = (K2, p2) ->
+  build y m i K p H = build y m (i + 1) K2 p2 (Acc_inv H (dec_step m i e)).
 Proof.
-  intros y z m i K p H e K1 p1 K2 p2 E1 E2. rewrite build_eq.
+  intros y m i K p H e K1 p1 K2 p2 E1 E2. rewrite build_eq.
   destruct (bdec (i <? m)) as [e'|e']; [|congruence].
   assert (e' = e) by apply Eqdep_dec.UIP_dec, Bool.bool_dec. subst e'.
   rewrite E1, E2. reflexivity.
@@ -1462,31 +1570,31 @@ Proof.
         split; [lia|]. apply S2. lia.
 Qed.
 
-Definition src (y z K : array pstr) (i p : int) : Prop :=
-  forall t, ((φ t) < (φ p))%Z -> exists j, ((φ j) < (φ i))%Z /\ (K.[t] = y.[j] \/ K.[t] = z.[j]).
+Definition src (y : conflict_array) (K : array pstr) (i p : int) : Prop :=
+  forall t, ((φ t) < (φ p))%Z -> exists j, ((φ j) < (φ i))%Z /\ (K.[t] = (fst y.[j]) \/ K.[t] = (snd y.[j])).
 
-Lemma build_extra : forall (y z : array pstr) (m : int),
+Lemma build_extra : forall (y : conflict_array) (m : int),
   ((φ m) <= 4194303)%Z ->
   forall (zz : Z) (i : int) (K : array pstr) (p : int) (H : Acc (Zwf 0) (gap m i)) K' p',
   gap m i = zz -> ((φ i) <= (φ m))%Z ->
   (φ (PArray.length K)) = (2 * (φ m))%Z -> ((φ p) <= 2 * (φ i))%Z -> sorted K p ->
-  src y z K i p ->
-  build y z m i K p H = (K', p') ->
-  ((φ p) <= (φ p'))%Z /\ src y z K' m p'.
+  src y K i p ->
+  build y m i K p H = (K', p') ->
+  ((φ p) <= (φ p'))%Z /\ src y K' m p'.
 Proof.
-  intros y z m Hm zz.
+  intros y m Hm zz.
   induction zz as [zz IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i K p H K' p' Hz Him HK Hp Hs Hsrc Hb.
   rewrite build_eq in Hb. destruct (bdec (i <? m)) as [Hi | Hi].
   - pose proof Hi as Hi'. rewrite ltb_spec in Hi'.
     assert (Ei : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
-    destruct (insert K p y.[i]) as [K1 p1] eqn:E1.
-    destruct (insert K1 p1 z.[i]) as [K2 p2] eqn:E2.
-    destruct (insert_spec K p y.[i] K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
-    destruct (insert_spec K1 p1 z.[i] K2 p2 A3 ltac:(rewrite A1; lia) E2)
+    destruct (insert K p (fst y.[i])) as [K1 p1] eqn:E1.
+    destruct (insert K1 p1 (snd y.[i])) as [K2 p2] eqn:E2.
+    destruct (insert_spec K p (fst y.[i]) K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
+    destruct (insert_spec K1 p1 (snd y.[i]) K2 p2 A3 ltac:(rewrite A1; lia) E2)
       as (B1 & B2 & B3 & B4 & B5).
-    pose proof (insert_src K p y.[i] K1 p1 Hs ltac:(lia) E1) as C1.
-    pose proof (insert_src K1 p1 z.[i] K2 p2 A3 ltac:(rewrite A1; lia) E2) as C2.
+    pose proof (insert_src K p (fst y.[i]) K1 p1 Hs ltac:(lia) E1) as C1.
+    pose proof (insert_src K1 p1 (snd y.[i]) K2 p2 A3 ltac:(rewrite A1; lia) E2) as C2.
     destruct (IH (gap m (i + 1)) ltac:(rewrite <- Hz; apply dec_step; exact Hi) (i + 1) K2 p2 (Acc_inv H (dec_step m i Hi)) K' p' eq_refl
        ltac:(lia) ltac:(rewrite B1, A1; exact HK) ltac:(lia) B3) as [D1 D2]; [| exact Hb |].
     + intros t Ht. destruct (C2 t Ht) as [Q | (t1 & Ht1 & Q)].
@@ -1504,29 +1612,29 @@ Lemma ztn x : (match x with Z.pos q => PosDef.Pos.to_nat q | _ => 0%nat end) = Z
 Proof. reflexivity. Qed.
 Ltac refold := unfold Uint63.to_nat in *; repeat (rewrite ztn in * ).
 (* The names table holds at most n names: p <= n. *)
-Lemma table_le_n : forall (n : N) (a b : list String.string) (y z : array pstr) (K : array pstr) (p : int),
-  valid_input n a b -> repr y a -> repr z b ->
-  sorted K p -> src y z K (PArray.length y) p ->
+Lemma table_le_n : forall (n : N) (a b : list String.string) (y : conflict_array) (K : array pstr) (p : int),
+  len b = len a ->
+  (exists members : list String.string, len members = n /\ NoDup members /\ forall member, column_listed a b member -> In member members) -> field_repr fst y a -> field_repr snd y b ->
+  sorted K p -> src y K (PArray.length y) p ->
   ((φ p) <= Z.of_N n)%Z.
 Proof.
-  intros n a b y z K p Hv Hy Hz Hs Hsrc.
-  destruct Hv as [_ _ Vp _ _ _ Vmem].
+  intros n a b y K p Vp Vmem Hy Hz Hs Hsrc.
   destruct Vmem as (members & Lm & ND & Hin).
   unfold len in Vp, Lm.
-  assert (Ly : φ (PArray.length y) = Z.of_nat (List.length a)) by exact (arr_len y a Hy).
-  assert (Lz : φ (PArray.length z) = Z.of_nat (List.length b)) by exact (arr_len z b Hz).
+  assert (Ly : φ (PArray.length y) = Z.of_nat (List.length a)) by exact (proj1 Hy).
+  assert (Lz : φ (PArray.length y) = Z.of_nat (List.length b)) by exact (proj1 Hz).
   (* each cell of the table is a represented listed name *)
   assert (Hcell : forall t, ((φ t) < (φ p))%Z ->
             repr K.[t] (toS K.[t]) /\ In (toS K.[t]) members).
   { intros t Ht. destruct (Hsrc t Ht) as (j & Hj & [Q | Q]).
     all: assert (Hj' : (φ j < Z.of_nat (List.length a))%Z) by (rewrite <- Ly; exact Hj).
     all: assert (Hj'' : (φ j < Z.of_nat (List.length b))%Z) by lia.
-    - assert (R : repr y.[j] (nth (Z.to_nat (φ j)) a String.EmptyString))
-        by (apply arr_get; [exact Hy | lia]).
+    - assert (R : repr (fst y.[j]) (nth (Z.to_nat (φ j)) a String.EmptyString))
+        by (apply (proj2 Hy); lia).
       rewrite Q. rewrite (repr_toS _ _ R). split; [exact R|].
       apply Hin. left. apply nth_In. lia.
-    - assert (R : repr z.[j] (nth (Z.to_nat (φ j)) b String.EmptyString))
-        by (apply arr_get; [exact Hz | lia]).
+    - assert (R : repr (snd y.[j]) (nth (Z.to_nat (φ j)) b String.EmptyString))
+        by (apply (proj2 Hz); lia).
       rewrite Q. rewrite (repr_toS _ _ R). split; [exact R|].
       apply Hin. right. apply nth_In. lia. }
   pose proof (to_Z_bounded p) as Bp.
@@ -1553,25 +1661,24 @@ Proof.
   rewrite length_map, length_seq in Le. lia.
 Qed.
 
-Lemma build_le_n : forall (n : N) (a b : list String.string) (x : uint) (y z : array pstr) K p,
-  valid_input n a b -> repr x n -> repr y a -> repr z b ->
-  build y z (PArray.length y) 0 (PArray.make (PArray.length y + PArray.length y) ""%pstring) 0
+Lemma build_le_n : forall (n : N) (a b : list String.string) (x : uint) (y : conflict_array) K p,
+  (1 <= n <= 15)%N -> (len a <= n * (n - 1) / 2)%N ->
+  len b = len a -> (exists members : list String.string, len members = n /\ NoDup members /\ forall member, column_listed a b member -> In member members) -> repr x n -> field_repr fst y a -> field_repr snd y b ->
+  build y (PArray.length y) 0 (PArray.make (PArray.length y + PArray.length y) ""%pstring) 0
     (Zwf_well_founded 0 (gap (PArray.length y) 0)) = (K, p) ->
   ((φ p) <= (φ x))%Z.
 Proof.
-  intros n a b x y z K p Hv Hx Hy Hz Eb.
-  pose proof Hv as Hv'.
-  destruct Hv' as [Vn Vm Vp Vd _ _ _].
+  intros n a b x y K p Vn Vm Vp Vmem Hx Hy Hz Eb.
   unfold len in Vm, Vp.
   assert (Hm105 : (N.of_nat (List.length a) <= 105)%N).
   { assert (n * (n - 1) <= 15 * 14)%N by (apply N.mul_le_mono; lia).
     assert (n * (n - 1) / 2 <= 105)%N by (apply N.Div0.div_le_upper_bound; lia).
     lia. }
-  assert (Ly : φ (PArray.length y) = Z.of_nat (List.length a)) by exact (arr_len y a Hy).
+  assert (Ly : φ (PArray.length y) = Z.of_nat (List.length a)) by exact (proj1 Hy).
   set (m := PArray.length y) in *.
   pose proof (to_Z_bounded m) as Bm.
   assert (Hmm : (φ (m + m)) = (2 * (φ m))%Z) by sia.
-  destruct (build_spec y z m ltac:(lia) _ 0 (PArray.make (m + m) ""%pstring) 0
+  destruct (build_spec y m ltac:(lia) _ 0 (PArray.make (m + m) ""%pstring) 0
               (Zwf_well_founded 0 (gap m 0)) K p eq_refl
               ltac:(change (φ 0) with 0%Z; lia)
               ltac:(rewrite alen_make by lia; exact Hmm)
@@ -1579,7 +1686,7 @@ Proof.
               ltac:(intros i j Hij; change (φ 0) with 0%Z in Hij; pose proof (to_Z_bounded i); lia)
               ltac:(intros j Hj; change (φ 0) with 0%Z in Hj; pose proof (to_Z_bounded j); lia)
               Eb) as (BK & Bp & Bs & Bmem).
-  destruct (build_extra y z m ltac:(lia) _ 0 (PArray.make (m + m) ""%pstring) 0
+  destruct (build_extra y m ltac:(lia) _ 0 (PArray.make (m + m) ""%pstring) 0
               (Zwf_well_founded 0 (gap m 0)) K p eq_refl
               ltac:(change (φ 0) with 0%Z; lia)
               ltac:(rewrite alen_make by lia; exact Hmm)
@@ -1587,7 +1694,7 @@ Proof.
               ltac:(intros i j Hij; change (φ 0) with 0%Z in Hij; pose proof (to_Z_bounded i); lia)
               ltac:(intros t Ht; change (φ 0) with 0%Z in Ht; pose proof (to_Z_bounded t); lia)
               Eb) as [_ Src].
-  pose proof (table_le_n n a b y z K p Hv Hy Hz Bs Src) as L.
+  pose proof (table_le_n n a b y K p Vp Vmem Hy Hz Bs Src) as L.
   unfold repr, repr_uint in Hx. pose proof (to_Z_bounded x). lia.
 Qed.
 
@@ -1757,41 +1864,49 @@ Ltac gen_ins := zall insert_cost;
   | extract (extract (insert_cost stepsCM ?K ?KC) ?p ?pC) ?s ?sC => genc X (insert_time K KC p pC s sC)
   end end.
 
-Lemma build_time y yC z zC m mC i iC K KC p pC H HC :
+Ltac unpack_conflict y yC i :=
+  let w := fresh "rowC" in let row := fresh "row" in
+  set (w := array_elems yC i) in *; clearbody w;
+  set (row := @PArray.get (pstr * pstr) y i) in *;
+  change (prod_cost stepsCM pstr (string_cost stepsCM) pstr (string_cost stepsCM) row) in w;
+  clearbody row; destruct w;
+  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+
+Lemma build_time y yC m mC i iC K KC p pC H HC :
   ((φ m) <= 4194303)%Z -> ((φ i) <= (φ m))%Z ->
   (φ (PArray.length K)) = (2 * (φ m))%Z -> ((φ p) <= 2 * (φ i))%Z -> sorted K p ->
-  (cost (extract (extract (extract (extract (extract (extract (build_cost stepsCM y yC) z zC) m mC) i iC) K KC) p pC) H HC)
-     <= Z.to_nat (gap m i) * (Z.to_nat (φ (snd (build y z m i K p H))) * 400 + 500) + 20)%nat.
+  (cost (extract (extract (extract (extract (extract (build_cost stepsCM y yC) m mC) i iC) K KC) p pC) H HC)
+     <= Z.to_nat (gap m i) * (Z.to_nat (φ (snd (build y m i K p H))) * 400 + 500) + 20)%nat.
 Proof.
   intros Hm0. unfold build_cost. cbn.
-  match goal with |- context [@cost ?T (?G y yC z zC m mC i iC K KC p pC H HC)] =>
+  match goal with |- context [@cost ?T (?G y yC m mC i iC K KC p pC H HC)] =>
     assert (HG : forall mm i iC K KC p pC H HC, (Z.to_nat (gap m i) <= mm)%nat ->
        ((φ i) <= (φ m))%Z ->
        (φ (PArray.length K)) = (2 * (φ m))%Z -> ((φ p) <= 2 * (φ i))%Z -> sorted K p ->
-       (cost (G y yC z zC m mC i iC K KC p pC H HC) <= Z.to_nat (gap m i) * (Z.to_nat (φ (snd (build y z m i K p H))) * 400 + 500) + 20)%nat) end.
+       (cost (G y yC m mC i iC K KC p pC H HC) <= Z.to_nat (gap m i) * (Z.to_nat (φ (snd (build y m i K p H))) * 400 + 500) + 20)%nat) end.
   { induction mm as [|mm IH]; intros i' iC' K' KC' p' pC' [g] HC' Hmm Him HK Hp Hs;
       cstart; dbdec; csimpl.
     all: try (exfalso; pose proof (gap_pos _ _ e); pose proof (zwf_nat _ _ (dec_step _ _ e)); lia).
     - lia.
     - gen_ins.
-      cost_destruct_witness (insert K' p' y.[i']) as [K1 KC1 p1 pC1] eqn:E1.
+      cost_destruct_witness (insert K' p' (fst y.[i'])) as [K1 KC1 p1 pC1] eqn:E1.
       csimpl. gen_ins.
-      cost_destruct_witness (insert K1 p1 z.[i']) as [K2 KC2 p2 pC2] eqn:E2.
+      cost_destruct_witness (insert K1 p1 (snd y.[i'])) as [K2 KC2 p2 pC2] eqn:E2.
       csimpl.
       pose proof Hp as Hp0. pose proof e as e0. rewrite ltb_spec in e0.
       assert (Ei : (φ (i' + 1)) = ((φ i') + 1)%Z) by sia.
-      destruct (insert_spec K' p' y.[i'] K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
-      destruct (insert_spec K1 p1 z.[i'] K2 p2 A3 ltac:(rewrite A1; lia) E2)
+      destruct (insert_spec K' p' (fst y.[i']) K1 p1 Hs ltac:(lia) E1) as (A1 & A2 & A3 & A4 & A5).
+      destruct (insert_spec K1 p1 (snd y.[i']) K2 p2 A3 ltac:(rewrite A1; lia) E2)
         as (B1 & B2 & B3 & B4 & B5).
-      match goal with |- context [@cost ?T (?G' ?x1 ?x2 ?x3 ?x4 ?x5 ?x6 ?a1 ?b1 ?a2 ?b2 ?a3 ?b3 ?h ?hc)] =>
+      match goal with |- context [@cost ?T (?G' ?x1 ?x2 ?x3 ?x4 ?a1 ?b1 ?a2 ?b2 ?a3 ?b3 ?h ?hc)] =>
         is_var G';
         have HI := (IH a1 b1 a2 b2 a3 b3 h hc ltac:(pose proof (gap_pos _ _ e); pose proof (zwf_nat _ _ (dec_step _ _ e)); lia)
-          ltac:(lia) ltac:(rewrite B1 A1; exact HK) ltac:(lia) B3 : (@cost T (G' x1 x2 x3 x4 x5 x6 a1 b1 a2 b2 a3 b3 h hc) <= _)%nat) end.
-      pose proof (build_mono y z m _ (i' + 1) K2 p2 (g (gap m (i' + 1)) (dec_step m i' e)) eq_refl
+          ltac:(lia) ltac:(rewrite B1 A1; exact HK) ltac:(lia) B3 : (@cost T (G' x1 x2 x3 x4 a1 b1 a2 b2 a3 b3 h hc) <= _)%nat) end.
+      pose proof (build_mono y m _ (i' + 1) K2 p2 (g (gap m (i' + 1)) (dec_step m i' e)) eq_refl
         ltac:(lia) ltac:(rewrite B1 A1; exact HK) ltac:(lia) B3) as Mo.
-      assert (EP : (φ (snd (build y z m (i' + 1) K2 p2 (g (gap m (i' + 1)) (dec_step m i' e)))))
-                 = (φ (snd (build y z m i' K' p' (Acc_intro _ g))))).
-      { rewrite (build_unfold y z m i' K' p' (Acc_intro _ g) e K1 p1 K2 p2 E1 E2). reflexivity. }
+      assert (EP : (φ (snd (build y m (i' + 1) K2 p2 (g (gap m (i' + 1)) (dec_step m i' e)))))
+                 = (φ (snd (build y m i' K' p' (Acc_intro _ g))))).
+      { rewrite (build_unfold y m i' K' p' (Acc_intro _ g) e K1 p1 K2 p2 E1 E2). reflexivity. }
       refold.
       pose proof (gap_pos _ _ e) as Gp. pose proof (zwf_nat _ _ (dec_step _ _ e)) as Gd.
       clear -HI Mo Gp Gd Hc Hc0 B2 A2 HB.
@@ -1799,40 +1914,42 @@ Proof.
       match type of HI with context [(Z.to_nat (gap m (i' + 1)) * ?X)%nat] => change X with XX in HI end.
       assert (Hq : (Z.to_nat (φ p') * 200 + 200 + (Z.to_nat (φ p1) * 200 + 200) + 100 <= XX)%nat) by (subst XX; lia).
       assert (Hg : (Z.to_nat (gap m (i' + 1)) * XX + XX <= Z.to_nat (gap m i') * XX)%nat) by nia.
+      unpack_conflict y yC i'.
       lia.
     - lia. }
   intros Him HK Hp Hs.
-  match goal with |- context [@cost ?T (?G y yC z zC m mC i iC K KC p pC H HC)] =>
-    exact (HG _ i iC K KC p pC H HC (le_n _) Him HK Hp Hs : (@cost T (G y yC z zC m mC i iC K KC p pC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G y yC m mC i iC K KC p pC H HC)] =>
+    exact (HG _ i iC K KC p pC H HC (le_n _) Him HK Hp Hs : (@cost T (G y yC m mC i iC K KC p pC H HC) <= _)%nat) end.
 Qed.
 
 
-Lemma fill_time y yC z zC K KC p pC m mC i iC tbl tblC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract (fill_cost stepsCM y yC) z zC) K KC) p pC) m mC) i iC) tbl tblC) H HC)
+Lemma fill_time y yC K KC p pC m mC i iC tbl tblC H HC :
+  (cost (extract (extract (extract (extract (extract (extract (fill_cost stepsCM y yC) K KC) p pC) m mC) i iC) tbl tblC) H HC)
      <= Z.to_nat (gap m i) * (Z.to_nat (φ p) * 200 + 200) + 20)%nat.
 Proof.
   unfold fill_cost. cbn.
-  match goal with |- context [@cost ?T (?G y yC z zC K KC p pC m mC i iC tbl tblC H HC)] =>
+  match goal with |- context [@cost ?T (?G y yC K KC p pC m mC i iC tbl tblC H HC)] =>
     assert (HG : forall mm i iC tbl tblC H HC, (Z.to_nat (gap m i) <= mm)%nat ->
-       (cost (G y yC z zC K KC p pC m mC i iC tbl tblC H HC) <= Z.to_nat (gap m i) * (Z.to_nat (φ p) * 200 + 200) + 20)%nat) end.
+       (cost (G y yC K KC p pC m mC i iC tbl tblC H HC) <= Z.to_nat (gap m i) * (Z.to_nat (φ p) * 200 + 200) + 20)%nat) end.
   { induction mm as [|mm IH]; intros i' iC' t' tC' [g] HC' Hmm;
       cstart; dbdec; csimpl.
     all: try (exfalso; pose proof (gap_pos _ _ e); pose proof (zwf_nat _ _ (dec_step _ _ e)); lia).
     - lia.
     - gen_small. set_simpl.
-      match goal with |- context [@cost ?T (?G' ?x1 ?x2 ?x3 ?x4 ?x5 ?x6 ?x7 ?x8 ?x9 ?x10 ?a1 ?b1 ?a2 ?b2 ?h ?hc)] =>
+      match goal with |- context [@cost ?T (?G' y yC K KC p pC m mC ?a1 ?b1 ?a2 ?b2 ?h ?hc)] =>
         is_var G';
         have HI := (IH a1 b1 a2 b2 h hc ltac:(pose proof (gap_pos _ _ e); pose proof (zwf_nat _ _ (dec_step _ _ e)); lia)
-          : (@cost T (G' x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 a1 b1 a2 b2 h hc) <= _)%nat) end.
+          : (@cost T (G' y yC K KC p pC m mC a1 b1 a2 b2 h hc) <= _)%nat) end.
       pose proof (gap_pos _ _ e) as Gp. pose proof (zwf_nat _ _ (dec_step _ _ e)) as Gd.
       refold.
       match goal with |- context [(Z.to_nat (gap m i') * ?X)%nat] => set (XX := X) in * end.
       assert (Hq : (Z.to_nat (φ p) * 100 + 40 + (Z.to_nat (φ p) * 100 + 40) + 100 <= XX)%nat) by (subst XX; lia).
       assert (Hg : (Z.to_nat (gap m (i' + 1)) * XX + XX <= Z.to_nat (gap m i') * XX)%nat) by nia.
+      unpack_conflict y yC i'.
       lia.
     - lia. }
-  match goal with |- context [@cost ?T (?G y yC z zC K KC p pC m mC i iC tbl tblC H HC)] =>
-    exact (HG _ i iC tbl tblC H HC (le_n _) : (@cost T (G y yC z zC K KC p pC m mC i iC tbl tblC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G y yC K KC p pC m mC i iC tbl tblC H HC)] =>
+    exact (HG _ i iC tbl tblC H HC (le_n _) : (@cost T (G y yC K KC p pC m mC i iC tbl tblC H HC) <= _)%nat) end.
 Qed.
 
 Lemma okc_time tbl tblC p pC v vC c cC col colC u uC H HC :
@@ -2056,8 +2173,8 @@ Qed.
 Ltac gen_main := zall build_cost; zall fill_cost; zall deepen_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with
-  | extract (extract (extract (extract (extract (extract (extract (fill_cost stepsCM ?y ?yC) ?z ?zC) ?K ?KC) ?p ?pC) ?m ?mC) ?i ?iC) ?t ?tC) ?H ?HC =>
-      genc X (fill_time y yC z zC K KC p pC m mC i iC t tC H HC)
+  | extract (extract (extract (extract (extract (extract (fill_cost stepsCM ?y ?yC) ?K ?KC) ?p ?pC) ?m ?mC) ?i ?iC) ?t ?tC) ?H ?HC =>
+      genc X (fill_time y yC K KC p pC m mC i iC t tC H HC)
   | extract (extract (extract (extract (extract (deepen_cost stepsCM ?t ?tC) ?p ?pC) ?P ?PC) ?k ?kC) ?col ?colC) ?H ?HC =>
       genc X (deepen_time t tC p pC P PC k kC col colC H HC)
   end end.
@@ -2073,14 +2190,14 @@ Qed.
 Lemma sorted_make (m : int) : sorted (PArray.make (m + m) ""%pstring) 0.
 Proof. intros i j H. change (φ 0) with 0%Z in H. pose proof (to_Z_bounded i). lia. Qed.
 
-Lemma m_small n a b (y : array pstr) : valid_input n a b -> repr y a -> (φ (PArray.length y) <= 105)%Z.
+Lemma m_small n a (y : conflict_array) : (1 <= n <= 15)%N -> (len a <= n * (n - 1) / 2)%N -> field_repr fst y a -> (φ (PArray.length y) <= 105)%Z.
 Proof.
-  intros Hv Hy. destruct Hv as [Vn Vm _ _ _ _ _]. unfold len in Vm.
+  intros Vn Vm Hy. unfold len in Vm.
   assert (Hm105 : (N.of_nat (List.length a) <= 105)%N).
   { assert (n * (n - 1) <= 15 * 14)%N by (apply N.mul_le_mono; lia).
     assert (n * (n - 1) / 2 <= 105)%N by (apply N.Div0.div_le_upper_bound; lia).
     lia. }
-  match goal with |- (φ ?L <= _)%Z => assert (Ly : φ L = Z.of_nat (List.length a)) by exact (arr_len y a Hy) end.
+  match goal with |- (φ ?L <= _)%Z => assert (Ly : φ L = Z.of_nat (List.length a)) by exact (proj1 Hy) end.
   lia.
 Qed.
 
@@ -2118,36 +2235,37 @@ Proof.
 Qed.
 
 Opaque PArray.make.
-Lemma committees_impl_time n a b x xC y yC z zC :
-  valid_input n a b -> repr x n -> repr y a -> repr z b ->
-  (cost (extract (extract (committees_impl_cost stepsCM x xC) y yC) z zC)
+Lemma committees_impl_time n a b x xC y yC :
+  (1 <= n <= 15)%N -> (len a <= n * (n - 1) / 2)%N ->
+  len b = len a -> (exists members : list String.string, len members = n /\ NoDup members /\ forall member, column_listed a b member -> In member members) -> repr x n -> field_repr fst y a -> field_repr snd y b ->
+  (cost (extract (committees_impl_cost stepsCM x xC) y yC)
      <= Z.to_nat (φ (PArray.length y)) * (Z.to_nat (φ x) * 600 + 700)
         + Z.to_nat (φ x) * (2 * (Z.to_nat (φ x) * 50 + 300) * Z.to_nat (φ x) ^ Z.to_nat (φ x) + 100) + 300)%nat.
 Proof.
-  intros Hv Hx Hy Hz.
-  pose proof (m_small n a b y Hv Hy) as Hm.
+  intros Vn Vm Vp Vmem Hx Hy Hz.
+  pose proof (m_small n a y Vn Vm Hy) as Hm.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
   unfold committees_impl_cost. csimpl. set_simpl. gen_main.
-  match goal with |- context [extract (extract (build_cost stepsCM y yC) z zC) ?m ?mC] =>
+  match goal with |- context [extract (build_cost stepsCM y yC) ?m ?mC] =>
     assert (Hm' : (φ m <= 105)%Z) by exact Hm end.
   clear Hm. rename Hm' into Hm.
   match goal with |- context [@cost ?T ?X] =>
     lazymatch X with
-    | extract (extract (extract (extract (extract (extract (build_cost stepsCM ?y ?yC) ?z ?zC) ?m ?mC) ?i ?iC) ?K ?KC) ?p ?pC) ?H ?HC =>
-      genc X (build_time y yC z zC m mC i iC K KC p pC H HC ltac:(lia) (zero_le m)
+    | extract (extract (extract (extract (extract (build_cost stepsCM ?y ?yC) ?m ?mC) ?i ?iC) ?K ?KC) ?p ?pC) ?H ?HC =>
+      genc X (build_time y yC m mC i iC K KC p pC H HC ltac:(lia) (zero_le m)
                 (make_len _ Hm) zero_le2 (sorted_make _))
     end end.
   match type of Hc with context [snd ?B] =>
-    assert (Hpn : (φ (snd B) <= φ x)%Z) by (destruct B as [K0 p0] eqn:E0; exact (build_le_n n a b x y z K0 p0 Hv Hx Hy Hz E0)) end.
+    assert (Hpn : (φ (snd B) <= φ x)%Z) by (destruct B as [K0 p0] eqn:E0; exact (build_le_n n a b x y K0 p0 Vn Vm Vp Vmem Hx Hy Hz E0)) end.
   match type of Hc with (?nb <= ?G * (Z.to_nat (φ (snd ?B)) * 400 + 500) + 20)%nat =>
     have Hc' := mono_bound nb G _ (Z.to_nat (φ x)) Hc ltac:(lia) end.
   clear Hc Hpn.
-  match goal with |- context [build y z ?m ?i ?K0 ?p0 ?h] =>
-    cost_destruct_witness (build y z m i K0 p0 h) as [K KC p pC] eqn:Eb end.
+  match goal with |- context [build y ?m ?i ?K0 ?p0 ?h] =>
+    cost_destruct_witness (build y m i K0 p0 h) as [K KC p pC] eqn:Eb end.
   csimpl. set_simpl. gen_main.
-  have Hpx := build_le_n n a b x y z K p Hv Hx Hy Hz Eb.
+  have Hpx := build_le_n n a b x y K p Vn Vm Vp Vmem Hx Hy Hz Eb.
   assert (HN : (1 <= φ x <= 15)%Z).
-  { destruct Hv as [Vn _ _ _ _ _ _]. unfold repr, repr_uint in Hx. pose proof (to_Z_bounded x). lia. }
+  { unfold repr, repr_uint in Hx. pose proof (to_Z_bounded x). lia. }
   pose proof (to_Z_bounded p) as Bp.
   match goal with H : (?n1 <= Z.to_nat (gap ?m 0) * (to_nat p * 200 + 200) + 20)%nat |- _ =>
     have Hf := fill_arith n1 _ _ (Z.to_nat (φ x)) H ltac:(lia); clear H end.
@@ -2181,24 +2299,25 @@ Proof.
 Qed.
 
 Theorem committees_time : exists c1 c2 : nat,
-  forall (member_count : N)
-  (first_names second_names : list String.string)
-  (member_count_int : uint)
-  (first_names_arr second_names_arr : array
-  PrimString.string),
-  valid_input member_count first_names second_names ->
-  repr member_count_int member_count
-  -> repr first_names_arr first_names ->
-  repr second_names_arr second_names ->
-  (cost3 committees_cost member_count_int first_names_arr second_names_arr <= c1 * ((size member_count_int + 1) ^ (size member_count_int + 3) + (size first_names_arr + 1) * (size member_count_int + Nat.log2 (size first_names_arr) + 1)) + c2)%nat.
+  forall (n : N) (rows : list (String.string * String.string))
+         (x : uint) (y : array (PrimString.string * PrimString.string)),
+  valid_input n rows -> repr x n -> repr y rows ->
+  (cost2 committees_cost x y <= c1 * ((size x + 1) ^ (size x + 3) + (size y + 1) * (size x + Nat.log2 (size y) + 1)) + c2)%nat.
 Proof.
-  exists 1500%nat, 1000%nat. intros n a b x y z Hv Hx Hy Hz.
+  exists 1500%nat, 1000%nat. intros n rows x y Hv Hx Hr.
+  pose proof (listed_members n rows Hv) as Vmem.
+  destruct Hv as [Vn Count _ _].
+  assert (Vm : (len (map fst rows) <= n * (n - 1) / 2)%N) by (unfold len; now rewrite length_map).
+  assert (Vp : len (map snd rows) = len (map fst rows)) by (unfold len; now rewrite !length_map).
+  pose proof (conflict_field fst fst y rows Hr (fun _ _ R => proj1 R)) as Hy.
+  pose proof (conflict_field snd snd y rows Hr (fun _ _ R => proj2 R)) as Hz.
+  set (a := map fst rows) in *. set (b := map snd rows) in *.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
-  unfold cost3, committees_cost. csimpl.
+  unfold cost2. rewrite call_cost2_eq. unfold committees_cost. csimpl.
   z0 committees_impl_cost. z1 committees_impl_cost.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (committees_impl_cost stepsCM x ?xC) y ?yC) z ?zC =>
-      genc X (committees_impl_time n a b x xC y yC z zC Hv Hx Hy Hz) end end.
+    lazymatch X with extract (committees_impl_cost stepsCM x ?xC) y ?yC =>
+      genc X (committees_impl_time n a b x xC y yC Vn Vm Vp Vmem Hx Hy Hz) end end.
   subst RHS.
   change (size x) with (Z.to_nat (φ x)).
   change (size y) with (Z.to_nat (φ (PArray.length@{Set} y))).

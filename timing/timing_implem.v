@@ -19,9 +19,9 @@
      coef_x = |1 - out_x| + 2^-30 (an upper bound of |1 - out_x|),
      k_x = (2 cnt_x + 3) u, u = 2^-52, up(y) = y * (1 + 2^-30) + 2^-52.
      ok drops to false (and stays false) as soon as some e'[x] > 1.
-   - the faced value of each fort in floats ([faced_f], try 2) and their
+   - the column_faced value of each fort in floats ([faced_f], try 2) and their
      minimum o ([fmin]); per fort, [fpair] sums e and |v| over the fort and
-     the forts joined to it, and F_i = up(E_i + (N+1) u (M_i + 1))
+     the forts column_joined to it, and F_i = up(E_i + (N+1) u (M_i + 1))
      ([fbound]); B = max_i F_i ([gmax]).
    - [fcheck]: o is returned when ok and (B < 2^-20, an absolute error
      below 10^-6, or B (2^20 + 1) < o, a relative one), compared exactly
@@ -34,13 +34,13 @@
    [ap_mul0]) and [up] turns it into fval (up x) >= X ([ap_up]).  The link
    pass and the fort pass ([elink_spec], [ebound_spec]) give
    fval e'[x] >= Sx: coef_x e[x] + sum_{d_j = x} p_j e[s_j] +
-   k_x (|v[x]| + sum of the |a| touching x + 1).  Against the exact step
+   k_x (|v[x]| + sum of the |a| touching x + 1).  Against the exact column_step
    ([unit_err], from try 2's [unit_spec] and [Am_apply]) the new error at
    x is at most |1 - out_x| |err x| + sum_{d_j = x, s_j <> x} p_j |err s_j|
    + (2 cnt_x + 2) u (M_x + 1), M_x = |v x| + the transfers touching x.
-   Induction over the units ([sim_inv]): |v_k(i) - strength k i| <= e_k(i)
-   <= 1.  The faced sums add N u (M_i + 1) ([faced_f_spec2], per fort), so
-   every computed faced value is within F_i <= B of the exact one, and the
+   Induction over the units ([sim_inv]): |v_k(i) - column_strength k i| <= e_k(i)
+   <= 1.  The column_faced sums add N u (M_i + 1) ([faced_f_spec2], per fort), so
+   every computed column_faced value is within F_i <= B of the exact one, and the
    computed minimum within B of the true minimum.
 
    FALLBACK (Part 1, from ../implem-bens-1, renamed [timing_exact]):
@@ -49,7 +49,7 @@
 
    Exact arithmetic: in the fallback (Z bignums) and in [fcheck] (the
    comparison of B and o over Z, once).  The main path's strengths,
-   fractions, error bounds and faced values are floats only.
+   fractions, error bounds and column_faced values are floats only.
 
    Termination: every loop recurses on an erased [Acc (Zwf 0) _] proof. *)
 
@@ -60,6 +60,91 @@ From Flocq Require Core.Core IEEE754.BinarySingleNaN IEEE754.PrimFloat.
 Import ListNotations.
 
 Open Scope uint63_scope.
+
+Local Open Scope N_scope.
+(** One simultaneous transfer column_step: add incoming transfers and subtract
+    outgoing transfers, all computed from the current strengths. *)
+Definition column_step
+  (link_sources link_targets : list N) (link_fractions : list R)
+  (current : N -> R) (fort : N) : R :=
+  (current fort
+   + sum_below (fun j => if get_N link_targets j =? fort
+                        then get_R link_fractions j * current (get_N link_sources j)
+                        else 0)
+               (List.length link_sources)
+   - sum_below (fun j => if get_N link_sources j =? fort
+                        then get_R link_fractions j * current fort
+                        else 0)
+               (List.length link_sources))%R.
+
+(** The column_strength of each fort after the given number of time steps. *)
+Fixpoint column_strength
+  (initial_strengths : list R)
+  (link_sources link_targets : list N) (link_fractions : list R)
+  (time : nat) : N -> R :=
+  match time with
+  | O => get_R initial_strengths
+  | S time => column_step link_sources link_targets link_fractions
+                  (column_strength initial_strengths link_sources link_targets link_fractions time)
+  end.
+
+(** Whether two distinct forts are column_joined by a link in either direction. *)
+Definition column_joined
+  (link_sources link_targets : list N) (fort other : N) : bool :=
+  negb (fort =? other) &&
+  existsb (fun j => (get_N link_sources j =? fort)
+                    && (get_N link_targets j =? other)
+                 || (get_N link_sources j =? other)
+                    && (get_N link_targets j =? fort))
+          (map N.of_nat (seq 0 (List.length link_sources))).
+
+(** The defending column_strength at a fort: its own column_strength plus that of each
+    directly linked neighbor, counted once. *)
+Definition column_faced
+  (initial_strengths : list R)
+  (link_sources link_targets : list N) (link_fractions : list R)
+  (time : nat) (fort : N) : R :=
+  (column_strength initial_strengths link_sources link_targets link_fractions time fort
+   + sum_below (fun other => if column_joined link_sources link_targets fort other
+                            then column_strength initial_strengths link_sources link_targets
+                                          link_fractions time other
+                            else 0)
+               (List.length initial_strengths))%R.
+
+(** The total fraction a fort sends to other forts in one time column_step. *)
+Definition column_outflow
+  (link_sources link_targets : list N) (link_fractions : list R)
+  (fort : N) : R :=
+  sum_below (fun j => if (get_N link_sources j =? fort)
+                        && negb (get_N link_targets j =? fort)
+                     then get_R link_fractions j else 0%R)
+            (List.length link_sources).
+
+(** ** Correctness *)
+
+Definition timing_columns_spec
+  (attack_time : N)
+  (initial_strengths : list R )
+  (link_sources link_targets : list N )
+  (link_fractions : list R )
+  (output : R)
+  : Prop :=
+  exists fort,
+    let weakest := column_faced initial_strengths link_sources link_targets
+                         link_fractions (N.to_nat attack_time) fort in
+    fort < len initial_strengths /\
+    (forall other, other < len initial_strengths ->
+        (weakest <= column_faced initial_strengths link_sources link_targets
+                          link_fractions (N.to_nat attack_time) other)%R) /\
+    (Rabs (output - weakest) < / 1000000 \/
+     Rabs (output - weakest) < / 1000000 * Rabs weakest)%R.
+
+Definition sources (links : list (link N R)) := map link_source links.
+Definition targets (links : list (link N R)) := map link_target links.
+Definition fractions (links : list (link N R)) := map link_fraction links.
+
+Local Close Scope N_scope.
+
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
@@ -219,14 +304,14 @@ Definition ident (m : int) : array Z :=
   build (m * m) (fun k => if k / m =? k mod m then ONE else 0%Z).
 
 (* link l: +p at (dst, src), -p at (src, src) *)
-Definition link_step (m : int) (xs xd : array uint) (xf : array float)
+Definition link_step (m : int) (xl : array (link uint float))
     (l : int) (A : array Z) : array Z :=
-  let s := xs.[l] in let d := xd.[l] in let F := fixv xf.[l] in
+  let s := link_source xl.[l] in let d := link_target xl.[l] in let F := fixv (link_fraction xl.[l]) in
   let A1 := A.[d * m + s <- (A.[d * m + s] + F)%Z] in
   A1.[s * m + s <- (A1.[s * m + s] - F)%Z].
 
-Definition amat (m L : int) (xs xd : array uint) (xf : array float) : array Z :=
-  loop L (link_step m xs xd xf) 0 (ident m).
+Definition amat (m L : int) (xl : array (link uint float)) : array Z :=
+  loop L (link_step m xl) 0 (ident m).
 
 (* square and multiply: R (None for the identity) times B^t *)
 Fixpoint pw (m t : int) (R : option (array Z)) (B : array Z)
@@ -242,8 +327,8 @@ Fixpoint pw (m t : int) (R : option (array Z)) (B : array Z)
 
 (* -- the answer ------------------------------------------------------ *)
 
-Definition adj_step (n : int) (xs xd : array uint) (l : int) (a : array bool) : array bool :=
-  let s := xs.[l] in let d := xd.[l] in
+Definition adj_step (n : int) (xl : array (link uint float)) (l : int) (a : array bool) : array bool :=
+  let s := link_source xl.[l] in let d := link_target xl.[l] in
   if s =? d then a else a.[s * n + d <- true].[d * n + s <- true].
 
 Definition faced_z (n : int) (adj : array bool) (v : array Z) (i : int) : Z :=
@@ -256,17 +341,16 @@ Definition cv (z : Z) : float :=
 Definition conv (z : Z) : float :=
   if (z <? 0)%Z then (- cv (- z))%float else cv z.
 
-Definition timing_exact (xt : uint) (xu : array float) (xs xd : array uint)
-    (xf : array float) : float :=
+Definition timing_exact (xt : uint) (xu : array float) (xl : array (link uint float)) : float :=
   let n := PArray.length xu in
-  let L := PArray.length xs in
+  let L := PArray.length xl in
   let m := ((n + 7) / 8) * 8 in
-  let A := amat m L xs xd xf in
+  let A := amat m L xl in
   let Rf := match pw m xt None A (Zwf_well_founded 0 (to_Z xt)) with
             | None => ident m | Some X => X end in
   let uh := build m (fun s => if s <? n then fixv xu.[s] else 0%Z) in
   let v := build m (fun i => loop m (fun k acc => (acc + Rf.[i * m + k] * uh.[k])%Z) 0 0%Z) in
-  let adj := loop L (adj_step n xs xd) 0 (PArray.make (n * n) false) in
+  let adj := loop L (adj_step n xl) 0 (PArray.make (n * n) false) in
   let best := loop n (fun i b => Z.min b (faced_z n adj v i)) 1 (faced_z n adj v 0) in
   conv best.
 
@@ -771,14 +855,14 @@ Qed.
 Definition indZ (a b : Z) : Z := if a =? b then 1 else 0.
 
 Section Amat.
-Variables (m L : int) (xs xd : array uint) (xf : array float).
+Variables (m L : int) (xl : array (link uint float)).
 Hypothesis Hm : to_Z m * to_Z m <= 4194303.
-Hypothesis Hsrc : forall l : int, to_Z l < to_Z L -> 0 <= to_Z xs.[l] < to_Z m.
-Hypothesis Hdst : forall l : int, to_Z l < to_Z L -> 0 <= to_Z xd.[l] < to_Z m.
+Hypothesis Hsrc : forall l : int, to_Z l < to_Z L -> 0 <= to_Z (link_source xl.[l]) < to_Z m.
+Hypothesis Hdst : forall l : int, to_Z l < to_Z L -> 0 <= to_Z (link_target xl.[l]) < to_Z m.
 
-Definition Fl (l : Z) : Z := fixv xf.[of_Z l].
-Definition sl (l : Z) : Z := to_Z xs.[of_Z l].
-Definition dl (l : Z) : Z := to_Z xd.[of_Z l].
+Definition Fl (l : Z) : Z := fixv (link_fraction xl.[of_Z l]).
+Definition sl (l : Z) : Z := to_Z (link_source xl.[of_Z l]).
+Definition dl (l : Z) : Z := to_Z (link_target xl.[of_Z l]).
 
 Definition Aint (k : nat) (i j : Z) : Z :=
   (if i =? j then ONE else 0) +
@@ -790,7 +874,7 @@ Lemma Aint_S : forall k i j, Aint (S k) i j = Aint k i j +
 Proof. intros. unfold Aint. simpl. ring. Qed.
 
 Lemma amat_spec : to_Z L <= 4194303 ->
-  eqr (to_Z m) (amat m L xs xd xf) (Aint (Z.to_nat (to_Z L))).
+  eqr (to_Z m) (amat m L xl) (Aint (Z.to_nat (to_Z L))).
 Proof.
   intros HL. unfold amat.
   apply (for_inv (fun l A => eqr (to_Z m) A (Aint (Z.to_nat (to_Z l))))).
@@ -801,7 +885,7 @@ Proof.
     assert (El : to_Z (l + 1) = to_Z l + 1) by sia.
     destruct (Hsrc l ltac:(lia)) as [Hs1 Hs2]. destruct (Hdst l ltac:(lia)) as [Hd1 Hd2].
     unfold link_step. cbv zeta.
-    set (s := xs.[l]). set (d := xd.[l]). set (F := fixv xf.[l]).
+    set (s := link_source xl.[l]). set (d := link_target xl.[l]). set (F := fixv (link_fraction xl.[l])).
     assert (Ids : to_Z (d * m + s) = to_Z d * to_Z m + to_Z s)
       by (apply idx2; assert (to_Z d * to_Z m <= (to_Z m - 1) * to_Z m) by (apply Z.mul_le_mono_nonneg_r; lia);
           rewrite wB_val; lia).
@@ -830,6 +914,9 @@ Proof.
       replace (Fl (to_Z l)) with F by (unfold Fl, F; rewrite of_to_Z; reflexivity).
       replace (sl (to_Z l)) with (to_Z s) by (unfold sl, s; rewrite of_to_Z; reflexivity).
       replace (dl (to_Z l)) with (to_Z d) by (unfold dl, d; rewrite of_to_Z; reflexivity).
+      assert (Bs : 0 <= to_Z s < to_Z m) by (unfold s; lia).
+      assert (Bd : 0 <= to_Z d < to_Z m) by (unfold d; lia).
+      clearbody s d F.
       destruct (Z.eqb_spec (to_Z s * to_Z m + to_Z s) (a * to_Z m + b)) as [E1|E1].
       * apply idx_inj in E1; [|lia..]. destruct E1 as [Ea Eb]. subst a b.
         destruct (Z.eqb_spec (to_Z d * to_Z m + to_Z s) (to_Z s * to_Z m + to_Z s)) as [E2|E2].
@@ -1056,50 +1143,96 @@ Proof.
   rewrite rs_ind. destruct (_ && _)%Z; lra.
 Qed.
 
+Local Open Scope N_scope.
+Section LinkBounds.
+Variable links : list (link N R).
+Local Notation src := (sources links).
+Local Notation dst := (targets links).
+Local Notation frac := (fractions links).
+
+Lemma link_fields j :
+  get_N src j = link_source (link_at links j) /\ get_N dst j = link_target (link_at links j) /\
+  get_R frac j = link_fraction (link_at links j).
+Proof.
+  unfold get_N, get_R, link_at, sources, targets, fractions.
+  generalize (N.to_nat j). induction links as [|[a b c] rows IH]; intros [|k]; cbn; try exact (IH k); repeat split.
+Qed.
+Lemma link_count : List.length src = List.length links.
+Proof. apply length_map. Qed.
+Lemma sum_terms (f g : N -> R) n : (forall j, f j = g j) -> sum_below f n = sum_below g n.
+Proof. intros H. induction n; cbn; [reflexivity|now rewrite IHn, H]. Qed.
+Lemma outflow_fields fort : column_outflow src dst frac fort = outflow links fort.
+Proof.
+  unfold column_outflow, outflow. rewrite link_count. apply sum_terms. intro j.
+  destruct (link_fields j) as (-> & -> & ->). reflexivity.
+Qed.
+Lemma source_bounds t us : valid_input t us links -> Forall (fun j => j < len us) src.
+Proof. intros [_ _ _ _ E _]. unfold sources. rewrite Forall_map. eapply Forall_impl; [|exact E]. intros [a b c] F. exact (proj1 F). Qed.
+Lemma target_bounds t us : valid_input t us links -> Forall (fun j => j < len us) dst.
+Proof. intros [_ _ _ _ E _]. unfold targets. rewrite Forall_map. eapply Forall_impl; [|exact E]. intros [a b c] F. exact (proj1 (proj2 F)). Qed.
+Lemma fraction_bounds t us : valid_input t us links -> Forall (fun r => (0 < r <= 1)%R) frac.
+Proof. intros [_ _ _ _ E _]. unfold fractions. rewrite Forall_map. eapply Forall_impl; [|exact E]. intros [a b c] F. exact (proj2 (proj2 F)). Qed.
+End LinkBounds.
+Local Close Scope N_scope.
+
+Definition fr (frac : list R) (l : Z) : R := get_R frac (Z.to_N l).
+
+Definition sr (src : list N) (l : Z) : Z := Z.of_N (get_N src (Z.to_N l)).
+
+Definition dr (dst : list N) (l : Z) : Z := Z.of_N (get_N dst (Z.to_N l)).
+
+Definition Am (src dst : list N) (frac : list R) : Mat := fun i j =>
+  indR i j + rs (fun l => fr frac l * (indR i (dr dst l) * indR j (sr src l) - indR i (sr src l) * indR j (sr src l))) (List.length src).
+
+Fixpoint mpow (src dst : list N) (frac : list R) (mn : nat) (k : nat) : Mat :=
+  match k with O => fun i j => indR i j | S k => mmR mn (Am src dst frac) (mpow src dst frac mn k) end.
+
+Definition outj (src dst : list N) (frac : list R) (j : Z) : R :=
+  rs (fun l => if ((sr src l =? j) && negb (dr dst l =? j))%Z then fr frac l else 0) (List.length src).
+
 Section Galaxy2.
-Variables (t : N) (u : list R) (src dst : list N) (frac : list R) (mn : nat).
-Hypothesis Hv : valid_input t u src dst frac.
+Variables (t : N) (u : list R) (links : list (link N R)).
+Local Notation src := (sources links).
+Local Notation dst := (targets links).
+Local Notation frac := (fractions links).
+Variable mn : nat.
+Hypothesis Hv : valid_input t u links.
 Hypothesis Hmn : (List.length u <= mn)%nat.
 
 Let Lr := List.length src.
-Definition fr (l : Z) : R := get_R frac (Z.to_N l).
-Definition sr (l : Z) : Z := Z.of_N (get_N src (Z.to_N l)).
-Definition dr (l : Z) : Z := Z.of_N (get_N dst (Z.to_N l)).
 
 Lemma len_nat : forall {A} (l : list A), len l = N.of_nat (List.length l).
 Proof. reflexivity. Qed.
 
-Lemma sr_range : forall l, (0 <= l < Z.of_nat Lr)%Z -> (0 <= sr l < Z.of_nat (List.length u))%Z.
+Lemma sr_range : forall l, (0 <= l < Z.of_nat Lr)%Z -> (0 <= sr src l < Z.of_nat (List.length u))%Z.
 Proof.
-  intros l Hl. destruct Hv as [_ _ _ _ _ _ Hs _ _ _]. unfold sr, get_N.
+  intros l Hl. pose proof (source_bounds links t u Hv) as Hs. unfold sr, get_N.
   pose proof (nth_Forall _ src (N.to_nat (Z.to_N l)) 0%N Hs ltac:(unfold Lr in Hl; lia)) as H.
   cbv beta in H. rewrite len_nat in H. lia.
 Qed.
 
-Lemma dr_range : forall l, (0 <= l < Z.of_nat Lr)%Z -> (0 <= dr l < Z.of_nat (List.length u))%Z.
+Lemma dr_range : forall l, (0 <= l < Z.of_nat Lr)%Z -> (0 <= dr dst l < Z.of_nat (List.length u))%Z.
 Proof.
-  intros l Hl. destruct Hv as [_ _ _ Hdl _ _ _ Hd _ _]. unfold dr, get_N.
+  intros l Hl. pose proof (target_bounds links t u Hv) as Hd.
+  assert (Hdl : len dst = len src) by (unfold len, targets, sources; now rewrite !length_map). unfold dr, get_N.
   rewrite !len_nat in Hdl. apply Nat2N.inj in Hdl.
   pose proof (nth_Forall _ dst (N.to_nat (Z.to_N l)) 0%N Hd ltac:(unfold Lr in Hl; lia)) as H.
   cbv beta in H. rewrite len_nat in H. lia.
 Qed.
 
-Lemma fr_range : forall l, (0 <= l < Z.of_nat Lr)%Z -> 0 < fr l <= 1.
+Lemma fr_range : forall l, (0 <= l < Z.of_nat Lr)%Z -> 0 < fr frac l <= 1.
 Proof.
-  intros l Hl. destruct Hv as [_ _ _ _ Hfl _ _ _ Hf _]. unfold fr, get_R.
+  intros l Hl. pose proof (fraction_bounds links t u Hv) as Hf.
+  assert (Hfl : len frac = len src) by (unfold len, fractions, sources; now rewrite !length_map). unfold fr, get_R.
   rewrite !len_nat in Hfl. apply Nat2N.inj in Hfl.
   pose proof (nth_Forall _ frac (N.to_nat (Z.to_N l)) 0 Hf ltac:(unfold Lr in Hl; lia)) as H.
   exact H.
 Qed.
 
-(* the one-step transfer matrix, padded with the identity *)
-Definition Am : Mat := fun i j =>
-  indR i j + rs (fun l => fr l * (indR i (dr l) * indR j (sr l) - indR i (sr l) * indR j (sr l))) Lr.
+(* the one-column_step transfer matrix, padded with the identity *)
 
 Definition Id : Mat := fun i j => indR i j.
 
-Fixpoint mpow (k : nat) : Mat :=
-  match k with O => Id | S k => mmR mn Am (mpow k) end.
 
 Definition gam : R := 1 + 2 / 1000000000.
 
@@ -1110,17 +1243,15 @@ Proof.
 Qed.
 
 (* what leaves fort j *)
-Definition outj (j : Z) : R :=
-  rs (fun l => if ((sr l =? j) && negb (dr l =? j))%Z then fr l else 0) Lr.
 
-Lemma outj_spec : forall j, (0 <= j)%Z -> 0 <= outj j <= 1 + / 1000000000.
+Lemma outj_spec : forall j, (0 <= j)%Z -> 0 <= outj src dst frac j <= 1 + / 1000000000.
 Proof.
   intros j Hj. split.
   - apply rs_nonneg. intros l Hl. destruct (_ && _)%Z; [pose proof (fr_range l Hl); lra | lra].
   - destruct (Z_lt_le_dec j (Z.of_nat (List.length u))) as [Hju | Hju].
-    + destruct Hv as [_ _ _ _ _ _ _ _ _ Ho].
+    + pose proof (vi_outflow _ _ _ Hv) as Ho.
       specialize (Ho (Z.to_N j) ltac:(rewrite len_nat; lia)).
-      unfold outflow in Ho. rewrite sum_below_rs in Ho. unfold outj.
+      rewrite <- outflow_fields in Ho. unfold column_outflow in Ho. rewrite sum_below_rs in Ho. unfold outj.
       erewrite rs_ext; [exact Ho|]. intros l Hl. unfold sr, dr.
       replace ((Z.of_N (get_N src (Z.to_N l)) =? j)%Z) with ((get_N src (Z.to_N l) =? Z.to_N j)%N)
         by (destruct (N.eqb_spec (get_N src (Z.to_N l)) (Z.to_N j)), (Z.eqb_spec (Z.of_N (get_N src (Z.to_N l))) j); lia).
@@ -1129,52 +1260,52 @@ Proof.
       reflexivity.
     + unfold outj. rewrite (rs_ext _ (fun _ => 0)); [rewrite rs_zero; lra|].
       intros l Hl. pose proof (sr_range l Hl).
-      destruct (Z.eqb_spec (sr l) j); [lia | reflexivity].
+      destruct (Z.eqb_spec (sr src l) j); [lia | reflexivity].
 Qed.
 
-Lemma Am_split : forall i j, Am i j =
-  indR i j * (1 - outj j) +
-  rs (fun l => (if ((sr l =? j) && negb (dr l =? j))%Z then fr l else 0) * indR i (dr l)) Lr.
+Lemma Am_split : forall i j, Am src dst frac i j =
+  indR i j * (1 - outj src dst frac j) +
+  rs (fun l => (if ((sr src l =? j) && negb (dr dst l =? j))%Z then fr frac l else 0) * indR i (dr dst l)) Lr.
 Proof.
-  intros i j. unfold Am, outj.
-  transitivity (indR i j + rs (fun l => - indR i j * (if ((sr l =? j) && negb (dr l =? j))%Z then fr l else 0)
-       + (if ((sr l =? j) && negb (dr l =? j))%Z then fr l else 0) * indR i (dr l)) Lr).
+  intros i j. unfold Am, outj. fold Lr.
+  transitivity (indR i j + rs (fun l => - indR i j * (if ((sr src l =? j) && negb (dr dst l =? j))%Z then fr frac l else 0)
+       + (if ((sr src l =? j) && negb (dr dst l =? j))%Z then fr frac l else 0) * indR i (dr dst l)) Lr).
   - f_equal. apply rs_ext. intros l _. unfold indR.
-    destruct (Z.eqb_spec (sr l) j), (Z.eqb_spec (dr l) j), (Z.eqb_spec i j), (Z.eqb_spec i (dr l)),
-      (Z.eqb_spec i (sr l)), (Z.eqb_spec j (sr l)); subst; simpl; try lia; ring.
+    destruct (Z.eqb_spec (sr src l) j), (Z.eqb_spec (dr dst l) j), (Z.eqb_spec i j), (Z.eqb_spec i (dr dst l)),
+      (Z.eqb_spec i (sr src l)), (Z.eqb_spec j (sr src l)); subst; simpl; try lia; ring.
   - rewrite rs_add, rs_scal. ring.
 Qed.
 
-Lemma colb_Am : colb mn Am gam.
+Lemma colb_Am : colb mn (Am src dst frac) gam.
 Proof.
   intros j Hj.
-  set (c := fun l => if ((sr l =? j) && negb (dr l =? j))%Z then fr l else 0).
+  set (c := fun l => if ((sr src l =? j) && negb (dr dst l =? j))%Z then fr frac l else 0).
   assert (Hc : forall l, (0 <= l < Z.of_nat Lr)%Z -> 0 <= c l).
   { intros l Hl. unfold c. destruct (_ && _)%Z; [pose proof (fr_range l Hl); lra | lra]. }
   eapply Rle_trans.
   { apply rs_le. intros i _. rewrite Am_split. apply Rabs_triang. }
   rewrite rs_add.
-  assert (E1 : rs (fun i => Rabs (indR i j * (1 - outj j))) mn = Rabs (1 - outj j)).
-  { rewrite (rs_ext _ (fun i => indR i j * Rabs (1 - outj j))).
+  assert (E1 : rs (fun i => Rabs (indR i j * (1 - outj src dst frac j))) mn = Rabs (1 - outj src dst frac j)).
+  { rewrite (rs_ext _ (fun i => indR i j * Rabs (1 - outj src dst frac j))).
     - rewrite rs_scal_r. replace (rs (fun i => indR i j) mn) with 1; [ring|].
       transitivity (rs (fun k => if (k =? j)%Z then 1 else 0) mn); [|reflexivity].
       rewrite rs_ind_in by lia. reflexivity.
     - intros i _. rewrite Rabs_mult, indR_abs. reflexivity. }
   rewrite E1.
-  assert (E2 : rs (fun i => Rabs (rs (fun l => c l * indR i (dr l)) Lr)) mn <= outj j).
+  assert (E2 : rs (fun i => Rabs (rs (fun l => c l * indR i (dr dst l)) Lr)) mn <= outj src dst frac j).
   { eapply Rle_trans; [apply rs_le; intros i _; apply rs_abs|].
     rewrite rs_swap.
-    unfold outj. fold c. apply rs_le. intros l Hl.
-    rewrite (rs_ext _ (fun i => c l * indR i (dr l))).
-    - rewrite rs_scal. pose proof (rs_indR_le (dr l) mn). pose proof (Hc l Hl).
+    unfold outj. fold Lr. fold c. apply rs_le. intros l Hl.
+    rewrite (rs_ext _ (fun i => c l * indR i (dr dst l))).
+    - rewrite rs_scal. pose proof (rs_indR_le (dr dst l) mn). pose proof (Hc l Hl).
       rewrite <- (Rmult_1_r (c l)) at 2. apply Rmult_le_compat_l; assumption.
     - intros i _. rewrite Rabs_mult, indR_abs, Rabs_right by (apply Rle_ge, Hc, Hl). reflexivity. }
   pose proof (outj_spec j ltac:(lia)).
   eapply Rle_trans; [apply Rplus_le_compat_l; exact E2|].
-  unfold gam. destruct (Rle_dec 0 (1 - outj j)); [rewrite Rabs_right | rewrite Rabs_left]; lra.
+  unfold gam. destruct (Rle_dec 0 (1 - outj src dst frac j)); [rewrite Rabs_right | rewrite Rabs_left]; lra.
 Qed.
 
-Lemma colb_mpow : forall k, colb mn (mpow k) (gam ^ k).
+Lemma colb_mpow : forall k, colb mn (mpow src dst frac mn k) (gam ^ k).
 Proof.
   induction k; simpl.
   - apply colb_Id.
@@ -1189,30 +1320,22 @@ Proof.
   - intros k _. unfold indR. rewrite Z.eqb_sym. reflexivity.
 Qed.
 
-Lemma mpow_add : forall a b i j, (0 <= i < Z.of_nat mn)%Z -> (0 <= j < Z.of_nat mn)%Z ->
-  mpow (a + b) i j = mmR mn (mpow a) (mpow b) i j.
-Proof.
-  induction a as [|a IH]; intros b i j Hi Hj; simpl.
-  - symmetry. apply Id_l. exact Hi.
-  - rewrite mmR_assoc. apply mmR_ext. intros k Hk. split; [reflexivity|]. apply IH; assumption.
-Qed.
-
 Lemma step_mat : forall (v : N -> R) i, (0 <= i < Z.of_nat mn)%Z ->
-  step src dst frac v (Z.to_N i) = rs (fun j => Am i j * v (Z.to_N j)) mn.
+  column_step src dst frac v (Z.to_N i) = rs (fun j => Am src dst frac i j * v (Z.to_N j)) mn.
 Proof.
   intros v i Hi.
-  assert (R1 : rs (fun j => Am i j * v (Z.to_N j)) mn = v (Z.to_N i) +
-     rs (fun l => fr l * (indR i (dr l) * v (Z.to_N (sr l)) - indR i (sr l) * v (Z.to_N (sr l)))) Lr).
+  assert (R1 : rs (fun j => Am src dst frac i j * v (Z.to_N j)) mn = v (Z.to_N i) +
+     rs (fun l => fr frac l * (indR i (dr dst l) * v (Z.to_N (sr src l)) - indR i (sr src l) * v (Z.to_N (sr src l)))) Lr).
   { unfold Am.
     rewrite (rs_ext _ (fun j => indR j i * v (Z.to_N j) +
-       rs (fun l => fr l * indR i (dr l) * (indR j (sr l) * v (Z.to_N j))
-                    - fr l * indR i (sr l) * (indR j (sr l) * v (Z.to_N j))) Lr)).
+       rs (fun l => fr frac l * indR i (dr dst l) * (indR j (sr src l) * v (Z.to_N j))
+                    - fr frac l * indR i (sr src l) * (indR j (sr src l) * v (Z.to_N j))) Lr)).
     2: { intros j _. rewrite Rmult_plus_distr_r, <- rs_scal_r, (indR_sym i j).
          f_equal. apply rs_ext. intros. ring. }
     rewrite rs_add, (rs_indR_r (fun j => v (Z.to_N j))) by exact Hi. f_equal.
     rewrite rs_swap. apply rs_ext. intros l Hl. pose proof (sr_range l Hl).
     rewrite rs_sub, !rs_scal, !(rs_indR_r (fun j => v (Z.to_N j))) by lia. ring. }
-  rewrite R1. unfold step. rewrite !sum_below_rs.
+  rewrite R1. unfold column_step. rewrite !sum_below_rs.
   match goal with |- _ + ?A - ?B = _ + ?C => assert (E : C = A - B); [| rewrite E; ring] end.
   rewrite <- rs_sub. apply rs_ext. intros l Hl. unfold fr, sr, dr, indR. rewrite !N2Z.id.
   destruct (N.eqb_spec (get_N dst (Z.to_N l)) (Z.to_N i)) as [E1|E1],
@@ -1223,19 +1346,28 @@ Proof.
 Qed.
 
 Lemma strength_mat : forall k i, (0 <= i < Z.of_nat mn)%Z ->
-  strength u src dst frac k (Z.to_N i) = rs (fun j => mpow k i j * get_R u (Z.to_N j)) mn.
+  column_strength u src dst frac k (Z.to_N i) = rs (fun j => mpow src dst frac mn k i j * get_R u (Z.to_N j)) mn.
 Proof.
   induction k as [|k IH]; intros i Hi; simpl.
   - unfold Id. rewrite (rs_ext _ (fun j => indR j i * get_R u (Z.to_N j))).
     + rewrite rs_indR_r by exact Hi. reflexivity.
     + intros j _. unfold indR. rewrite Z.eqb_sym. reflexivity.
   - rewrite step_mat by exact Hi.
-    rewrite (rs_ext _ (fun j => rs (fun l => Am i j * (mpow k j l * get_R u (Z.to_N l))) mn)).
+    rewrite (rs_ext _ (fun j => rs (fun l => Am src dst frac i j * (mpow src dst frac mn k j l * get_R u (Z.to_N l))) mn)).
     2: { intros j Hj. rewrite rs_scal, <- IH by lia. reflexivity. }
     rewrite rs_swap. unfold mmR. apply rs_ext. intros l _. rewrite <- rs_scal_r. apply rs_ext. intros. ring.
 Qed.
 
 End Galaxy2.
+
+Lemma mpow_add src dst frac mn : forall a b i j,
+  (0 <= i < Z.of_nat mn)%Z -> (0 <= j < Z.of_nat mn)%Z ->
+  mpow src dst frac mn (a + b) i j = mmR mn (mpow src dst frac mn a) (mpow src dst frac mn b) i j.
+Proof.
+  induction a as [|a IH]; intros b i j Hi Hj; simpl.
+  - symmetry. apply Id_l. exact Hi.
+  - rewrite mmR_assoc. apply mmR_ext. intros k Hk. split; [reflexivity|]. apply IH; assumption.
+Qed.
 
 Lemma pow_bern : forall x k, 0 <= x -> INR k * x <= 1 / 2 -> (1 + x) ^ k <= 1 + 2 * INR k * x.
 Proof.
@@ -1415,22 +1547,22 @@ Lemma indR_le1 : forall a b, 0 <= indR a b <= 1.
 Proof. intros. unfold indR. destruct (a =? b)%Z; lra. Qed.
 
 Section Err.
-Variables (src dst : list N) (frac : list R) (mn : nat) (xs xd : array uint) (xf : array float).
+Variables (src dst : list N) (frac : list R) (mn : nat) (xl : array (link uint float)).
 Let Lr := List.length src.
 Hypothesis HA : forall l, (0 <= l < Z.of_nat Lr)%Z ->
-  sl xs l = sr src l /\ dl xd l = dr dst l /\ IZR (Fl xf l) <= fr frac l * sc < IZR (Fl xf l) + 1.
+  sl xl l = sr src l /\ dl xl l = dr dst l /\ IZR (Fl xl l) <= fr frac l * sc < IZR (Fl xl l) + 1.
 
-Lemma A_err : colb mn (dsub (fun i j => IZR (Aint xs xd xf Lr i j) / sc) (Am src dst frac))
+Lemma A_err : colb mn (dsub (fun i j => IZR (Aint xl Lr i j) / sc) (Am src dst frac))
                       (INR Lr * (2 / sc)).
 Proof.
   pose proof sc_pos as Hsc.
-  set (e := fun l => IZR (Fl xf l) / sc - fr frac l).
+  set (e := fun l => IZR (Fl xl l) / sc - fr frac l).
   set (G := fun l i j => indR i (dr dst l) * indR j (sr src l) - indR i (sr src l) * indR j (sr src l)).
   assert (He : forall l, (0 <= l < Z.of_nat Lr)%Z -> Rabs (e l) <= / sc).
   { intros l Hl. destruct (HA l Hl) as (_ & _ & H1 & H2). unfold e.
-    assert (E1 : IZR (Fl xf l) / sc <= fr frac l).
+    assert (E1 : IZR (Fl xl l) / sc <= fr frac l).
     { apply (Rmult_le_reg_r sc); [lra|]. unfold Rdiv. rewrite Rmult_assoc, Rinv_l by lra. lra. }
-    assert (E2 : fr frac l < IZR (Fl xf l) / sc + / sc).
+    assert (E2 : fr frac l < IZR (Fl xl l) / sc + / sc).
     { apply (Rmult_lt_reg_r sc); [lra|]. rewrite Rmult_plus_distr_r. unfold Rdiv.
       rewrite Rmult_assoc, !Rinv_l by lra. lra. }
     rewrite Rabs_left1; lra. }
@@ -1438,7 +1570,7 @@ Proof.
   - intros i j _ _. symmetry.
     instantiate (1 := fun i j => rs (fun l => e l * G l i j) Lr).
     unfold dsub, Am, Aint. rewrite plus_IZR, rs_IZR.
-    rewrite (rs_ext _ (fun l => IZR (Fl xf l) * G l i j) Lr).
+    rewrite (rs_ext _ (fun l => IZR (Fl xl l) * G l i j) Lr).
     2: { intros l Hl. destruct (HA l Hl) as (Es & Ed & _). rewrite mult_IZR, minus_IZR, !mult_IZR, !IZR_indZ.
          rewrite Es, Ed. reflexivity. }
     assert (Ei : IZR (if (i =? j)%Z then ONE else 0) / sc = indR i j).
@@ -1815,11 +1947,11 @@ Lemma bget_make : forall (n i : int) (v : bool), (PArray.make n v).[i] = v.
 Proof. intros. exact (get_make bool v n i). Qed.
 
 Section Adj.
-Variables (src dst : list N) (n L : int) (xs xd : array uint).
+Variables (src dst : list N) (n L : int) (xl : array (link uint float)).
 Hypothesis Hn : to_Z n * to_Z n <= 4194303.
 Hypothesis HL : Z.of_nat (List.length src) = to_Z L.
-Hypothesis Hs : forall l, 0 <= l < to_Z L -> to_Z xs.[of_Z l] = Z.of_N (get_N src (Z.to_N l)) /\ to_Z xs.[of_Z l] < to_Z n.
-Hypothesis Hd : forall l, 0 <= l < to_Z L -> to_Z xd.[of_Z l] = Z.of_N (get_N dst (Z.to_N l)) /\ to_Z xd.[of_Z l] < to_Z n.
+Hypothesis Hs : forall l, 0 <= l < to_Z L -> to_Z (link_source xl.[of_Z l]) = Z.of_N (get_N src (Z.to_N l)) /\ to_Z (link_source xl.[of_Z l]) < to_Z n.
+Hypothesis Hd : forall l, 0 <= l < to_Z L -> to_Z (link_target xl.[of_Z l]) = Z.of_N (get_N dst (Z.to_N l)) /\ to_Z (link_target xl.[of_Z l]) < to_Z n.
 
 Definition Jl (l : nat) (i k : Z) : bool :=
   negb (Z.to_N i =? Z.to_N k)%N &&
@@ -1828,7 +1960,7 @@ Definition Jl (l : nat) (i k : Z) : bool :=
           (map N.of_nat (seq 0 l)).
 
 Lemma adj_spec :
-  let adj := loop L (adj_step n xs xd) 0%uint63 (PArray.make (n * n) false) in
+  let adj := loop L (adj_step n xl) 0%uint63 (PArray.make (n * n) false) in
   forall i k, 0 <= i < to_Z n -> 0 <= k < to_Z n ->
     adj.[of_Z (i * to_Z n + k)] = Jl (List.length src) i k.
 Proof.
@@ -1844,10 +1976,10 @@ Proof.
   - intros l a Hl [La Ea]. change (to_Z 0%uint63) with 0 in Hl.
     assert (El : to_Z (l + 1) = to_Z l + 1) by sia.
     destruct (Hs (to_Z l) Hl) as [Es Bs]. destruct (Hd (to_Z l) Hl) as [Ed Bd]. rewrite of_to_Z in Es, Bs, Ed, Bd.
-    pose proof (to_Z_bounded xs.[l]). pose proof (to_Z_bounded xd.[l]).
+    pose proof (to_Z_bounded (link_source xl.[l])). pose proof (to_Z_bounded (link_target xl.[l])).
     assert (HJ : forall i k, 0 <= i -> 0 <= k -> Jl (Z.to_nat (to_Z (l + 1))) i k =
               Jl (Z.to_nat (to_Z l)) i k ||
-              (negb (i =? k) && ((to_Z xs.[l] =? i) && (to_Z xd.[l] =? k) || (to_Z xs.[l] =? k) && (to_Z xd.[l] =? i)))).
+              (negb (i =? k) && ((to_Z (link_source xl.[l]) =? i) && (to_Z (link_target xl.[l]) =? k) || (to_Z (link_source xl.[l]) =? k) && (to_Z (link_target xl.[l]) =? i)))).
     { intros i k Hi Hk. unfold Jl. rewrite El, Z2Nat.inj_add, Nat.add_1_r, seq_S, map_app, existsb_app by lia.
       simpl existsb. rewrite Es, Ed.
       rewrite ?Nat.add_0_l. replace (N.of_nat (Z.to_nat (to_Z l))) with (Z.to_N (to_Z l)) by lia.
@@ -1859,14 +1991,14 @@ Proof.
       replace (gd =? Z.to_N k)%N with (Z.of_N gd =? k) by (destruct (N.eqb_spec gd (Z.to_N k)), (Z.eqb_spec (Z.of_N gd) k); lia).
       destruct (i =? k), (existsb _ _); simpl; repeat rewrite Bool.orb_false_r; reflexivity. }
     unfold adj_step. cbv zeta.
-    destruct (xs.[l] =? xd.[l])%uint63 eqn:Esd.
+    destruct (link_source xl.[l] =? link_target xl.[l])%uint63 eqn:Esd.
     + apply Uint63.eqb_spec in Esd. split; [exact La|].
       intros i k Hi Hk. rewrite HJ by lia. rewrite Ea by assumption. rewrite Esd.
-      destruct (Z.eqb_spec i k), (Z.eqb_spec (to_Z xd.[l]) i), (Z.eqb_spec (to_Z xd.[l]) k); simpl;
+      destruct (Z.eqb_spec i k), (Z.eqb_spec (to_Z (link_target xl.[l])) i), (Z.eqb_spec (to_Z (link_target xl.[l])) k); simpl;
         rewrite ?Bool.orb_false_r; try reflexivity; lia.
     + apply Uint63.eqb_false_spec in Esd.
-      assert (Esd' : to_Z xs.[l] <> to_Z xd.[l]) by (intros E; apply Esd, to_Z_inj, E).
-      set (s := xs.[l]) in *. set (d := xd.[l]) in *.
+      assert (Esd' : to_Z (link_source xl.[l]) <> to_Z (link_target xl.[l])) by (intros E; apply Esd, to_Z_inj, E).
+      set (s := link_source xl.[l]) in *. set (d := link_target xl.[l]) in *.
       assert (I1 : to_Z (s * n + d) = to_Z s * to_Z n + to_Z d)
         by (apply idx2; assert (to_Z s * to_Z n <= (to_Z n - 1) * to_Z n) by (apply Z.mul_le_mono_nonneg_r; lia); rewrite wB_val; lia).
       assert (I2 : to_Z (d * n + s) = to_Z d * to_Z n + to_Z s)
@@ -1883,6 +2015,7 @@ Proof.
       rewrite bget_set by (rewrite blen_set, La, Hnn, I2; exact B2).
       rewrite bget_set by (rewrite La, Hnn, I1; exact B1).
       rewrite I1, I2, Iik, HJ by lia. rewrite Ea by assumption.
+      clearbody s d.
       destruct (Z.eqb_spec (to_Z d * to_Z n + to_Z s) (i * to_Z n + k)) as [E2|E2].
       * apply idx_inj in E2; [|lia..]. destruct E2 as [<- <-].
         rewrite (proj2 (Z.eqb_neq _ _)) by lia. rewrite !Z.eqb_refl. simpl. rewrite ?Bool.andb_false_r, !Bool.orb_true_r. reflexivity.
@@ -1978,14 +2111,59 @@ Proof.
     rewrite wB_val. split; [apply Z.add_nonneg_nonneg; [apply Z.mul_nonneg_nonneg|]; lia | lia].
 Qed.
 
-Theorem timing_exact_correct : forall (t : N) (u : list R) (src dst : list N) (frac : list R)
-    (xt : uint) (xu : array float) (xs xd : array uint) (xf : array float),
-  valid_input t u src dst frac ->
-  repr xt t -> repr xu u -> repr xs src -> repr xd dst -> repr xf frac ->
-  exists o : R, repr (timing_exact xt xu xs xd xf) o /\ timing_spec t u src dst frac o.
+Lemma link_field A B `{Repr A B} (xl : array (link uint float))
+    (links : list (link N R)) (f : link N R -> B) (g : link uint float -> A) k d :
+  repr xl links -> (forall r m, repr r m -> repr (g r) (f m)) ->
+  (0 <= k < Z.of_nat (List.length links))%Z ->
+  repr (g xl.[of_Z k]) (nth (Z.to_nat k) (map f links) d).
 Proof.
-  intros t u src dst frac xt xu xs xd xf Hv Ht Hu Hs Hd Hf.
-  pose proof Hv as Hv'. destruct Hv' as [HN Hl HT Hdl Hfl Hu0 Hs0 Hd0 Hf0 Ho].
+  intros [_ Hc] F Hk. destruct (Hc (Z.to_nat k) ltac:(lia)) as (r & Hr & Hx).
+  unfold Uint63.of_nat in Hx. rewrite Z2Nat.id in Hx by lia.
+  assert (E : nth_error (map f links) (Z.to_nat k) = Some (f r))
+    by (rewrite nth_error_map, Hr; reflexivity).
+  rewrite (nth_error_nth _ _ _ E). exact (F _ _ Hx).
+Qed.
+
+Lemma link_source_repr (xl : array (link uint float)) (links : list (link N R)) k :
+  repr xl links -> (0 <= k < Z.of_nat (List.length links))%Z ->
+  to_Z (link_source xl.[of_Z k]) = Z.of_N (nth (Z.to_nat k) (sources links) 0%N).
+Proof.
+  intros H B. pose proof (link_field uint N xl links link_source
+    link_source k 0%N H (fun r m E => proj1 E) B) as E.
+  change (Z.to_N (to_Z (link_source xl.[of_Z k])) = nth (Z.to_nat k) (sources links) 0%N) in E.
+  rewrite <- E, Z2N.id by apply (proj1 (to_Z_bounded _)). reflexivity.
+Qed.
+
+Lemma link_target_repr (xl : array (link uint float)) (links : list (link N R)) k :
+  repr xl links -> (0 <= k < Z.of_nat (List.length links))%Z ->
+  to_Z (link_target xl.[of_Z k]) = Z.of_N (nth (Z.to_nat k) (targets links) 0%N).
+Proof.
+  intros H B. pose proof (link_field uint N xl links link_target
+    link_target k 0%N H (fun r m E => proj1 (proj2 E)) B) as E.
+  change (Z.to_N (to_Z (link_target xl.[of_Z k])) = nth (Z.to_nat k) (targets links) 0%N) in E.
+  rewrite <- E, Z2N.id by apply (proj1 (to_Z_bounded _)). reflexivity.
+Qed.
+
+Lemma link_fraction_repr (xl : array (link uint float)) (links : list (link N R)) k :
+  repr xl links -> (0 <= k < Z.of_nat (List.length links))%Z ->
+  repr (link_fraction xl.[of_Z k]) (nth (Z.to_nat k) (fractions links) 0%R).
+Proof. intros H B. exact (link_field float R xl links link_fraction link_fraction k 0%R H (fun r m E => proj2 (proj2 E)) B). Qed.
+
+Theorem column_timing_exact_correct : forall (t : N) (u : list R) (links : list (link N R))
+    (xt : uint) (xu : array float) (xl : array (link uint float)),
+  valid_input t u links -> repr xt t -> repr xu u -> repr xl links ->
+  exists o : R, repr (timing_exact xt xu xl) o /\ timing_columns_spec t u (sources links) (targets links) (fractions links) o.
+Proof.
+  intros t u links xt xu xl Hv Ht Hu Hlinks.
+
+  set (src := sources links) in *. set (dst := targets links) in *.
+  set (frac := fractions links) in *.
+  pose proof Hv as [HN Count HT Hu0 _ _].
+  assert (Hl : (len src <= (len u - 1) ^ 2)%N) by (unfold len, src, sources in *; now rewrite length_map).
+  assert (Hdl : len dst = len src) by (unfold len, dst, src, targets, sources; now rewrite !length_map).
+  assert (Hfl : len frac = len src) by (unfold len, frac, src, fractions, sources; now rewrite !length_map).
+  pose proof (source_bounds links t u Hv) as Hs0.
+  pose proof (target_bounds links t u Hv) as Hd0.
   set (nu := List.length u) in *. set (Lr := List.length src) in *.
   unfold len in HN, Hl, Hdl, Hfl. fold nu Lr in HN, Hl, Hdl, Hfl.
   apply Nat2N.inj in Hdl. apply Nat2N.inj in Hfl.
@@ -1993,9 +2171,13 @@ Proof.
   assert (HLr : (Z.of_nat Lr <= 9801)%Z).
   { assert ((N.of_nat nu - 1) ^ 2 <= 9801)%N by (change 9801%N with (99 ^ 2)%N; apply N.pow_le_mono_l; lia). lia. }
   assert (Hxt : to_Z xt = Z.of_N t) by (unfold repr, repr_uint in Ht; pose proof (to_Z_bounded xt); lia).
-  pose proof (repr_len_f xu u Hu) as Lxu. pose proof (repr_len_u xs src Hs) as Lxs.
+  pose proof (repr_len_f xu u Hu) as Lxu.
+  assert (Ledge : List.length src = List.length links)
+    by (unfold src, sources; apply length_map).
+  assert (Lxs : to_Z (PArray.length xl) = Z.of_nat (List.length src)).
+  { rewrite Ledge. exact (eq_sym (proj1 Hlinks)). }
   unfold timing_exact. cbv zeta.
-  set (n := PArray.length xu) in *. set (L := PArray.length xs) in *. fold nu in Lxu. fold Lr in Lxs.
+  set (n := PArray.length xu) in *. set (L := PArray.length xl) in *. fold nu in Lxu. fold Lr in Lxs.
   set (m := ((n + 7) / 8 * 8)%uint63).
   assert (Hm : to_Z m = ((to_Z n + 7) / 8 * 8)%Z) by (unfold m; rewrite Uint63.mul_spec, Uint63.div_spec, Uint63.add_spec;
      change (to_Z 7%uint63) with 7%Z; change (to_Z 8%uint63) with 8%Z; rewrite Lxu;
@@ -2003,7 +2185,7 @@ Proof.
      pose proof (Z.div_pos (Z.of_nat nu + 7) 8); pose proof (Z.div_le_upper_bound (Z.of_nat nu + 7) 8 108); lia).
   assert (Hmb : (Z.of_nat nu <= to_Z m <= 107)%Z).
   { rewrite Hm, Lxu. pose proof (Z.div_mod (Z.of_nat nu + 7) 8). pose proof (Z.mod_pos_bound (Z.of_nat nu + 7) 8). lia. }
-  assert (Hmm : (to_Z m * to_Z m <= 4194303)%Z) by nia.
+  assert (Hmm : (to_Z m * to_Z m <= 4194303)%Z) by (clear - Hmb Hnu; nia).
   assert (Hmm2 : to_Z (m * m)%uint63 = (to_Z m * to_Z m)%Z)
     by (rewrite Uint63.mul_spec; apply Z.mod_small; rewrite wB_val; pose proof (to_Z_bounded m); nia).
   set (mn := Z.to_nat (to_Z m)).
@@ -2011,21 +2193,25 @@ Proof.
   assert (Hmn' : Z.of_nat mn = to_Z m) by lia.
   (* the links *)
   assert (HsrcZ : forall l, (0 <= l < to_Z L)%Z ->
-            to_Z xs.[of_Z l] = Z.of_N (get_N src (Z.to_N l)) /\ (to_Z xs.[of_Z l] < to_Z n)%Z).
-  { intros l Hl'. rewrite (repr_get_u xs src l Hs) by lia. unfold get_N. rewrite Z_N_nat. split; [reflexivity|].
-    pose proof (nth_Forall _ src (Z.to_nat l) 0%N Hs0 ltac:(lia)) as B. cbv beta in B. rewrite len_nat in B. lia. }
+            to_Z (link_source xl.[of_Z l]) = Z.of_N (get_N src (Z.to_N l)) /\ (to_Z (link_source xl.[of_Z l]) < to_Z n)%Z).
+  { intros l Hl'. rewrite (link_source_repr xl links l Hlinks) by lia. unfold get_N. rewrite Z_N_nat. split; [reflexivity|].
+    pose proof (nth_Forall _ src (Z.to_nat l) 0%N Hs0 ltac:(lia)) as B.
+    change (nth (Z.to_nat l) src 0%N < N.of_nat nu)%N in B.
+    rewrite Lxu. apply N2Z.inj_lt in B. rewrite nat_N_Z in B. exact B. }
   assert (HdstZ : forall l, (0 <= l < to_Z L)%Z ->
-            to_Z xd.[of_Z l] = Z.of_N (get_N dst (Z.to_N l)) /\ (to_Z xd.[of_Z l] < to_Z n)%Z).
-  { intros l Hl'. rewrite (repr_get_u xd dst l Hd) by lia. unfold get_N. rewrite Z_N_nat. split; [reflexivity|].
-    pose proof (nth_Forall _ dst (Z.to_nat l) 0%N Hd0 ltac:(lia)) as B. cbv beta in B. rewrite len_nat in B. lia. }
+            to_Z (link_target xl.[of_Z l]) = Z.of_N (get_N dst (Z.to_N l)) /\ (to_Z (link_target xl.[of_Z l]) < to_Z n)%Z).
+  { intros l Hl'. rewrite (link_target_repr xl links l Hlinks) by lia. unfold get_N. rewrite Z_N_nat. split; [reflexivity|].
+    pose proof (nth_Forall _ dst (Z.to_nat l) 0%N Hd0 ltac:(lia)) as B.
+    change (nth (Z.to_nat l) dst 0%N < N.of_nat nu)%N in B.
+    rewrite Lxu. apply N2Z.inj_lt in B. rewrite nat_N_Z in B. exact B. }
   (* the transfer matrix *)
-  assert (HA : eqr (to_Z m) (amat m L xs xd xf) (Aint xs xd xf Lr)).
+  assert (HA : eqr (to_Z m) (amat m L xl) (Aint xl Lr)).
   { replace Lr with (Z.to_nat (to_Z L)) by lia. apply amat_spec; [exact Hmm | | | lia].
     - intros l Hl'. pose proof (to_Z_bounded l). destruct (HsrcZ (to_Z l) ltac:(lia)) as [_ B]. rewrite of_to_Z in B.
       split; [apply (proj1 (to_Z_bounded _)) | eapply Z.lt_le_trans; [exact B | lia]].
     - intros l Hl'. pose proof (to_Z_bounded l). destruct (HdstZ (to_Z l) ltac:(lia)) as [_ B]. rewrite of_to_Z in B.
       split; [apply (proj1 (to_Z_bounded _)) | eapply Z.lt_le_trans; [exact B | lia]]. }
-  set (A := amat m L xs xd xf) in *.
+  set (A := amat m L xl) in *.
   set (rho := 32768 / sc).
   pose proof sc_val as Esc. pose proof sc_pos as Psc.
   assert (Hrho : 0 <= rho) by (unfold rho; rewrite Esc; lra).
@@ -2036,14 +2222,14 @@ Proof.
   { intros k Hk. eapply colb_mono; [apply gam_pow; exact Hk | apply (colb_mpow t u); assumption]. }
   assert (HA1 : approx src dst frac m A (Nat.pow 2 0) (rho * 8 ^ 0)).
   { split; [destruct HA as [L0 _]; exact L0|].
-    eapply colb_ext; [| eapply colb_mono; [| apply (A_err src dst frac mn xs xd xf)]].
+    eapply colb_ext; [| eapply colb_mono; [| apply (A_err src dst frac mn xl)]].
     - intros i j Hi Hj. unfold dsub, frM. destruct HA as [_ EA]. rewrite EA by lia.
       simpl mpow. rewrite Id_r by exact Hj. reflexivity.
     - unfold rho. simpl. rewrite INR_IZR_INZ. change (Datatypes.length src) with Lr. apply IZR_le in HLr. rewrite Esc. unfold Rdiv. lra.
     - intros l Hl'. fold Lr in Hl'.
       destruct (HsrcZ l ltac:(lia)) as [E1 _]. destruct (HdstZ l ltac:(lia)) as [E2 _].
       split; [exact E1|]. split; [exact E2|].
-      unfold Fl. apply fixv_spec. unfold fr, get_R. rewrite Z_N_nat. exact (repr_get_f xf frac l Hf ltac:(lia)). }
+      unfold Fl. apply fixv_spec. unfold fr, get_R. rewrite Z_N_nat. exact (link_fraction_repr xl links l Hlinks ltac:(lia)). }
   (* the power *)
   set (T := Z.to_nat (to_Z xt)).
   assert (HT' : (Z.of_nat T <= 5000)%Z) by lia.
@@ -2099,7 +2285,7 @@ Proof.
     unfold vR, v. rewrite build_get by lia. rewrite rowdot_spec by lia. rewrite Ii. fold mn.
     rewrite rs_IZR. unfold Rdiv. rewrite <- rs_scal_r. apply rs_ext. intros k _. unfold frM, uhR.
     rewrite mult_IZR. field. lra. }
-  set (sR := fun i => strength u src dst frac T (Z.to_N i)).
+  set (sR := fun i => column_strength u src dst frac T (Z.to_N i)).
   assert (HsR : forall i, (0 <= i < Z.of_nat mn)%Z -> sR i = rs (fun k => mpow src dst frac mn T i k * w k) mn)
     by (intros i Hi; unfold sR; apply (strength_mat t); assumption).
   set (Ev := E * 108000 + 3 / 2 * (INR mn * / sc)).
@@ -2116,49 +2302,49 @@ Proof.
       by (apply rs_const_le; intros k Hk; destruct (Hw k Hk) as [_ H2]; rewrite Rabs_right; lra).
     rewrite INR_IZR_INZ, Hmn' in H. assert (IZR (to_Z m) <= 107) by (apply IZR_le; lia). lra. }
   (* the adjacency *)
-  set (adj := loop L (adj_step n xs xd) 0%uint63 (PArray.make (n * n) false)).
+  set (adj := loop L (adj_step n xl) 0%uint63 (PArray.make (n * n) false)).
   assert (Hnn : (to_Z n * to_Z n <= 4194303)%Z)
     by (rewrite Lxu; assert (Z.of_nat nu * Z.of_nat nu <= 100 * 100)%Z by (apply Z.mul_le_mono_nonneg; lia); lia).
   assert (Hadj : forall i k, (0 <= i < to_Z n)%Z -> (0 <= k < to_Z n)%Z ->
-            adj.[of_Z (i * to_Z n + k)] = joined src dst (Z.to_N i) (Z.to_N k)).
+            adj.[of_Z (i * to_Z n + k)] = column_joined src dst (Z.to_N i) (Z.to_N k)).
   { intros i k Hi Hk. unfold adj.
-    exact (adj_spec src dst n L xs xd Hnn ltac:(lia) HsrcZ HdstZ i k Hi Hk). }
-  (* faced *)
+    exact (adj_spec src dst n L xl Hnn ltac:(lia) HsrcZ HdstZ i k Hi Hk). }
+  (* column_faced *)
   set (FzR := fun i => IZR (faced_z n adj v (of_Z i)) / (sc * sc)).
-  set (fc := fun i => faced u src dst frac T (Z.to_N i)).
+  set (fc := fun i => column_faced u src dst frac T (Z.to_N i)).
   assert (Herr : forall i, (0 <= i < Z.of_nat nu)%Z -> Rabs (FzR i - fc i) <= 2 * Ev).
   { intros i Hi.
-    assert (EF : FzR i = vR i + rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then vR k else 0) nu).
+    assert (EF : FzR i = vR i + rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then vR k else 0) nu).
     { unfold FzR. rewrite faced_z_spec by lia. rewrite Lxu, Nat2Z.id.
       rewrite plus_IZR, rs_IZR. unfold Rdiv. rewrite Rmult_plus_distr_r. f_equal.
       rewrite <- rs_scal_r. apply rs_ext. intros k Hk. rewrite <- Lxu, Hadj by lia.
-      destruct (joined _ _ _ _); [reflexivity | rewrite Rmult_0_l; reflexivity]. }
-    assert (Ef : fc i = sR i + rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then sR k else 0) nu)
-      by (unfold fc, sR, faced; rewrite sum_below_rs; reflexivity).
+      destruct (column_joined _ _ _ _); [reflexivity | rewrite Rmult_0_l; reflexivity]. }
+    assert (Ef : fc i = sR i + rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then sR k else 0) nu)
+      by (unfold fc, sR, column_faced; rewrite sum_below_rs; reflexivity).
     rewrite EF, Ef.
-    replace (vR i + rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then vR k else 0) nu -
-             (sR i + rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then sR k else 0) nu))
-      with ((vR i - sR i) + rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then vR k - sR k else 0) nu)
-      by (rewrite (rs_ext (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then vR k - sR k else 0)
-             (fun k => (if joined src dst (Z.to_N i) (Z.to_N k) then vR k else 0) - (if joined src dst (Z.to_N i) (Z.to_N k) then sR k else 0)) nu)
-             by (intros; destruct (joined _ _ _ _); ring); rewrite rs_sub; ring).
+    replace (vR i + rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then vR k else 0) nu -
+             (sR i + rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then sR k else 0) nu))
+      with ((vR i - sR i) + rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then vR k - sR k else 0) nu)
+      by (rewrite (rs_ext (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then vR k - sR k else 0)
+             (fun k => (if column_joined src dst (Z.to_N i) (Z.to_N k) then vR k else 0) - (if column_joined src dst (Z.to_N i) (Z.to_N k) then sR k else 0)) nu)
+             by (intros; destruct (column_joined _ _ _ _); ring); rewrite rs_sub; ring).
     eapply Rle_trans; [apply Rabs_triang|].
     assert (H1 : Rabs (vR i - sR i) <= rs (fun i => Rabs (vR i - sR i)) mn)
       by (apply (rs_single (fun i => Rabs (vR i - sR i))); [intros; apply Rabs_pos | lia]).
-    assert (H2 : Rabs (rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then vR k - sR k else 0) nu)
+    assert (H2 : Rabs (rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then vR k - sR k else 0) nu)
                  <= rs (fun i => Rabs (vR i - sR i)) mn).
     { eapply Rle_trans; [apply rs_abs|]. eapply Rle_trans; [| apply rs_mono_n; [exact Hmn | intros; apply Rabs_pos]].
-      apply rs_le. intros k _. destruct (joined _ _ _ _); [lra | rewrite Rabs_R0; apply Rabs_pos]. }
+      apply rs_le. intros k _. destruct (column_joined _ _ _ _); [lra | rewrite Rabs_R0; apply Rabs_pos]. }
     lra. }
   assert (Hfb : forall i, (0 <= i < Z.of_nat nu)%Z -> Rabs (fc i) <= 321000).
-  { intros i Hi. unfold fc, faced. rewrite sum_below_rs. cbv beta. fold (sR i). change (Datatypes.length u) with nu.
+  { intros i Hi. unfold fc, column_faced. rewrite sum_below_rs. cbv beta. fold (sR i). change (Datatypes.length u) with nu.
     eapply Rle_trans; [apply Rabs_triang|].
     assert (H1 : Rabs (sR i) <= rs (fun i => Rabs (sR i)) mn)
       by (apply (rs_single (fun i => Rabs (sR i))); [intros; apply Rabs_pos | lia]).
-    assert (H2 : Rabs (rs (fun k => if joined src dst (Z.to_N i) (Z.to_N k) then strength u src dst frac T (Z.to_N k) else 0) nu)
+    assert (H2 : Rabs (rs (fun k => if column_joined src dst (Z.to_N i) (Z.to_N k) then column_strength u src dst frac T (Z.to_N k) else 0) nu)
                  <= rs (fun i => Rabs (sR i)) mn).
     { eapply Rle_trans; [apply rs_abs|]. eapply Rle_trans; [| apply rs_mono_n; [exact Hmn | intros; apply Rabs_pos]].
-      apply rs_le. intros k _. unfold sR. destruct (joined _ _ _ _); [lra | rewrite Rabs_R0; apply Rabs_pos]. }
+      apply rs_le. intros k _. unfold sR. destruct (column_joined _ _ _ _); [lra | rewrite Rabs_R0; apply Rabs_pos]. }
     lra. }
   (* the least *)
   destruct (loop_min n (faced_z n adj v) ltac:(lia)) as (ic & Hic & Hbest & Hmin).
@@ -2199,26 +2385,26 @@ Qed.
 
 Open Scope uint63_scope.
 (* ================================================================== *)
-(* Part 2: the main path, a step-by-step simulation in binary64        *)
+(* Part 2: the main path, a column_step-by-column_step simulation in binary64        *)
 (* ================================================================== *)
 
 (* link j, from the start-of-unit strengths v, into the new strengths w *)
-Definition link_f (xs xd : array uint) (xf : array float) (v : array float)
+Definition link_f (xl : array (link uint float)) (v : array float)
     (j : int) (w : array float) : array float :=
-  let s := xs.[j] in let d := xd.[j] in
+  let s := link_source xl.[j] in let d := link_target xl.[j] in
   if s =? d then w else
-  let a := (xf.[j] * v.[s])%float in
+  let a := (link_fraction xl.[j] * v.[s])%float in
   let w1 := w.[d <- (w.[d] + a)%float] in
   w1.[s <- (w1.[s] - a)%float].
 
 (* one time unit: a fresh copy of v, then every link *)
-Definition unit_f (L : int) (xs xd : array uint) (xf : array float) (v : array float) : array float :=
-  loop L (link_f xs xd xf v) 0 (PArray.copy v).
+Definition unit_f (L : int) (xl : array (link uint float)) (v : array float) : array float :=
+  loop L (link_f xl v) 0 (PArray.copy v).
 
 (* t time units *)
 (* the number of links (other than self-loops) touching each fort *)
-Definition cnt_step (xs xd : array uint) (j : int) (c : array int) : array int :=
-  let s := xs.[j] in let d := xd.[j] in
+Definition cnt_step (xl : array (link uint float)) (j : int) (c : array int) : array int :=
+  let s := link_source xl.[j] in let d := link_target xl.[j] in
   if s =? d then c else
   let c1 := c.[s <- c.[s] + 1] in c1.[d <- c1.[d] + 1].
 
@@ -2342,13 +2528,13 @@ Lemma indR_neq : forall a b, a <> b -> indR a b = 0.
 Proof. intros a b H. unfold indR. rewrite (proj2 (Z.eqb_neq a b) H). reflexivity. Qed.
 
 Section Links.
-Variables (src dst : list N) (frac : list R) (n L : int) (xs xd : array uint) (xf : array float).
+Variables (src dst : list N) (frac : list R) (n L : int) (xl : array (link uint float)).
 Hypothesis HL : Z.of_nat (List.length src) = to_Z L.
 Hypothesis HLb : (to_Z L <= 9801)%Z.
 Hypothesis Hn : (1 <= to_Z n <= 100)%Z.
-Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z.
-Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
-Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1.
+Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z.
+Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
+Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1.
 
 Definition tauZ (l x : Z) : Z :=
   if (sr src l =? dr dst l)%Z then 0%Z else (indZ x (sr src l) + indZ x (dr dst l))%Z.
@@ -2359,7 +2545,7 @@ Proof.
   pose proof (indZ_range x (sr src l)). pose proof (indZ_range x (dr dst l)). lia.
 Qed.
 
-Lemma cnt_spec : let c := loop L (cnt_step xs xd) 0%uint63 (PArray.make n 0%uint63) in
+Lemma cnt_spec : let c := loop L (cnt_step xl) 0%uint63 (PArray.make n 0%uint63) in
   PArray.length c = n /\
   forall x, (0 <= x < to_Z n)%Z -> to_Z c.[of_Z x] = zs (fun l => tauZ l x) (List.length src).
 Proof.
@@ -2377,12 +2563,12 @@ Proof.
     rewrite of_to_Z in Es, Ed.
     assert (Bc : forall x, (0 <= x < to_Z n)%Z -> (0 <= to_Z c0.[of_Z x] <= 2 * to_Z j)%Z).
     { intros x Hx. rewrite Ec by exact Hx. pose proof (zs_bound (fun l => tauZ l x) (Z.to_nat (to_Z j)) (fun k => tauZ_range k x)). lia. }
-    unfold cnt_step. cbv zeta. destruct (xs.[j] =? xd.[j]) eqn:Esd.
+    unfold cnt_step. cbv zeta. destruct (link_source xl.[j] =? link_target xl.[j]) eqn:Esd.
     + apply Uint63.eqb_spec in Esd. split; [exact Lc|]. intros x Hx. rewrite Ez, Ec by exact Hx.
       unfold tauZ. rewrite Esd in Es. rewrite Es in Ed. rewrite Ed, Z.eqb_refl. ring.
     + apply Uint63.eqb_false_spec in Esd.
       assert (Esd' : sr src (to_Z j) <> dr dst (to_Z j)) by (intros F; apply Esd, to_Z_inj; lia).
-      set (s := xs.[j]) in *. set (d := xd.[j]) in *.
+      set (s := link_source xl.[j]) in *. set (d := link_target xl.[j]) in *.
       assert (Cs := Bc (to_Z s) ltac:(lia)). assert (Cd := Bc (to_Z d) ltac:(lia)).
       rewrite of_to_Z in Cs, Cd.
       split; [rewrite !ilen_set; exact Lc|].
@@ -2465,7 +2651,7 @@ Qed.
 
 Lemma unit_spec : forall v, okv v (to_Z n) ->
   (forall i, (0 <= i < to_Z n)%Z -> Rabs (fv v i) <= 1000000) ->
-  let w := unit_f L xs xd xf v in
+  let w := unit_f L xl v in
   okv w (to_Z n) /\ forall x, (0 <= x < to_Z n)%Z ->
     Rabs (fv w x - fv v x - rs (fun l => gR v l x) (List.length src)) <=
     IZR (zs (fun l => tauZ l x) (List.length src)) * u * (Mx v x + 1).
@@ -2506,19 +2692,19 @@ Proof.
     { intros x. rewrite E1, Z2Nat.inj_add, Nat.add_1_r by lia. simpl. rewrite Z2Nat.id by lia. reflexivity. }
     destruct (Hs jz Hj) as [Es Bs]. destruct (Hd jz Hj) as [Ed Bd]. destruct (Hf jz Hj) as [Hfj Bf].
     unfold jz in Es, Ed, Hfj. rewrite of_to_Z in Es, Ed, Hfj. fold jz in Es, Ed, Hfj.
-    unfold link_f. cbv zeta. destruct (xs.[j] =? xd.[j]) eqn:Esd.
+    unfold link_f. cbv zeta. destruct (link_source xl.[j] =? link_target xl.[j]) eqn:Esd.
     + apply Uint63.eqb_spec in Esd. rewrite Esd in Es. rewrite Es in Ed.
       split; [exact Okw|]. intros x Hx. rewrite Ez, Er, (gR_self v jz x) by lia.
       unfold tauZ. rewrite (proj2 (Z.eqb_eq _ _)) by lia. rewrite Z.add_0_r, Rplus_0_r. apply IH, Hx.
     + apply Uint63.eqb_false_spec in Esd.
       assert (Esd' : sr src jz <> dr dst jz) by (intros F; apply Esd, to_Z_inj; lia).
-      set (s := xs.[j]) in *. set (d := xd.[j]) in *.
+      set (s := link_source xl.[j]) in *. set (d := link_target xl.[j]) in *.
       set (s' := sr src jz) in *. set (d' := dr dst jz) in *.
       assert (Hvs : repr v.[s] (fv v s')) by (rewrite <- (of_to_Z s), Es; apply (okv_repr v (to_Z n)); [exact Okv | lia]).
       assert (Hws : repr w.[s] (fv w s')) by (rewrite <- (of_to_Z s), Es; apply (okv_repr w (to_Z n)); [exact Okw | lia]).
       assert (Hwd : repr w.[d] (fv w d')) by (rewrite <- (of_to_Z d), Ed; apply (okv_repr w (to_Z n)); [exact Okw | lia]).
       set (A := Af v jz).
-      assert (Ha : repr (xf.[j] * v.[s])%float A).
+      assert (Ha : repr (link_fraction xl.[j] * v.[s])%float A).
       { unfold A, Af. fold s'. apply repr_mul; [exact Hfj | exact Hvs |].
         apply big_no_overflow. pose proof (Af_bound v jz (Hvb s' ltac:(lia)) ltac:(lra)) as [H1 _]. fold s' in H1. lra. }
       assert (GD : gR v jz d' = A).
@@ -2547,15 +2733,15 @@ Proof.
       { rewrite Er, GS. replace (fv w s' - A - (fv v s' + (rs (fun l => gR v l s') (Z.to_nat jz) + - A)))
           with (fv w s' - fv v s' - rs (fun l => gR v l s') (Z.to_nat jz)) by ring. apply IH. lia. }
       pose proof (HM d' ltac:(lia)). pose proof (HM s' ltac:(lia)).
-      assert (Rd : repr (w.[d] + (xf.[j] * v.[s]))%float (rnd (fv w d' + A)))
+      assert (Rd : repr (w.[d] + (link_fraction xl.[j] * v.[s]))%float (rnd (fv w d' + A)))
         by (apply repr_add; [exact Hwd | exact Ha | apply big_no_overflow; lra]).
-      assert (Rs : repr (w.[s] - (xf.[j] * v.[s]))%float (rnd (fv w s' - A)))
+      assert (Rs : repr (w.[s] - (link_fraction xl.[j] * v.[s]))%float (rnd (fv w s' - A)))
         by (apply repr_sub; [exact Hws | exact Ha | apply big_no_overflow; lra]).
       destruct Okw as [Lw Fw].
-      assert (W1s : (w.[d <- (w.[d] + xf.[j] * v.[s])%float]).[s] = w.[s])
+      assert (W1s : (w.[d <- (w.[d] + link_fraction xl.[j] * v.[s])%float]).[s] = w.[s])
         by (rewrite fget_set by lia; rewrite (proj2 (Z.eqb_neq _ _)) by lia; reflexivity).
       rewrite W1s.
-      set (w2 := (w.[d <- (w.[d] + xf.[j] * v.[s])%float]).[s <- (w.[s] - xf.[j] * v.[s])%float]).
+      set (w2 := (w.[d <- (w.[d] + link_fraction xl.[j] * v.[s])%float]).[s <- (w.[s] - link_fraction xl.[j] * v.[s])%float]).
       assert (Hw2 : forall x, (0 <= x < to_Z n)%Z ->
         repr w2.[of_Z x] (if (x =? s')%Z then rnd (fv w s' - A) else if (x =? d')%Z then rnd (fv w d' + A) else fv w x)).
       { intros x Hx. assert (Ix : to_Z (of_Z x) = x) by (apply to_Z_of_Z_n; lia).
@@ -2582,7 +2768,7 @@ Qed.
 End Links.
 
 (* ------------------------------------------------------------------ *)
-(* The error of one time unit, against the exact step                  *)
+(* The error of one time unit, against the exact column_step                  *)
 (* ------------------------------------------------------------------ *)
 
 Lemma eta_small : 20000 * eta_max <= u / 4.
@@ -2593,8 +2779,11 @@ Proof.
 Qed.
 
 Section StepErr.
-Variables (t0 : N) (us : list R) (src dst : list N) (frac : list R).
-Hypothesis Hv : valid_input t0 us src dst frac.
+Variables (t0 : N) (us : list R) (links : list (link N R)).
+Local Notation src := (sources links).
+Local Notation dst := (targets links).
+Local Notation frac := (fractions links).
+Hypothesis Hv : valid_input t0 us links.
 Let nn := List.length us.
 Let Lr := List.length src.
 
@@ -2612,7 +2801,7 @@ Proof.
   2: { intros j _. rewrite Rmult_plus_distr_r, <- rs_scal_r, (indR_sym i j).
        f_equal. apply rs_ext. intros. ring. }
   rewrite rs_add, (rs_indR_r X) by exact Hi. f_equal.
-  rewrite rs_swap. apply rs_ext. intros l Hl. pose proof (sr_range t0 us src dst frac nn Hv (le_n _) l Hl).
+  rewrite rs_swap. apply rs_ext. intros l Hl. pose proof (sr_range t0 us links nn Hv (le_n _) l Hl).
   rewrite rs_sub, !rs_scal, !(rs_indR_r X) by lia. ring.
 Qed.
 
@@ -2621,7 +2810,7 @@ End StepErr.
 
 
 (* ------------------------------------------------------------------ *)
-(* The faced values, their minimum                                     *)
+(* The column_faced values, their minimum                                     *)
 (* ------------------------------------------------------------------ *)
 
 Lemma rs_pick : forall (f : Z -> R) (J : Z -> bool) i nn k, (0 <= i < Z.of_nat nn)%Z -> J i = false ->
@@ -2696,9 +2885,9 @@ Definition f_K1 : float := 0x1.00000004p0%float.  (* 1 + 2^-30 *)
 Definition f_s30 : float := 0x1p-30%float.        (* 2^-30 *)
 
 (* the fraction leaving each fort (non-self links), once *)
-Definition out_step (xs xd : array uint) (xf : array float) (j : int) (o : array float) : array float :=
-  let s := xs.[j] in let d := xd.[j] in
-  if s =? d then o else o.[s <- (o.[s] + xf.[j])%float].
+Definition out_step (xl : array (link uint float)) (j : int) (o : array float) : array float :=
+  let s := link_source xl.[j] in let d := link_target xl.[j] in
+  if s =? d then o else o.[s <- (o.[s] + link_fraction xl.[j])%float].
 
 (* an upper bound of |1 - out_x| *)
 Definition coef (ou : array float) (x : int) : float :=
@@ -2713,14 +2902,14 @@ Definition up (y : float) : float := (y * f_K1 + f_u)%float.
 
 (* one link of the bound pass: what flows into d from e, and the sizes
    of the transfers touching s and d *)
-Definition elink (xs xd : array uint) (xf : array float) (v e : array float)
+Definition elink (xl : array (link uint float)) (v e : array float)
     (j : int) (st : array float * array float) : array float * array float :=
-  let s := xs.[j] in let d := xd.[j] in
+  let s := link_source xl.[j] in let d := link_target xl.[j] in
   if s =? d then st else
-  let a := PrimFloat.abs (xf.[j] * v.[s]) in
+  let a := PrimFloat.abs (link_fraction xl.[j] * v.[s]) in
   let ein := fst st in let mac := snd st in
   let mac1 := mac.[d <- (mac.[d] + a)%float] in
-  (ein.[d <- (ein.[d] + xf.[j] * e.[s])%float], mac1.[s <- (mac1.[s] + a)%float]).
+  (ein.[d <- (ein.[d] + link_fraction xl.[j] * e.[s])%float], mac1.[s <- (mac1.[s] + a)%float]).
 
 (* one fort of the bound pass *)
 Definition efort (ou : array float) (c : array int) (v e ein mac : array float)
@@ -2728,23 +2917,23 @@ Definition efort (ou : array float) (c : array int) (v e ein mac : array float)
   let y := up ((coef ou x * e.[x] + ein.[x]) + kx c x * ((PrimFloat.abs v.[x] + mac.[x]) + 1))%float in
   ((fst st).[x <- y], (snd st && (y <=? 1)%float)).
 
-Definition ebound (n L : int) (xs xd : array uint) (xf : array float) (ou : array float) (c : array int)
+Definition ebound (n L : int) (xl : array (link uint float)) (ou : array float) (c : array int)
     (v e : array float) : array float * bool :=
-  let st := loop L (elink xs xd xf v e) 0 (PArray.make n 0%float, PArray.make n 0%float) in
+  let st := loop L (elink xl v e) 0 (PArray.make n 0%float, PArray.make n 0%float) in
   loop n (efort ou c v e (fst st) (snd st)) 0 (PArray.make n 0%float, true).
 
 (* one time unit: strengths, then their error bounds *)
-Definition tstep (n L : int) (xs xd : array uint) (xf : array float) (ou : array float) (c : array int)
+Definition tstep (n L : int) (xl : array (link uint float)) (ou : array float) (c : array int)
     (j : int) (st : array float * array float * bool) : array float * array float * bool :=
   match st with
   | (v, e, ok) =>
     if ok then
-      let r := ebound n L xs xd xf ou c v e in
-      (unit_f L xs xd xf v, fst r, snd r)
+      let r := ebound n L xl ou c v e in
+      (unit_f L xl v, fst r, snd r)
     else st
   end.
 
-(* the faced value's error bound and the magnitudes it adds *)
+(* the column_faced value's error bound and the magnitudes it adds *)
 Definition fpair (n : int) (adj : array bool) (v e : array float) (i : int) : float * float :=
   loop n (fun k st => if adj.[i * n + k]
                       then ((fst st + e.[k])%float, (snd st + PrimFloat.abs v.[k])%float) else st)
@@ -2761,21 +2950,20 @@ Definition fcheck (B o : float) : bool :=
   let (mb, eb) := fex B in let (mo, eo) := fex o in
   dlt mb eb 1 (-20) || dlt (mb * 1048577) eb mo eo.
 
-Definition timing_impl (xt : uint) (xu : array float) (xs xd : array uint)
-    (xf : array float) : float :=
+Definition timing_impl (xt : uint) (xu : array float) (xl : array (link uint float)) : float :=
   let n := PArray.length xu in
-  let L := PArray.length xs in
-  let c := loop L (cnt_step xs xd) 0 (PArray.make n 0) in
-  let ou := loop L (out_step xs xd xf) 0 (PArray.make n 0%float) in
-  match loop xt (tstep n L xs xd xf ou c) 0 (xu, PArray.make n 0%float, true) with
+  let L := PArray.length xl in
+  let c := loop L (cnt_step xl) 0 (PArray.make n 0) in
+  let ou := loop L (out_step xl) 0 (PArray.make n 0%float) in
+  match loop xt (tstep n L xl ou c) 0 (xu, PArray.make n 0%float, true) with
   | (v, e, ok) =>
     if ok then
-      let adj := loop L (adj_step n xs xd) 0 (PArray.make (n * n) false) in
+      let adj := loop L (adj_step n xl) 0 (PArray.make (n * n) false) in
       let o := loop n (fun i b => fmin b (faced_f n adj v i)) 1 (faced_f n adj v 0) in
       let nu := (of_uint63 (n + 1) * f_u)%float in
       let B := gmax n (fbound n adj v e nu) in
-      if fcheck B o then o else timing_exact xt xu xs xd xf
-    else timing_exact xt xu xs xd xf
+      if fcheck B o then o else timing_exact xt xu xl
+    else timing_exact xt xu xl
   end.
 
 (* ------------------------------------------------------------------ *)
@@ -2976,7 +3164,7 @@ Proof.
   unfold ap, q. rewrite Er. simpl. repeat split; try assumption; lra.
 Qed.
 
-(* the final step: a float above X *)
+(* the final column_step: a float above X *)
 Lemma ap_up : forall k x X, (Z.of_nat (k) <= 200000)%Z -> ap k x X -> X <= 100000000000000 ->
   exists Y, repr (up x) Y /\ X <= Y /\ Y <= 3 * X + 2.
 Proof.
@@ -3054,13 +3242,13 @@ Lemma Z200k : forall k : nat, (Z.of_nat k <= 9801)%Z -> (Z.of_nat (3 * k + 6) <=
 Proof. intros. lia. Qed.
 
 Section Bound.
-Variables (src dst : list N) (frac : list R) (n L : int) (xs xd : array uint) (xf : array float).
+Variables (src dst : list N) (frac : list R) (n L : int) (xl : array (link uint float)).
 Hypothesis HL : Z.of_nat (List.length src) = to_Z L.
 Hypothesis HLb : (to_Z L <= 9801)%Z.
 Hypothesis Hn : (1 <= to_Z n <= 100)%Z.
-Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z.
-Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
-Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1.
+Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z.
+Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
+Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1.
 Let Lr := List.length src.
 
 Lemma fr_in : forall l, (0 <= l < Z.of_nat Lr)%Z -> 0 < fr frac l <= 1.
@@ -3077,7 +3265,7 @@ Lemma outp_S : forall x k, outp src dst frac x (S k) = outp src dst frac x k +
   (if ((sr src (Z.of_nat k) =? x) && negb (dr dst (Z.of_nat k) =? x))%Z then fr frac (Z.of_nat k) else 0).
 Proof. reflexivity. Qed.
 
-Lemma out_spec : let o := loop L (out_step xs xd xf) 0 (PArray.make n 0%float) in
+Lemma out_spec : let o := loop L (out_step xl) 0 (PArray.make n 0%float) in
   PArray.length o = n /\ forall x, (0 <= x < to_Z n)%Z -> ap Lr o.[of_Z x] (outp src dst frac x Lr).
 Proof.
   intros o. unfold o, Lr. rewrite <- (Nat2Z.id (List.length src)), HL.
@@ -3093,7 +3281,7 @@ Proof.
     destruct (Hs jz Hj) as [Es Bs]. destruct (Hd jz Hj) as [Ed Bd]. destruct (Hf jz Hj) as [Hfj Bf].
     unfold jz in Es, Ed, Hfj. rewrite of_to_Z in Es, Ed, Hfj. fold jz in Es, Ed, Hfj.
     assert (Hjb : (Z.of_nat (S jn) <= 9801)%Z) by lia.
-    unfold out_step. cbv zeta. destruct (xs.[j] =? xd.[j]) eqn:Esd.
+    unfold out_step. cbv zeta. destruct (link_source xl.[j] =? link_target xl.[j]) eqn:Esd.
     + apply Uint63.eqb_spec in Esd. rewrite Esd in Es. rewrite Es in Ed.
       split; [exact Lo|]. intros x Hx. rewrite outp_S, Ejn.
       replace (if ((sr src jz =? x) && negb (dr dst jz =? x))%Z then fr frac jz else 0) with 0
@@ -3106,7 +3294,7 @@ Proof.
       rewrite outp_S, Ejn. rewrite fget_set by lia. rewrite Ix, Es.
       destruct (Z.eqb_spec (sr src jz) x) as [Ex | Ex].
       * rewrite (proj2 (Z.eqb_neq (dr dst jz) x)) by lia. simpl.
-        assert (Hos : o0.[xs.[j]] = o0.[of_Z x]) by (rewrite <- (of_to_Z (xs.[j])), Es, Ex; reflexivity).
+        assert (Hos : o0.[link_source xl.[j]] = o0.[of_Z x]) by (rewrite <- (of_to_Z (link_source xl.[j])), Es, Ex; reflexivity).
         rewrite Hos. pose proof (outp_bound x jn ltac:(unfold Lr; lia)) as Bo.
         replace (S jn) with (jn + 0 + 1)%nat by lia.
         apply ap_add; [lia | apply IH, Hx | apply ap_exact; [exact Hfj | lra] |].
@@ -3205,13 +3393,13 @@ Lemma indR_le1' : forall a b, 0 <= indR a b <= 1.
 Proof. intros. unfold indR. destruct (_ =? _)%Z; lra. Qed.
 
 Section Elink.
-Variables (src dst : list N) (frac : list R) (n L : int) (xs xd : array uint) (xf : array float).
+Variables (src dst : list N) (frac : list R) (n L : int) (xl : array (link uint float)).
 Hypothesis HL : Z.of_nat (List.length src) = to_Z L.
 Hypothesis HLb : (to_Z L <= 9801)%Z.
 Hypothesis Hn : (1 <= to_Z n <= 100)%Z.
-Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z.
-Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
-Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1.
+Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z.
+Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
+Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1.
 Variables (v e : array float).
 Hypothesis Hokv : okv v (to_Z n).
 Hypothesis Hvb : forall i, (0 <= i < to_Z n)%Z -> Rabs (fv v i) <= 1000000.
@@ -3249,7 +3437,7 @@ Proof.
   split; [apply rs_nonneg; intros; apply B; lia|]. apply rs_const_le. intros; apply B; lia.
 Qed.
 
-Lemma elink_spec : let st := loop L (elink xs xd xf v e) 0 (PArray.make n 0%float, PArray.make n 0%float) in
+Lemma elink_spec : let st := loop L (elink xl v e) 0 (PArray.make n 0%float, PArray.make n 0%float) in
   PArray.length (fst st) = n /\ PArray.length (snd st) = n /\
   forall x, (0 <= x < to_Z n)%Z ->
     ap (2 * Lr) (fst st).[of_Z x] (EinX src dst frac e x Lr) /\ ap Lr (snd st).[of_Z x] (MacX src dst frac v x Lr).
@@ -3278,7 +3466,7 @@ Proof.
         tauR src dst jz x * Rabs (Af src frac v jz))
       by (intros; unfold MacX; rewrite rs_S, Ejn; reflexivity).
     assert (INR jn <= 9801) by (rewrite INR_IZR_INZ; apply IZR_le; lia).
-    unfold elink. cbv zeta. destruct (xs.[j] =? xd.[j]) eqn:Esd.
+    unfold elink. cbv zeta. destruct (link_source xl.[j] =? link_target xl.[j]) eqn:Esd.
     + apply Uint63.eqb_spec in Esd. rewrite Esd in Es. rewrite Es in Ed.
       assert (N0 : nsR src dst jz = 0) by (unfold nsR; rewrite (proj2 (Z.eqb_eq _ _)) by lia; reflexivity).
       assert (T0 : forall x, tauR src dst jz x = 0)
@@ -3289,7 +3477,7 @@ Proof.
     + apply Uint63.eqb_false_spec in Esd.
       assert (Esd' : sr src jz <> dr dst jz) by (intros F; apply Esd, to_Z_inj; lia).
       cbn [fst snd].
-      set (s := xs.[j]) in *. set (d := xd.[j]) in *.
+      set (s := link_source xl.[j]) in *. set (d := link_target xl.[j]) in *.
       set (s' := sr src jz) in *. set (d' := dr dst jz) in *.
       assert (N1 : nsR src dst jz = 1) by (unfold nsR; fold s' d'; rewrite (proj2 (Z.eqb_neq _ _) Esd'); reflexivity).
       assert (Tx : forall x, tauR src dst jz x = indR x s' + indR x d')
@@ -3297,12 +3485,12 @@ Proof.
       assert (Hvs : repr v.[s] (fv v s')) by (rewrite <- (of_to_Z s), Es; apply (okv_repr v (to_Z n)); [exact Hokv | lia]).
       assert (Hes : repr e.[s] (fv e s')) by (rewrite <- (of_to_Z s), Es; apply (okv_repr e (to_Z n)); [exact Hoke | lia]).
       set (A := Af src frac v jz).
-      assert (Ha : repr (PrimFloat.abs (xf.[j] * v.[s])) (Rabs A)).
+      assert (Ha : repr (PrimFloat.abs (link_fraction xl.[j] * v.[s])) (Rabs A)).
       { apply repr_abs. unfold A, Af. fold s'. apply repr_mul; [exact Hfj | exact Hvs |].
         apply big_no_overflow. pose proof (Af_bound src frac v jz (Hvb s' ltac:(lia)) ltac:(lra)) as [H1 _]. fold s' in H1. lra. }
       pose proof (Af_le jz Hj) as HA. fold A in HA. pose proof (Rabs_pos A).
       pose proof (Heb s' ltac:(lia)) as Hes'.
-      assert (Hp : ap 1 (xf.[j] * e.[s])%float (fr frac jz * fv e s'))
+      assert (Hp : ap 1 (link_fraction xl.[j] * e.[s])%float (fr frac jz * fv e s'))
         by (apply ap_mul0; [exact Hfj | exact Hes | lra | lra | nra]).
       assert (Hp1 : fr frac jz * fv e s' <= 1) by nra.
       split; [rewrite flen_set; exact Le|]. split; [rewrite !flen_set; exact Lm|].
@@ -3342,13 +3530,13 @@ Definition Sx (src dst : list N) (frac : list R) (ou : array float) (c : array i
   fval (kx c (of_Z x)) * (Rabs (fv v x) + MacX src dst frac v x (List.length src) + 1).
 
 Section Efort.
-Variables (src dst : list N) (frac : list R) (n L : int) (xs xd : array uint) (xf : array float).
+Variables (src dst : list N) (frac : list R) (n L : int) (xl : array (link uint float)).
 Hypothesis HL : Z.of_nat (List.length src) = to_Z L.
 Hypothesis HLb : (to_Z L <= 9801)%Z.
 Hypothesis Hn : (1 <= to_Z n <= 100)%Z.
-Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z.
-Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
-Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1.
+Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z.
+Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
+Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1.
 Variables (v e : array float) (ou : array float) (c : array int).
 Hypothesis Hokv : okv v (to_Z n).
 Hypothesis Hvb : forall i, (0 <= i < to_Z n)%Z -> Rabs (fv v i) <= 1000000.
@@ -3360,14 +3548,14 @@ Hypothesis Hkx : forall x, (0 <= x < to_Z n)%Z ->
   repr (kx c (of_Z x)) (fval (kx c (of_Z x))) /\ 0 <= fval (kx c (of_Z x)) <= 1.
 Let Lr := List.length src.
 
-Lemma ebound_spec : let r := ebound n L xs xd xf ou c v e in
+Lemma ebound_spec : let r := ebound n L xl ou c v e in
   PArray.length (fst r) = n /\
   (snd r = true -> forall x, (0 <= x < to_Z n)%Z ->
      repr (fst r).[of_Z x] (fv (fst r) x) /\ Sx src dst frac ou c v e x <= fv (fst r) x <= 1).
 Proof.
   intros r. unfold r, ebound.
-  destruct (elink_spec src dst frac n L xs xd xf HL HLb Hn Hs Hd Hf v e Hokv Hvb Hoke Heb) as (Le & Lm & Hem).
-  set (st := loop L (elink xs xd xf v e) 0 (PArray.make n 0%float, PArray.make n 0%float)) in *.
+  destruct (elink_spec src dst frac n L xl HL HLb Hn Hs Hd Hf v e Hokv Hvb Hoke Heb) as (Le & Lm & Hem).
+  set (st := loop L (elink xl v e) 0 (PArray.make n 0%float, PArray.make n 0%float)) in *.
   set (ein := fst st) in *. set (mac := snd st) in *. fold Lr in Hem.
   assert (HLr : (Z.of_nat Lr <= 9801)%Z) by (unfold Lr; lia).
   assert (HLr' : INR Lr <= 9801) by (rewrite INR_IZR_INZ; apply IZR_le; lia).
@@ -3386,8 +3574,8 @@ Proof.
     pose proof (Heb x0 Hj) as Be. pose proof (Hvb x0 Hj) as Bv.
     assert (Rv : repr v.[j] (fv v x0)) by (rewrite Ej; apply (okv_repr v (to_Z n)); [exact Hokv | lia]).
     assert (Re : repr e.[j] (fv e x0)) by (rewrite Ej; apply (okv_repr e (to_Z n)); [exact Hoke | lia]).
-    pose proof (Ein_bound src dst frac n L xs xf HL Hs Hf e Heb x0 Lr (le_n _)) as BE.
-    pose proof (Mac_bound src dst frac n L xs xf HL Hs Hf v Hvb x0 Lr (le_n _)) as BM.
+    pose proof (Ein_bound src dst frac n L xl HL Hs Hf e Heb x0 Lr (le_n _)) as BE.
+    pose proof (Mac_bound src dst frac n L xl HL Hs Hf v Hvb x0 Lr (le_n _)) as BM.
     fold Lr in BE, BM.
     set (C := fval (coef ou j)) in *. set (K := fval (kx c j)) in *.
     assert (h1 : ap 1 (coef ou j * e.[j])%float (C * fv e x0)) by (apply ap_mul0; [exact Rc | exact Re | lra | lra | nra]).
@@ -3444,18 +3632,21 @@ Proof.
 Qed.
 
 Section UErr.
-Variables (t0 : N) (us : list R) (src dst : list N) (frac : list R).
-Variables (n L : int) (xs xd : array uint) (xf : array float).
-Hypothesis Hv : valid_input t0 us src dst frac.
+Variables (t0 : N) (us : list R) (links : list (link N R)).
+Local Notation src := (sources links).
+Local Notation dst := (targets links).
+Local Notation frac := (fractions links).
+Variables (n L : int) (xl : array (link uint float)).
+Hypothesis Hv : valid_input t0 us links.
 Let nn := List.length us.
 Let Lr := List.length src.
 Hypothesis Hnn : to_Z n = Z.of_nat nn.
 Hypothesis HL : Z.of_nat Lr = to_Z L.
 Hypothesis HLb : (to_Z L <= 9801)%Z.
 Hypothesis Hn : (1 <= to_Z n <= 100)%Z.
-Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z.
-Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
-Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1.
+Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z.
+Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
+Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1.
 Variables (v e : array float) (X : Z -> R) (ou : array float) (c : array int).
 Hypothesis Hokv : okv v (to_Z n).
 Hypothesis Hvb : forall i, (0 <= i < to_Z n)%Z -> Rabs (fv v i) <= 1000000.
@@ -3465,14 +3656,14 @@ Hypothesis Hkx : forall x, (0 <= x < to_Z n)%Z ->
   (2 * IZR (zs (fun l => tauZ src dst l x) Lr) + 2) * u <= fval (kx c (of_Z x)).
 
 Lemma unit_err : forall x, (0 <= x < to_Z n)%Z ->
-  Rabs (fv (unit_f L xs xd xf v) x - rs (fun j => Am src dst frac x j * X j) nn) <= Sx src dst frac ou c v e x.
+  Rabs (fv (unit_f L xl v) x - rs (fun j => Am src dst frac x j * X j) nn) <= Sx src dst frac ou c v e x.
 Proof.
   intros x Hx.
-  destruct (unit_spec src dst frac n L xs xd xf HL HLb Hn Hs Hd Hf v Hokv Hvb) as [_ Hw].
+  destruct (unit_spec src dst frac n L xl HL HLb Hn Hs Hd Hf v Hokv Hvb) as [_ Hw].
   specialize (Hw x Hx). fold Lr in Hw.
-  unfold nn. rewrite (Am_apply t0 us src dst frac Hv X x) by (fold nn; lia). fold Lr.
+  unfold nn. rewrite (Am_apply t0 us links Hv X x) by (fold nn; lia). fold Lr.
   set (D := fun i => fv v i - X i).
-  set (w := unit_f L xs xd xf v) in *.
+  set (w := unit_f L xl v) in *.
   set (G := rs (fun l => gR src dst frac v l x) Lr) in *.
   set (P := rs (fun l => fr frac l * (indR x (dr dst l) * X (sr src l) - indR x (sr src l) * X (sr src l))) Lr).
   set (Pv := rs (fun l => fr frac l * (indR x (dr dst l) * fv v (sr src l) - indR x (sr src l) * fv v (sr src l))) Lr).
@@ -3543,27 +3734,27 @@ End UErr.
 (* ------------------------------------------------------------------ *)
 
 Definition exs (us : list R) (src dst : list N) (frac : list R) (k : nat) (i : Z) : R :=
-  strength us src dst frac k (Z.to_N i).
+  column_strength us src dst frac k (Z.to_N i).
 
-Lemma ex_bound : forall t0 us src dst frac k i, valid_input t0 us src dst frac ->
+Lemma ex_bound : forall t0 us links k i, valid_input t0 us links ->
   (Z.of_nat k <= 10000)%Z -> (0 <= i < Z.of_nat (List.length us))%Z ->
-  Rabs (exs us src dst frac k i) <= 150000.
+  Rabs (exs us (sources links) (targets links) (fractions links) k i) <= 150000.
 Proof.
-  intros t0 us src dst frac k i Hv Hk Hi. set (nn := List.length us) in *.
-  assert (E : rs (fun i => Rabs (exs us src dst frac k i)) nn <= 3 / 2 * rs (fun j => Rabs (get_R us (Z.to_N j))) nn).
-  { rewrite (rs_ext _ (fun i => Rabs (rs (fun j => mpow src dst frac nn k i j * get_R us (Z.to_N j)) nn)))
-      by (intros i' Hi'; unfold exs; rewrite (strength_mat t0 us src dst frac nn Hv (le_n _)) by exact Hi'; reflexivity).
-    eapply Rle_trans; [apply (colb_vec nn _ (gam ^ k)); [apply pow_le; unfold gam; lra | apply (colb_mpow t0 us src dst frac nn Hv (le_n _))]|].
+  intros t0 us links k i Hv Hk Hi. set (nn := List.length us) in *.
+  assert (E : rs (fun i => Rabs (exs us (sources links) (targets links) (fractions links) k i)) nn <= 3 / 2 * rs (fun j => Rabs (get_R us (Z.to_N j))) nn).
+  { rewrite (rs_ext _ (fun i => Rabs (rs (fun j => mpow (sources links) (targets links) (fractions links) nn k i j * get_R us (Z.to_N j)) nn)))
+      by (intros i' Hi'; unfold exs; rewrite (strength_mat t0 us links nn Hv (le_n _)) by exact Hi'; reflexivity).
+    eapply Rle_trans; [apply (colb_vec nn _ (gam ^ k)); [apply pow_le; unfold gam; lra | apply (colb_mpow t0 us links nn Hv (le_n _))]|].
     pose proof (gam_pow k Hk).
     assert (0 <= rs (fun j => Rabs (get_R us (Z.to_N j))) nn) by (apply rs_nonneg; intros; apply Rabs_pos).
     apply Rmult_le_compat_r; lra. }
   assert (U : rs (fun j => Rabs (get_R us (Z.to_N j))) nn <= INR nn * 1000).
-  { apply rs_const_le. intros j Hj. destruct Hv as [_ _ _ _ _ Hu0 _ _ _ _].
+  { apply rs_const_le. intros j Hj. pose proof (vi_u _ _ _ Hv) as Hu0.
     unfold get_R. rewrite Z_N_nat. pose proof (nth_Forall _ us (Z.to_nat j) 0 Hu0 ltac:(unfold nn in Hj; lia)) as H.
     cbv beta in H. rewrite Rabs_right by lra. lra. }
   assert (HN : INR nn <= 100).
-  { destruct Hv as [HN _ _ _ _ _ _ _ _ _]. unfold len in HN. fold nn in HN. rewrite INR_IZR_INZ. apply IZR_le. lia. }
-  pose proof (rs_single (fun i => Rabs (exs us src dst frac k i)) nn i ltac:(intros; apply Rabs_pos) Hi).
+  { pose proof (vi_N _ _ _ Hv) as HN. unfold len in HN. fold nn in HN. rewrite INR_IZR_INZ. apply IZR_le. lia. }
+  pose proof (rs_single (fun i => Rabs (exs us (sources links) (targets links) (fractions links) k i)) nn i ltac:(intros; apply Rabs_pos) Hi).
   cbv beta in H. lra.
 Qed.
 
@@ -3572,18 +3763,21 @@ Definition INV (us : list R) (src dst : list N) (frac : list R) (n : int) (k : n
   forall i, (0 <= i < to_Z n)%Z -> 0 <= fv e i <= 1 /\ Rabs (fv v i - exs us src dst frac k i) <= fv e i.
 
 Section Sim3.
-Variables (t0 : N) (us : list R) (src dst : list N) (frac : list R).
-Variables (n L xt : int) (xs xd : array uint) (xf xu : array float) (ou : array float) (c : array int).
-Hypothesis Hv : valid_input t0 us src dst frac.
+Variables (t0 : N) (us : list R) (links : list (link N R)).
+Local Notation src := (sources links).
+Local Notation dst := (targets links).
+Local Notation frac := (fractions links).
+Variables (n L xt : int) (xl : array (link uint float)) (xu : array float) (ou : array float) (c : array int).
+Hypothesis Hv : valid_input t0 us links.
 Let nn := List.length us.
 Let Lr := List.length src.
 Hypothesis Hnn : to_Z n = Z.of_nat nn.
 Hypothesis HL : Z.of_nat Lr = to_Z L.
 Hypothesis HLb : (to_Z L <= 9801)%Z.
 Hypothesis Hn : (1 <= to_Z n <= 100)%Z.
-Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z.
-Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
-Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1.
+Hypothesis Hs : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z.
+Hypothesis Hd : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z.
+Hypothesis Hf : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1.
 Hypothesis Hu : forall i, (0 <= i < to_Z n)%Z -> repr xu.[of_Z i] (get_R us (Z.to_N i)).
 Hypothesis Hlu : to_Z (PArray.length xu) = to_Z n.
 Hypothesis HT : (to_Z xt <= 5000)%Z.
@@ -3592,7 +3786,7 @@ Hypothesis Hco : forall x, (0 <= x < to_Z n)%Z -> repr (coef ou (of_Z x)) (fval 
 Hypothesis Hkx : forall x, (0 <= x < to_Z n)%Z -> repr (kx c (of_Z x)) (fval (kx c (of_Z x))) /\
   (2 * IZR (zs (fun l => tauZ src dst l x) Lr) + 2) * u <= fval (kx c (of_Z x)) <= 1.
 
-Lemma sim_inv : let st := loop xt (tstep n L xs xd xf ou c) 0 (xu, PArray.make n 0%float, true) in
+Lemma sim_inv : let st := loop xt (tstep n L xl ou c) 0 (xu, PArray.make n 0%float, true) in
   snd st = true -> INV us src dst frac n (Z.to_nat (to_Z xt)) (fst (fst st)) (snd (fst st)).
 Proof.
   intros st. unfold st.
@@ -3611,38 +3805,38 @@ Proof.
     set (k := Z.to_nat (to_Z j)) in *.
     assert (Hvb : forall i, (0 <= i < to_Z n)%Z -> Rabs (fv v i) <= 1000000).
     { intros i Hi. destruct (Hve i Hi) as [B1 B2].
-      pose proof (ex_bound t0 us src dst frac k i Hv ltac:(unfold k; lia) ltac:(fold nn; lia)).
+      pose proof (ex_bound t0 us links k i Hv ltac:(unfold k; lia) ltac:(fold nn; lia)).
       pose proof (Rabs_tri (fv v i) (exs us src dst frac k i)). lra. }
     assert (Heb : forall i, (0 <= i < to_Z n)%Z -> 0 <= fv e i <= 1) by (intros i Hi; apply (Hve i Hi)).
-    destruct (ebound_spec src dst frac n L xs xd xf ltac:(fold Lr; lia) HLb Hn Hs Hd Hf v e ou c Okv Hvb Oke Heb
+    destruct (ebound_spec src dst frac n L xl ltac:(fold Lr; lia) HLb Hn Hs Hd Hf v e ou c Okv Hvb Oke Heb
                 ltac:(intros x Hx; destruct (Hco x Hx) as (H1 & H2 & H3); split; [exact H1 | pose proof (Rabs_pos (1 - outj src dst frac x)); lra])
                 ltac:(intros x Hx; destruct (Hkx x Hx) as (H1 & H2 & H3); split; [exact H1 | split; [| exact H3]];
                       pose proof u_pos; pose proof (zs_bound (fun l => tauZ src dst l x) Lr (fun k => tauZ_range src dst 0%uint63 0%uint63 k x)) as [Z1 _];
                       apply IZR_le in Z1; nra))
       as [Le' He'].
-    set (r := ebound n L xs xd xf ou c v e) in *. destruct r as [e' ok'] eqn:Er. simpl fst in *; simpl snd in *.
+    set (r := ebound n L xl ou c v e) in *. destruct r as [e' ok'] eqn:Er. simpl fst in *; simpl snd in *.
     simpl in Hok. specialize (He' Hok).
-    destruct (unit_spec src dst frac n L xs xd xf ltac:(fold Lr; lia) HLb Hn Hs Hd Hf v Okv Hvb) as [Okw _].
+    destruct (unit_spec src dst frac n L xl ltac:(fold Lr; lia) HLb Hn Hs Hd Hf v Okv Hvb) as [Okw _].
     split; [exact Okw|]. split.
     + split; [rewrite Le'; reflexivity | intros i Hi; exact (proj1 (proj1 (He' i Hi)))].
     + intros x Hx. destruct (He' x Hx) as [_ [S1 S2]].
       assert (Hs0 : 0 <= Sx src dst frac ou c v e x).
-      { pose proof (unit_err t0 us src dst frac n L xs xd xf Hv Hnn HL HLb Hn Hs Hd Hf v e (exs us src dst frac k) ou c
+      { pose proof (unit_err t0 us links n L xl Hv Hnn HL HLb Hn Hs Hd Hf v e (exs us src dst frac k) ou c
                       Okv Hvb (fun i Hi => proj2 (Hve i Hi)) (fun x Hx => proj1 (proj2 (Hco x Hx))) (fun x Hx => proj1 (proj2 (Hkx x Hx))) x Hx).
-        pose proof (Rabs_pos (fv (unit_f L xs xd xf v) x - rs (fun j => Am src dst frac x j * exs us src dst frac k j) nn)).
+        pose proof (Rabs_pos (fv (unit_f L xl v) x - rs (fun j => Am src dst frac x j * exs us src dst frac k j) nn)).
         fold nn in H. lra. }
       split; [lra|].
-      pose proof (unit_err t0 us src dst frac n L xs xd xf Hv Hnn HL HLb Hn Hs Hd Hf v e (exs us src dst frac k) ou c
+      pose proof (unit_err t0 us links n L xl Hv Hnn HL HLb Hn Hs Hd Hf v e (exs us src dst frac k) ou c
                     Okv Hvb (fun i Hi => proj2 (Hve i Hi)) (fun x Hx => proj1 (proj2 (Hco x Hx))) (fun x Hx => proj1 (proj2 (Hkx x Hx))) x Hx) as UE.
       assert (Ex : exs us src dst frac (S k) x = rs (fun j => Am src dst frac x j * exs us src dst frac k j) nn).
-      { unfold exs. simpl strength. apply (step_mat t0 us src dst frac nn Hv (le_n _)). lia. }
+      { unfold exs. simpl column_strength. apply (step_mat t0 us links nn Hv (le_n _)). lia. }
       rewrite Ex. fold nn in UE. lra.
 Qed.
 
 End Sim3.
 
 (* ------------------------------------------------------------------ *)
-(* The faced values and their bounds                                   *)
+(* The column_faced values and their bounds                                   *)
 (* ------------------------------------------------------------------ *)
 
 Lemma faced_f_spec2 : forall (n : int) (adj : array bool) (v : array float) (J : Z -> bool) (i : int) (Sm : R),
@@ -3835,14 +4029,21 @@ Qed.
 (* The contract                                                        *)
 (* ------------------------------------------------------------------ *)
 
-Theorem timing_impl_correct : forall (t : N) (us : list R) (src dst : list N) (frac : list R)
-    (xt : uint) (xu : array float) (xs xd : array uint) (xf : array float),
-  valid_input t us src dst frac ->
-  repr xt t -> repr xu us -> repr xs src -> repr xd dst -> repr xf frac ->
-  exists o : R, repr (timing_impl xt xu xs xd xf) o /\ timing_spec t us src dst frac o.
+Theorem column_timing_impl_correct : forall (t : N) (us : list R) (links : list (link N R))
+    (xt : uint) (xu : array float) (xl : array (link uint float)),
+  valid_input t us links -> repr xt t -> repr xu us -> repr xl links ->
+  exists o : R, repr (timing_impl xt xu xl) o /\ timing_columns_spec t us (sources links) (targets links) (fractions links) o.
 Proof.
-  intros t us src dst frac xt xu xs xd xf Hv Ht Hu Hs Hd Hf.
-  pose proof Hv as Hv'. destruct Hv' as [HN Hl HT Hdl Hfl Hu0 Hs0 Hd0 Hf0 Ho].
+  intros t us links xt xu xl Hv Ht Hu Hlinks.
+
+  set (src := sources links) in *. set (dst := targets links) in *.
+  set (frac := fractions links) in *.
+  pose proof Hv as [HN Count HT Hu0 _ _].
+  assert (Hl : (len src <= (len us - 1) ^ 2)%N) by (unfold len, src, sources in *; now rewrite length_map).
+  assert (Hdl : len dst = len src) by (unfold len, dst, src, targets, sources; now rewrite !length_map).
+  assert (Hfl : len frac = len src) by (unfold len, frac, src, fractions, sources; now rewrite !length_map).
+  pose proof (source_bounds links t us Hv) as Hs0.
+  pose proof (target_bounds links t us Hv) as Hd0.
   set (nu := List.length us) in *. set (Lr := List.length src) in *.
   unfold len in HN, Hl, Hdl, Hfl. fold nu Lr in HN, Hl, Hdl, Hfl.
   apply Nat2N.inj in Hdl. apply Nat2N.inj in Hfl.
@@ -3850,34 +4051,40 @@ Proof.
   assert (HLr : (Z.of_nat Lr <= 9801)%Z).
   { assert ((N.of_nat nu - 1) ^ 2 <= 9801)%N by (change 9801%N with (99 ^ 2)%N; apply N.pow_le_mono_l; lia). lia. }
   assert (Hxt : to_Z xt = Z.of_N t) by (unfold repr, repr_uint in Ht; pose proof (to_Z_bounded xt); lia).
-  pose proof (repr_len_f xu us Hu) as Lxu. pose proof (repr_len_u xs src Hs) as Lxs.
+  pose proof (repr_len_f xu us Hu) as Lxu.
+  assert (Ledge : List.length src = List.length links)
+    by (unfold src, sources; apply length_map).
+  assert (Lxs : to_Z (PArray.length xl) = Z.of_nat (List.length src)).
+  { rewrite Ledge. exact (eq_sym (proj1 Hlinks)). }
   unfold timing_impl. cbv zeta.
-  set (n := PArray.length xu) in *. set (L := PArray.length xs) in *. fold nu in Lxu. fold Lr in Lxs.
+  set (n := PArray.length xu) in *. set (L := PArray.length xl) in *. fold nu in Lxu. fold Lr in Lxs.
   assert (Hn : (1 <= to_Z n <= 100)%Z) by lia.
   assert (HL : Z.of_nat Lr = to_Z L) by lia.
   assert (HLb : (to_Z L <= 9801)%Z) by lia.
-  assert (HsrcZ : forall l, (0 <= l < to_Z L)%Z -> to_Z xs.[of_Z l] = sr src l /\ (0 <= sr src l < to_Z n)%Z).
-  { intros l Hl'. rewrite (repr_get_u xs src l Hs) by lia. unfold sr, get_N. rewrite Z_N_nat. split; [reflexivity|].
+  assert (HsrcZ : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_source xl.[of_Z l]) = sr src l /\ (0 <= sr src l < to_Z n)%Z).
+  { intros l Hl'. rewrite (link_source_repr xl links l Hlinks) by lia. unfold sr, get_N. rewrite Z_N_nat. split; [reflexivity|].
     pose proof (nth_Forall _ src (Z.to_nat l) 0%N Hs0 ltac:(lia)) as B. cbv beta in B. rewrite len_nat in B. lia. }
-  assert (HdstZ : forall l, (0 <= l < to_Z L)%Z -> to_Z xd.[of_Z l] = dr dst l /\ (0 <= dr dst l < to_Z n)%Z).
-  { intros l Hl'. rewrite (repr_get_u xd dst l Hd) by lia. unfold dr, get_N. rewrite Z_N_nat. split; [reflexivity|].
+  assert (HdstZ : forall l, (0 <= l < to_Z L)%Z -> to_Z (link_target xl.[of_Z l]) = dr dst l /\ (0 <= dr dst l < to_Z n)%Z).
+  { intros l Hl'. rewrite (link_target_repr xl links l Hlinks) by lia. unfold dr, get_N. rewrite Z_N_nat. split; [reflexivity|].
     pose proof (nth_Forall _ dst (Z.to_nat l) 0%N Hd0 ltac:(lia)) as B. cbv beta in B. rewrite len_nat in B. lia. }
-  assert (HfrZ : forall l, (0 <= l < to_Z L)%Z -> repr xf.[of_Z l] (fr frac l) /\ 0 < fr frac l <= 1).
+  assert (HfrZ : forall l, (0 <= l < to_Z L)%Z -> repr (link_fraction xl.[of_Z l]) (fr frac l) /\ 0 < fr frac l <= 1).
   { intros l Hl'. split.
-    - pose proof (repr_get_f xf frac l Hf ltac:(lia)) as [H1 H2].
+    - pose proof (link_fraction_repr xl links l Hlinks ltac:(lia)) as [H1 H2].
       unfold fr, get_R. rewrite Z_N_nat. split; [exact H1 | exact H2].
-    - apply (fr_range t us src dst frac nu Hv (le_n _)). fold Lr. lia. }
+    - apply (fr_range t us links nu Hv (le_n _)).
+      change (0 <= l < Z.of_nat (List.length (sources links)))%Z.
+      fold src Lr. rewrite HL. exact Hl'. }
   assert (HuZ : forall i, (0 <= i < to_Z n)%Z -> repr xu.[of_Z i] (get_R us (Z.to_N i))).
   { intros i Hi. pose proof (repr_get_f xu us i Hu ltac:(lia)) as [H1 H2].
     unfold get_R. rewrite Z_N_nat. split; [exact H1 | exact H2]. }
   (* the counts and the outflows *)
-  destruct (cnt_spec src dst n L xs xd HL HLb Hn HsrcZ HdstZ) as [Lc Ecnt].
-  set (c := loop L (cnt_step xs xd) 0%uint63 (PArray.make n 0%uint63)) in *.
-  destruct (out_spec src dst frac n L xs xd xf HL HLb Hn HsrcZ HdstZ HfrZ) as [Lou Hou].
-  set (ou := loop L (out_step xs xd xf) 0 (PArray.make n 0%float)) in *. fold Lr in Hou.
+  destruct (cnt_spec src dst n L xl HL HLb Hn HsrcZ HdstZ) as [Lc Ecnt].
+  set (c := loop L (cnt_step xl) 0%uint63 (PArray.make n 0%uint63)) in *.
+  destruct (out_spec src dst frac n L xl HL HLb Hn HsrcZ HdstZ HfrZ) as [Lou Hou].
+  set (ou := loop L (out_step xl) 0 (PArray.make n 0%float)) in *. fold Lr in Hou.
   assert (Hco : forall x, (0 <= x < to_Z n)%Z -> repr (coef ou (of_Z x)) (fval (coef ou (of_Z x))) /\
             Rabs (1 - outj src dst frac x) <= fval (coef ou (of_Z x)) <= 5).
-  { intros x Hx. pose proof (outj_spec t us src dst frac nu Hv (le_n _) x ltac:(lia)) as [_ Bo].
+  { intros x Hx. pose proof (outj_spec t us links nu Hv (le_n _) x ltac:(lia)) as [_ Bo].
     destruct (coef_spec ou (of_Z x) Lr (outp src dst frac x Lr) ltac:(lia) (Hou x Hx) Bo) as (C & RC & BC).
     rewrite (repr_fval _ _ RC). split; [exact RC | exact BC]. }
   assert (Hkx : forall x, (0 <= x < to_Z n)%Z -> repr (kx c (of_Z x)) (fval (kx c (of_Z x))) /\
@@ -3890,30 +4097,35 @@ Proof.
   assert (Hnu' : to_Z n = Z.of_nat nu) by lia.
   assert (Hlu : to_Z (PArray.length xu) = to_Z n) by reflexivity.
   assert (HT' : (to_Z xt <= 5000)%Z) by lia.
-  pose proof (sim_inv t us src dst frac n L xt xs xd xf xu ou c Hv Hnu' HL HLb Hn HsrcZ HdstZ HfrZ HuZ
+  pose proof (sim_inv t us links n L xt xl xu ou c Hv Hnu' HL HLb Hn HsrcZ HdstZ HfrZ HuZ
                 Hlu HT' Hco Hkx) as SI.
   cbv zeta in SI.
-  destruct (loop xt (tstep n L xs xd xf ou c) 0 (xu, PArray.make n 0%float, true)) as [[v e] ok] eqn:Est.
+  destruct (loop xt (tstep n L xl ou c) 0 (xu, PArray.make n 0%float, true)) as [[v e] ok] eqn:Est.
   simpl fst in SI; simpl snd in SI.
-  destruct ok; [| apply timing_exact_correct; assumption].
+  destruct ok; [| apply column_timing_exact_correct; assumption].
   destruct (SI eq_refl) as (Okv & Oke & Hve).
   set (T := Z.to_nat (to_Z xt)) in *.
+  change (forall i, (0 <= i < to_Z n)%Z -> 0 <= fv e i <= 1 /\
+    Rabs (fv v i - exs us src dst frac T i) <= fv e i) in Hve.
   assert (HT5 : (Z.of_nat T <= 10000)%Z) by (unfold T; lia).
   assert (Hb : forall k, (0 <= k < to_Z n)%Z -> 0 <= fv e k <= 1 /\ Rabs (fv v k) <= 1000000).
   { intros k Hk. destruct (Hve k Hk) as [B1 B2]. split; [exact B1|].
-    pose proof (ex_bound t us src dst frac T k Hv HT5 ltac:(lia)).
-    pose proof (Rabs_tri (fv v k) (exs us src dst frac T k)). lra. }
+    pose proof (ex_bound t us links T k Hv HT5 ltac:(lia)) as Bex.
+    change (Rabs (exs us src dst frac T k) <= 150000) in Bex.
+    eapply Rle_trans; [apply (Rabs_tri (fv v k) (exs us src dst frac T k))|].
+    eapply Rle_trans; [apply Rplus_le_compat; [exact Bex | exact B2]|].
+    destruct B1. lra. }
   (* the adjacency *)
-  set (adj := loop L (adj_step n xs xd) 0%uint63 (PArray.make (n * n) false)) in *.
+  set (adj := loop L (adj_step n xl) 0%uint63 (PArray.make (n * n) false)) in *.
   assert (Hnn : (to_Z n * to_Z n <= 4194303)%Z) by nia.
   assert (Hadj : forall i k, (0 <= i < to_Z n)%Z -> (0 <= k < to_Z n)%Z ->
-            adj.[of_Z (i * to_Z n + k)] = joined src dst (Z.to_N i) (Z.to_N k)).
+            adj.[of_Z (i * to_Z n + k)] = column_joined src dst (Z.to_N i) (Z.to_N k)).
   { intros i k Hi Hk. unfold adj.
-    refine (adj_spec src dst n L xs xd Hnn ltac:(lia) _ _ i k Hi Hk).
+    refine (adj_spec src dst n L xl Hnn ltac:(lia) _ _ i k Hi Hk).
     - intros l Hl'. destruct (HsrcZ l Hl') as [E1 E2]. split; [exact E1 | pose proof (proj2 E2) as E3; rewrite <- E1 in E3; exact E3].
     - intros l Hl'. destruct (HdstZ l Hl') as [E1 E2]. split; [exact E1 | pose proof (proj2 E2) as E3; rewrite <- E1 in E3; exact E3]. }
   assert (HadjJ : forall z, (0 <= z < to_Z n)%Z -> forall k : int, (to_Z k < to_Z n)%Z ->
-            adj.[of_Z z * n + k] = joined src dst (Z.to_N z) (Z.to_N (to_Z k))).
+            adj.[of_Z z * n + k] = column_joined src dst (Z.to_N z) (Z.to_N (to_Z k))).
   { intros z Hz k Hk. assert (Iz : to_Z (of_Z z) = z) by (apply to_Z_of_Z_n; lia).
     rewrite <- Hadj by (pose proof (to_Z_bounded k); lia).
     pose proof (to_Z_bounded k).
@@ -3925,15 +4137,15 @@ Proof.
   destruct (nu_spec n Hn) as (NU & RNU & BNU).
   set (nuf := (of_uint63 (n + 1) * f_u)%float) in *.
   replace (Z.to_nat (to_Z n)) with nu in BNU by lia.
-  (* the faced values: each within its bound F_z *)
+  (* the column_faced values: each within its bound F_z *)
   set (G := fun z => fval (faced_f n adj v (of_Z z))).
-  set (fc := fun z => faced us src dst frac T (Z.to_N z)).
+  set (fc := fun z => column_faced us src dst frac T (Z.to_N z)).
   set (Fz := fun z => fval (fbound n adj v e nuf (of_Z z))).
   assert (Hface : forall z, (0 <= z < to_Z n)%Z ->
      repr (faced_f n adj v (of_Z z)) (G z) /\ repr (fbound n adj v e nuf (of_Z z)) (Fz z) /\ 0 <= Fz z /\
      Rabs (G z - fc z) <= Fz z).
   { intros z Hz. assert (Iz : to_Z (of_Z z) = z) by (apply to_Z_of_Z_n; lia).
-    set (J := fun k => joined src dst (Z.to_N z) (Z.to_N k)).
+    set (J := fun k => column_joined src dst (Z.to_N z) (Z.to_N k)).
     set (Mf := Rabs (fv v z) + rs (fun k => if J k then Rabs (fv v k) else 0) nu).
     set (Ef := fv e z + rs (fun k => if J k then fv e k else 0) nu).
     assert (HJ : forall k : int, (to_Z k < to_Z n)%Z -> adj.[of_Z z * n + k] = J (to_Z k)) by (intros; apply HadjJ; lia).
@@ -3952,7 +4164,7 @@ Proof.
     assert (EF : Fz z = F) by (unfold Fz; exact (repr_fval _ _ RF)).
     split; [rewrite EG; exact HFa|]. split; [rewrite EF; exact RF|]. rewrite EF. split; [exact F0|]. rewrite EG.
     assert (Ef' : fc z = exs us src dst frac T z + rs (fun k => if J k then exs us src dst frac T k else 0) nu)
-      by (unfold fc, faced, exs, J; rewrite sum_below_rs; reflexivity).
+      by (unfold fc, column_faced, exs, J; rewrite sum_below_rs; reflexivity).
     rewrite Ef'.
     assert (H2 : Rabs ((fv v z + rs (fun k => if J k then fv v k else 0) nu) -
                        (exs us src dst frac T z + rs (fun k => if J k then exs us src dst frac T k else 0) nu)) <= Ef).
@@ -3982,7 +4194,7 @@ Proof.
   { intros i Hi. pose proof (to_Z_bounded i). destruct (Hface (to_Z i) ltac:(lia)) as [H1 _]. rewrite of_to_Z in H1. exact H1. }
   set (o := loop n (fun i b => fmin b (faced_f n adj v i)) 1 (faced_f n adj v 0)) in *.
   set (B := gmax n (fbound n adj v e nuf)) in *.
-  destruct (fcheck B o) eqn:Ec; [| apply timing_exact_correct; assumption].
+  destruct (fcheck B o) eqn:Ec; [| apply column_timing_exact_correct; assumption].
   pose proof (fcheck_spec B o Bv (G ic) Ec RB Ho') as HB2.
   destruct (argmin_exists fc (Z.of_nat nu) ltac:(lia)) as (is & His & Hism).
   exists (G ic). split; [exact Ho'|].
@@ -4003,15 +4215,52 @@ Proof.
       rewrite (Rabs_right (fc is)) by lra. apply Rabs_def1; lra.
 Qed.
 
-Definition timing : uint -> array float -> array uint -> array uint -> array float -> float :=
-  timing_impl.
+Definition timing : uint -> array float -> array (link uint float) -> float := timing_impl.
 
-Definition timing_correct :
-  forall (t : N) (u : list R) (src dst : list N) (frac : list R)
-         (xt : uint) (xu : array float) (xs xd : array uint)
-         (xf : array float),
-    valid_input t u src dst frac ->
-    repr xt t -> repr xu u -> repr xs src -> repr xd dst -> repr xf frac ->
-    exists o : R, repr (timing xt xu xs xd xf) o /\
-                  timing_spec t u src dst frac o
-  := timing_impl_correct.
+Local Open Scope N_scope.
+Section LinkFields.
+Variable links : list (link N R).
+Local Notation src := (sources links).
+Local Notation dst := (targets links).
+Local Notation frac := (fractions links).
+
+Lemma step_fields v v' fort : (forall j, v j = v' j) -> column_step src dst frac v fort = Prelude.step links v' fort.
+Proof.
+  intro E. unfold column_step, Prelude.step. rewrite link_count.
+  assert (I : forall j, (if get_N dst j =? fort then (get_R frac j * v (get_N src j))%R else 0%R) =
+    (if link_target (link_at links j) =? fort then (link_fraction (link_at links j) * v' (link_source (link_at links j)))%R else 0%R)).
+  { intro j. destruct (link_fields links j) as (-> & -> & ->). now rewrite E. }
+  assert (O : forall j, (if get_N src j =? fort then (get_R frac j * v fort)%R else 0%R) =
+    (if link_source (link_at links j) =? fort then (link_fraction (link_at links j) * v' fort)%R else 0%R)).
+  { intro j. destruct (link_fields links j) as (-> & _ & ->). now rewrite E. }
+  rewrite (sum_terms _ _ _ I), (sum_terms _ _ _ O). now rewrite (E fort).
+Qed.
+Lemma strength_fields us k fort : column_strength us src dst frac k fort = strength us links k fort.
+Proof. revert fort. induction k; intro fort; cbn [column_strength strength]; [reflexivity|now apply step_fields]. Qed.
+Lemma joined_fields fort other : column_joined src dst fort other = joined links fort other.
+Proof.
+  unfold column_joined, joined. rewrite link_count. f_equal.
+  generalize (seq 0 (List.length links)).
+  induction l as [|k rest IH]; [reflexivity|].
+  cbn [map existsb]. destruct (link_fields links (N.of_nat k)) as (A & B & _).
+  now rewrite A, B, IH.
+Qed.
+Lemma faced_fields us k fort : column_faced us src dst frac k fort = faced us links k fort.
+Proof.
+  unfold column_faced, faced. rewrite strength_fields. f_equal. apply sum_terms. intro j.
+  rewrite joined_fields. destruct (joined links fort j); [apply strength_fields|reflexivity].
+Qed.
+Lemma result_fields t us o : timing_columns_spec t us src dst frac o -> timing_spec t us links o.
+Proof. unfold timing_columns_spec, timing_spec. setoid_rewrite faced_fields. exact (fun H => H). Qed.
+End LinkFields.
+Local Close Scope N_scope.
+
+Theorem timing_correct : forall (t : N) (us : list R) (links : list (link N R))
+    (xt : uint) (xu : array float) (xl : array (link uint float)),
+  valid_input t us links -> repr xt t -> repr xu us -> repr xl links ->
+  exists o : R, repr (timing xt xu xl) o /\ timing_spec t us links o.
+Proof.
+  intros t us links xt xu xl H T U L.
+  destruct (column_timing_impl_correct t us links xt xu xl H T U L) as (o & R & S).
+  exists o. split; [exact R|now apply result_fields].
+Qed.

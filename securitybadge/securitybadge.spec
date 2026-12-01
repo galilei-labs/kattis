@@ -41,26 +41,22 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        securitybadge
-   @signature       uint -> uint -> uint -> uint -> array uint ->
-                    array uint -> array uint -> array uint -> uint
-   @math_signature  N -> N -> N -> N -> list N -> list N -> list N ->
-                    list N -> N
+   @signature       uint -> uint -> uint -> uint -> array (lock_record uint) -> uint
+   @math_signature  N -> N -> N -> N -> list (lock_record N) -> N
    @summary         [securitybadge room_count badge_count start
-                    destination lock_sources lock_targets lowest_badges
-                    highest_badges] counts the badge numbers badge in
+                    destination locks] counts the badge numbers badge in
                     1 .. badge_count that can get from room start to room
-                    destination, the rooms being 1 .. room_count and lock
-                    i a one-way door from room lock_sources_i to room
-                    lock_targets_i that lets through the badges
-                    lowest_badges_i .. highest_badges_i (inclusive).  A
+                    destination, the rooms being 1 .. room_count. Each lock
+                    leads from [lock_source] to [lock_target] and accepts badges
+                    [lowest_badge] .. [highest_badge] (inclusive). A
                     badge gets from start to destination when some
                     sequence of locks it passes leads from start to
                     destination.
-                    It runs in at most c1 * (L + 1) * (n + L + log2 L + 1) +
-                    c2 steps of the cost model on a valid input, n the
-                    number of rooms and L of locks (the sort of the interval
+                    It runs in at most $c_1(L+1)(n+L+\lfloor\log_2 L\rfloor+1)+c_2$
+                    steps of the cost model on a valid input, $n$ the
+                    number of rooms and $L$ of locks (the sort of the interval
                     bounds, then one reachability search per elementary
-                    interval), for two constants c1, c2.
+                    interval), for two constants $c_1,c_2$.
 *)
 From Stdlib Require Import ZArith NArith List Uint63 PArray
   Relations.
@@ -69,115 +65,93 @@ From KattisLib Require Import Cost.
 Import ListNotations.
 Open Scope N_scope.
 
-(* The locks are the L input lines [a b x y], as four
-   parallel lists: lock_sources (from), lock_targets
-   (to), lowest_badges (lowest badge), highest_badges
-   (highest badge). *)
-
 (** ** Definitions *)
 
 (** The number of elements of [l]. *)
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry at zero-based index [i] in [l], or zero beyond the end. *)
-Definition get (l : list N) (i : N) : N :=
-  nth (N.to_nat i) l 0.
+(** A directed lock from [lock_source] to [lock_target], accepting every
+    badge from [lowest_badge] through [highest_badge], inclusive. Fields use
+    [uint] on the machine side and [N] on the mathematical side. *)
+Record lock_record (A : Type) := Lock {
+  lock_source : A;
+  lock_target : A;
+  lowest_badge : A;
+  highest_badge : A;
+}.
 
-(** A directed lock from [room] to [room'] permits [badge]. *)
+(** [@hide] Constructor and projection argument declarations. *)
+Arguments Lock {A}.
+Arguments lock_source {A}.
+Arguments lock_target {A}.
+Arguments lowest_badge {A}.
+Arguments highest_badge {A}.
+
+(** [@hide] Machine locks represent each mathematical field. *)
+Instance repr_lock_record : Repr (lock_record uint) (lock_record N) :=
+  fun lock_int lock =>
+    repr (lock_source lock_int) (lock_source lock) /\
+    repr (lock_target lock_int) (lock_target lock) /\
+    repr (lowest_badge lock_int) (lowest_badge lock) /\
+    repr (highest_badge lock_int) (highest_badge lock).
+
+(** [@hide] The cost translation and machine-record witness for the bound below. *)
+Elpi complexity lock_record.
+Elpi complexity lock_source.
+Elpi complexity lock_target.
+Elpi complexity lowest_badge.
+Elpi complexity highest_badge.
+Instance witness_lock_record : Witness (lock_record uint)
+  (fun CM lock => lock_record_cost CM uint (int_cost CM) lock) :=
+  fun lock => match lock with
+    | Lock src dst lo hi => Lock_cost stepsCM uint (int_cost stepsCM)
+        src (witness src) dst (witness dst) lo (witness lo) hi (witness hi)
+    end.
+
+(** A directed lock allows the same badge throughout its inclusive range. *)
 Definition step
-    (lock_sources lock_targets lowest_badges highest_badges
-      : list N)
-    (badge room room' : N) : Prop :=
-  exists i, i < len lock_sources /\ get lock_sources i =
-    room /\
-            get lock_targets i = room' /\
-            get lowest_badges i <= badge <= get
-            highest_badges i.
+  (locks : list (lock_record N))
+  (badge room next : N) : Prop :=
+  exists lo hi, In (Lock room next lo hi) locks /\ lo <= badge <= hi.
 
-(** [badge] permits a walk of zero or more locks from [room] to [room']. *)
-Definition walks
-    (lock_sources lock_targets lowest_badges highest_badges
-      : list N)
-    (badge room room' : N) : Prop :=
-  clos_refl_trans N
-    (step lock_sources lock_targets lowest_badges
-      highest_badges badge)
-    room room'.
-
-(** [badge] is in the allowed range from one through [badge_count] and permits a
-    walk from [start] to [destination]. *)
+(** [badge] is a valid ID from $1$ through [badge_count] and opens every
+    lock along some walk from [start] to [destination]. *)
 Definition good (badge_count start destination : N)
-    (lock_sources lock_targets lowest_badges highest_badges
-      : list N )
-    (badge : N) : Prop :=
-  1 <= badge <= badge_count /\
-  walks lock_sources lock_targets lowest_badges
-    highest_badges badge
-    start destination.
+  (locks : list (lock_record N))
+  (badge : N) : Prop :=
+  1 <= badge <= badge_count /\ clos_refl_trans N (step locks badge) start
+    destination.
 
-(** [@inside securitybadge_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (room_count badge_count start destination
-  : N)
-    (lock_sources lock_targets lowest_badges highest_badges
-      : list N )
-    : Prop := {
-  (* L lines, each describing a lock as four integers a b
-     x y *)
-  vi_lb_len : len lock_targets = len lock_sources;
-  vi_lx_len : len lowest_badges = len lock_sources;
-  vi_ly_len : len highest_badges = len lock_sources;
-  (* 2 <= N <= 10^3 *)
+(** [@inside securitybadge_correct] Bounds and uniqueness of directed locks. *)
+Record valid_input (room_count badge_count start destination : N)
+  (locks : list (lock_record N)) : Prop := {
   vi_n : 2 <= room_count <= 1000;
-  (* 1 <= L <= 5 * 10^3 *)
-  vi_l : 1 <= len lock_sources <= 5000;
-  (* 1 <= B <= 10^9 *)
+  vi_l : 1 <= len locks <= 5000;
   vi_b : 1 <= badge_count <= 10 ^ 9;
-  (* 1 <= S <= N, 1 <= D <= N, S <> D *)
   vi_s : 1 <= start <= room_count;
   vi_d : 1 <= destination <= room_count;
   vi_sd : start <> destination;
-  (* 1 <= a, b <= N, a <> b, 1 <= x <= B, 1 <= y <= B, x
-     <= y *)
-  vi_lock : forall i, i < len lock_sources ->
-    1 <= get lock_sources i <= room_count /\
-    1 <= get lock_targets i <= room_count /\
-    get lock_sources i <> get lock_targets i /\
-    1 <= get lowest_badges i <= badge_count /\
-    1 <= get highest_badges i <= badge_count /\
-    get lowest_badges i <= get highest_badges i;
-  (* no (a, b) pair will occur more than once *)
-  vi_pairs : forall i j, i < len lock_sources -> j < len
-    lock_sources ->
-    get lock_sources i = get lock_sources j ->
-    get lock_targets i = get lock_targets j -> i = j;
+  vi_locks : Forall (fun lock =>
+    (1 <= lock_source lock <= room_count) /\ (1 <= lock_target lock <= room_count) /\
+    lock_source lock <> lock_target lock /\
+    1 <= lowest_badge lock <= highest_badge lock /\ highest_badge lock <= badge_count) locks;
+  (* At most one lock leads from room [a] to room [b], regardless of its badge range. *)
+  vi_pairs : NoDup (map (fun lock => (lock_source lock, lock_target lock)) locks);
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output counts badge IDs from one through [badge_count] that permit
-    travel from the starting room to the destination, using the same badge
-    at every directed lock along the route. *)
-Definition securitybadge_spec
-  (room_count badge_count start destination : N)
-  (lock_sources lock_targets lowest_badges highest_badges :
-    list N )
-  (output : N)
-  : Prop :=
-  exists badges : list N,
-    NoDup badges /\
-    (forall badge, In badge badges <->
-       good badge_count start destination
-         lock_sources lock_targets lowest_badges
-           highest_badges badge) /\
+(** [@requirement] Count badge IDs that allow travel from the start to the destination. *)
+Definition securitybadge_spec (badge_count start destination : N) (locks : list (lock_record N)) (output : N) : Prop :=
+  exists badges, NoDup badges /\ (forall badge, In badge badges <-> good badge_count start destination locks badge) /\
     output = len badges.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O((E+1)(V+E+\log(E+2)))$ steps, where $V$ is the room count and $E$ the number of locks. *)
-Definition securitybadge_time_spec (c1 c2 n_lock_sources n_room_count steps : nat) : Prop :=
-  (steps <= c1 * ((n_lock_sources + 1) * (n_room_count + n_lock_sources + Nat.log2 (n_lock_sources) + 1)) + c2)%nat.
+Definition securitybadge_time_spec (c1 c2 n_locks n_room_count steps : nat) : Prop :=
+  (steps <= c1 * ((n_locks + 1) * (n_room_count + n_locks + Nat.log2 (n_locks) + 1)) + c2)%nat.
 
 (** ** Interface *)
 
@@ -187,14 +161,9 @@ Definition securitybadge_time_spec (c1 c2 n_lock_sources n_room_count steps : na
     - Input [badge_count]: Largest badge ID; IDs start at one.
     - Input [start]: Starting room.
     - Input [destination]: Room to reach.
-    - Input [lock_sources]: Room each directed lock leads from.
-    - Input [lock_targets]: Room each corresponding lock leads to.
-    - Input [lowest_badges]: Smallest badge ID accepted by each lock, inclusive.
-    - Input [highest_badges]: Largest badge ID accepted by each lock, inclusive.
+    - Input [locks]: Directed lock records in input order. Both badge limits are inclusive.
     - Output [output]: Number of badge IDs for which such a route exists. *)
-Program securitybadge : uint -> uint -> uint -> uint ->
-  array uint ->
-  array uint -> array uint -> array uint -> uint.
+Program securitybadge : uint -> uint -> uint -> uint -> array (lock_record uint) -> uint.
 
 (** [@example securitybadge]
     - Sample: 1
@@ -202,10 +171,7 @@ Program securitybadge : uint -> uint -> uint -> uint ->
     - Input [badge_count]: 10
     - Input [start]: 3
     - Input [destination]: 2
-    - Input [lock_sources]: [1; 3; 3; 2; 4]
-    - Input [lock_targets]: [2; 1; 4; 4; 2]
-    - Input [lowest_badges]: [4; 1; 7; 3; 8]
-    - Input [highest_badges]: [7; 6; 10; 5; 9]
+    - Input [locks]: [Lock 1 2 4 7; Lock 3 1 1 6; Lock 3 4 7 10; Lock 2 4 3 5; Lock 4 2 8 9]%N
     - Output [output]: 5
 *)
 
@@ -216,35 +182,15 @@ Program securitybadge : uint -> uint -> uint -> uint ->
     the program returns a represented [output] satisfying
     [securitybadge_spec]. *)
 Specification securitybadge_correct :
-  forall (room_count badge_count start destination : N)
-         (lock_sources lock_targets lowest_badges
-           highest_badges : list N )
-         (room_count_int badge_count_int start_int
-           destination_int : uint)
-         (lock_sources_arr lock_targets_arr : array uint)
-         (lowest_badges_arr highest_badges_arr : array uint
-           ),
-  valid_input room_count badge_count start destination
-    lock_sources lock_targets lowest_badges highest_badges
-      ->
-  repr room_count_int room_count -> repr badge_count_int
-    badge_count ->
-  repr start_int start -> repr destination_int destination
-    ->
-  repr lock_sources_arr lock_sources -> repr
-    lock_targets_arr lock_targets ->
-  repr lowest_badges_arr lowest_badges ->
-  repr highest_badges_arr highest_badges ->
+  forall (n b s d : N) (locks : list (lock_record N))
+         (xn xb xs xd : uint) (xe : array (lock_record uint)),
+  valid_input n b s d locks -> repr xn n ->
+  repr xb b -> repr xs s ->
+  repr xd d ->
+  repr xe locks ->
   exists output : N,
-    repr (securitybadge room_count_int badge_count_int
-      start_int
-            destination_int lock_sources_arr
-            lock_targets_arr
-            lowest_badges_arr highest_badges_arr) output /\
-    securitybadge_spec room_count badge_count start
-      destination
-      lock_sources lock_targets lowest_badges highest_badges
-        output.
+    repr (securitybadge xn xb xs xd xe)
+      output /\ securitybadge_spec b s d locks output.
 
 (** ** Complexity *)
 
@@ -252,29 +198,21 @@ Specification securitybadge_correct :
     recomputes it and compares) ... *)
 Complexity securitybadge_cost for securitybadge.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (L + 1) * (n + L + log2 L + 1) + c2 steps of the cost model on a valid input, n the number of rooms and L of locks (the sort of the interval bounds, then one reachability search per elementary interval), for two constants
+(** [@fold complexity bound] ... and runs in at most
+    $c_1(L+1)(n+L+\lfloor\log_2 L\rfloor+1)+c_2$ cost-model steps, where $n$ is
+    the number of rooms and $L$ the number of locks (sorting the interval bounds,
+    then one reachability search per elementary interval), for two constants
     quantified before the inputs, on every valid input. [@requirement securitybadge_time_spec] *)
 Specification securitybadge_time : exists c1 c2 : nat,
-  forall (room_count badge_count start destination : N)
-  (lock_sources lock_targets lowest_badges
-  highest_badges : list N )
-  (room_count_int badge_count_int start_int
-  destination_int : uint)
-  (lock_sources_arr lock_targets_arr : array uint)
-  (lowest_badges_arr highest_badges_arr : array uint
-  ),
-  valid_input room_count badge_count start destination
-  lock_sources lock_targets lowest_badges highest_badges
-  ->
-  repr room_count_int room_count -> repr badge_count_int
-  badge_count ->
-  repr start_int start -> repr destination_int destination
-  ->
-  repr lock_sources_arr lock_sources -> repr
-  lock_targets_arr lock_targets ->
-  repr lowest_badges_arr lowest_badges ->
-  repr highest_badges_arr highest_badges ->
-  securitybadge_time_spec c1 c2 (size lock_sources_arr) (size room_count_int) (cost8 securitybadge_cost room_count_int badge_count_int start_int destination_int lock_sources_arr lock_targets_arr lowest_badges_arr highest_badges_arr).
+  forall (n b s d : N)
+         (locks : list (lock_record N))
+         (xn xb xs xd : uint)
+         (xe : array (lock_record uint)),
+  valid_input n b s d locks -> repr xn n ->
+  repr xb b -> repr xs s ->
+  repr xd d ->
+  repr xe locks ->
+  securitybadge_time_spec c1 c2 (size xe) (size xn) (cost5 securitybadge_cost xn xb xs xd xe).
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

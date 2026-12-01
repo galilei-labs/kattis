@@ -25,8 +25,8 @@
    scan invariant [Inv k par] says: par has n cells all pointing into
    [0, n); every union among the first k operations joined its two
    elements (they have the same root); two elements with the same root are
-   connected by the first k operations.  The converse direction of the
-    query answer is an induction on [connected].
+   column_connected by the first k operations.  The converse direction of the
+    query answer is an induction on [column_connected].
 
     Query-only output. The scan's Q-cell array is internal. Two additional
     tail-recursive linear passes count the queries and pack their answers
@@ -46,6 +46,88 @@ Open Scope array_scope.
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
+
+Local Open Scope N_scope.
+
+(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
+Definition get_list_N (l : list N ) (k : N) : N := nth
+  (N.to_nat k) l 0%N.
+(** The Boolean at zero-based index [k] in [l], or [false] beyond the end. *)
+Definition get_list_bool (l : list bool) (k : N) : bool :=
+  nth (N.to_nat k) l false.
+
+(** The operation at zero-based index [k] is a union. *)
+Definition union_op (is_union : list bool) (k : N) : Prop :=
+  get_list_bool is_union k = true.
+
+(** The operation at zero-based index [k] is a query. *)
+Definition query_op (is_union : list bool) (k : N) : Prop :=
+  get_list_bool is_union k = false.
+
+(** [column_connected is_union first_elements second_elements k element other] means
+    that [element] and [other] are in the same set after the unions among the first
+    [k] operations. The three parallel lists give the operation kinds and their
+    two element arguments. *)
+Inductive column_connected (is_union : list bool)
+  (first_elements second_elements : list N) (k : N) : N -> N
+    -> Prop :=
+  | column_conn_refl : forall element,
+      column_connected is_union first_elements second_elements k
+        element element
+  | column_conn_union : forall m,
+      m < k ->
+      union_op is_union m ->
+      column_connected is_union first_elements second_elements k
+        (get_list_N first_elements m)
+          (get_list_N second_elements m)
+  | column_conn_sym : forall element other,
+      column_connected is_union first_elements second_elements k
+        element other ->
+      column_connected is_union first_elements second_elements k
+        other element
+  | column_conn_trans : forall element middle other,
+      column_connected is_union first_elements second_elements k
+        element middle ->
+      column_connected is_union first_elements second_elements k
+        middle other ->
+      column_connected is_union first_elements second_elements k
+        element other.
+
+(** Number of query operations in [ops]; [false] denotes a query. *)
+Definition query_count (ops : list bool) : N :=
+  len (filter negb ops).
+
+(** Output position of a query at operation index [k]: the number of preceding
+    queries. *)
+Definition query_index (is_union : list bool) (k : N) : N :=
+  query_count (firstn (N.to_nat k) is_union).
+
+(** At operation index [k], the corresponding query answer is true exactly when
+    earlier unions connect its two elements. *)
+Definition answers_query (is_union : list bool)
+  (first_elements second_elements : list N)
+    (answers : list bool) (k : N)
+  : Prop :=
+  get_list_bool answers (query_index is_union k) = true
+  <-> column_connected is_union first_elements second_elements k
+        (get_list_N first_elements k)
+          (get_list_N second_elements k).
+
+(* Private column views keep the connectivity proof independent of storage. *)
+Definition operation_kind {A} (op : operation A) : bool :=
+  match op with Union _ _ => true | Query _ _ => false end.
+Definition operation_first {A} (op : operation A) : A :=
+  match op with Union a _ | Query a _ => a end.
+Definition operation_second {A} (op : operation A) : A :=
+  match op with Union _ b | Query _ b => b end.
+Definition operation_of_bool {A} (is_union : bool) (a b : A) : operation A :=
+  if is_union then Union a b else Query a b.
+
+Definition op_kinds (ops : list (operation N)) := map operation_kind ops.
+Definition op_first (ops : list (operation N)) := map operation_first ops.
+Definition op_second (ops : list (operation N)) := map operation_second ops.
+Local Close Scope N_scope.
+
 
 (* ------------------------------------------------------------------ *)
 (* Uint63 / PArray plumbing                                            *)
@@ -490,66 +572,68 @@ Proof. intros n. apply init_loop_wf. apply make_wf. Qed.
 
 (* Operations k, k+1, ..., q-1, on the parent array par (no cycle: W),
    the rank array rk and the answer array out. *)
-Fixpoint scan (xu : array bool) (xa xb : array int) (q k : int)
+Definition operation_array := array (operation uint).
+
+Fixpoint scan (xu : operation_array) (q k : int)
     (par rk : array int) (out : array bool) (W : wf_par par)
     (H : Acc (Zwf 0) (gap q k)) {struct H} : array bool :=
   match bdec (k <? q) with
   | left Hk =>
-      let a := xa.[k] in
-      let b := xb.[k] in
+      let a := operation_first xu.[k] in
+      let b := operation_second xu.[k] in
       let fa := find par a (W a) in
       let Wa := find_wf par a (W a) W in
       let fb := find (snd fa) b (Wa b) in
       let Wb := find_wf (snd fa) b (Wa b) Wa in
-      if xu.[k] then
+      if operation_kind xu.[k] then
         let l := link (snd fb) rk (fst fa) (fst fb) in
-        scan xu xa xb q (k + 1) (fst l) (snd l) out
+        scan xu q (k + 1) (fst l) (snd l) out
           (link_wf (snd fb) rk (fst fa) (fst fb) Wb
              (find_keeps_root (snd fa) b (Wa b) (fst fa) (find_root par a (W a)))
              (find_root (snd fa) b (Wa b)))
           (Acc_inv H (dec_step q k Hk))
       else
-        scan xu xa xb q (k + 1) (snd fb) rk out.[k <- fst fa =? fst fb] Wb
+        scan xu q (k + 1) (snd fb) rk out.[k <- fst fa =? fst fb] Wb
           (Acc_inv H (dec_step q k Hk))
   | right _ => out
   end.
 
-Lemma scan_eq : forall xu xa xb q k par rk out W H,
-  scan xu xa xb q k par rk out W H =
+Lemma scan_eq : forall xu q k par rk out W H,
+  scan xu q k par rk out W H =
   match bdec (k <? q) with
   | left Hk =>
-      let a := xa.[k] in
-      let b := xb.[k] in
+      let a := operation_first xu.[k] in
+      let b := operation_second xu.[k] in
       let fa := find par a (W a) in
       let Wa := find_wf par a (W a) W in
       let fb := find (snd fa) b (Wa b) in
       let Wb := find_wf (snd fa) b (Wa b) Wa in
-      if xu.[k] then
+      if operation_kind xu.[k] then
         let l := link (snd fb) rk (fst fa) (fst fb) in
-        scan xu xa xb q (k + 1) (fst l) (snd l) out
+        scan xu q (k + 1) (fst l) (snd l) out
           (link_wf (snd fb) rk (fst fa) (fst fb) Wb
              (find_keeps_root (snd fa) b (Wa b) (fst fa) (find_root par a (W a)))
              (find_root (snd fa) b (Wa b)))
           (Acc_inv H (dec_step q k Hk))
       else
-        scan xu xa xb q (k + 1) (snd fb) rk out.[k <- fst fa =? fst fb] Wb
+        scan xu q (k + 1) (snd fb) rk out.[k <- fst fa =? fst fb] Wb
           (Acc_inv H (dec_step q k Hk))
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition run_ops_raw (xn : uint) (xu : array bool) (xa xb : array uint)
+Definition run_ops_raw (xn : uint) (xu : operation_array)
     : array bool :=
   let q := PArray.length xu in
-  scan xu xa xb q 0 (init_par xn) (PArray.make xn 0) (PArray.make q false)
+  scan xu q 0 (init_par xn) (PArray.make xn 0) (PArray.make q false)
     (init_wf xn) (Zwf_well_founded 0 (gap q 0)).
 
 (* Two tail-recursive passes: count queries, then copy only their answers.
    Counters are Uint63; termination proofs erase during extraction. *)
-Fixpoint count_queries (xu : array bool) (q k c : int)
+Fixpoint count_queries (xu : operation_array) (q k c : int)
     (H : Acc (Zwf 0) (gap q k)) {struct H} : int :=
   match bdec (k <? q) with
-  | left Hk => count_queries xu q (k + 1) (if xu.[k] then c else c + 1)
+  | left Hk => count_queries xu q (k + 1) (if operation_kind xu.[k] then c else c + 1)
       (Acc_inv H (dec_step q k Hk))
   | right _ => c
   end.
@@ -557,17 +641,17 @@ Fixpoint count_queries (xu : array bool) (q k c : int)
 Lemma count_queries_eq : forall xu q k c H,
   count_queries xu q k c H =
   match bdec (k <? q) with
-  | left Hk => count_queries xu q (k + 1) (if xu.[k] then c else c + 1)
+  | left Hk => count_queries xu q (k + 1) (if operation_kind xu.[k] then c else c + 1)
       (Acc_inv H (dec_step q k Hk))
   | right _ => c
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Fixpoint pack_queries (xu raw : array bool) (q k c : int) (out : array bool)
+Fixpoint pack_queries (xu : operation_array) (raw : array bool) (q k c : int) (out : array bool)
     (H : Acc (Zwf 0) (gap q k)) {struct H} : array bool :=
   match bdec (k <? q) with
   | left Hk =>
-      if xu.[k] then pack_queries xu raw q (k + 1) c out (Acc_inv H (dec_step q k Hk))
+      if operation_kind xu.[k] then pack_queries xu raw q (k + 1) c out (Acc_inv H (dec_step q k Hk))
       else pack_queries xu raw q (k + 1) (c + 1) out.[c <- raw.[k]]
         (Acc_inv H (dec_step q k Hk))
   | right _ => out
@@ -577,27 +661,27 @@ Lemma pack_queries_eq : forall xu raw q k c out H,
   pack_queries xu raw q k c out H =
   match bdec (k <? q) with
   | left Hk =>
-      if xu.[k] then pack_queries xu raw q (k + 1) c out (Acc_inv H (dec_step q k Hk))
+      if operation_kind xu.[k] then pack_queries xu raw q (k + 1) c out (Acc_inv H (dec_step q k Hk))
       else pack_queries xu raw q (k + 1) (c + 1) out.[c <- raw.[k]]
         (Acc_inv H (dec_step q k Hk))
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition compact_queries (xu raw : array bool) : array bool :=
+Definition compact_queries (xu : operation_array) (raw : array bool) : array bool :=
   let q := PArray.length xu in
   let count := count_queries xu q 0 0 (Zwf_well_founded 0 (gap q 0)) in
   pack_queries xu raw q 0 0 (PArray.make count false)
     (Zwf_well_founded 0 (gap q 0)).
 
-Definition run_ops_impl (xn : uint) (xu : array bool) (xa xb : array uint)
-    : array bool := compact_queries xu (run_ops_raw xn xu xa xb).
+Definition run_ops_impl (xn : uint) (xu : operation_array)
+    : array bool := compact_queries xu (run_ops_raw xn xu).
 
 (* Internal scan contract; union cells are discarded by compact_queries. *)
 Definition raw_answers_query (is_union : list bool)
     (elt_a elt_b : list N) (out : list bool) (k : N) : Prop :=
   get_list_bool out k = true <->
-  connected is_union elt_a elt_b k (get_list_N elt_a k) (get_list_N elt_b k).
+  column_connected is_union elt_a elt_b k (get_list_N elt_a k) (get_list_N elt_b k).
 
 Definition raw_spec (n : N) (is_union : list bool)
     (elt_a elt_b : list N) (out : list bool) : Prop :=
@@ -703,66 +787,41 @@ Qed.
 Section Correct.
 
 Variables (n : N) (is_union : list bool) (elt_a elt_b : list N).
-Variables (xn : int) (xu : array bool) (xa xb : array int).
-Hypothesis Hv : valid_input n is_union elt_a elt_b.
+Variables (xn : int) (xu : operation_array).
+Hypothesis Hsize : (1 <= n <= 10 ^ 6)%N.
+Hypothesis Hcount : (len is_union <= 10 ^ 6)%N.
+Hypothesis HA_length : len elt_a = len is_union.
+Hypothesis HB_length : len elt_b = len is_union.
+Hypothesis Hendpoints : forall k, (k < len is_union)%N ->
+  (get_list_N elt_a k < n /\ get_list_N elt_b k < n)%N.
 Hypothesis Hn : repr (xn : uint) n.
-Hypothesis Hu : repr xu is_union.
-Hypothesis Ha : repr (xa : array uint) elt_a.
-Hypothesis Hb : repr (xb : array uint) elt_b.
+Hypothesis Lops : φ (PArray.length xu) = Z.of_nat (List.length is_union).
+Hypothesis getU : forall j, (φ j < φ (PArray.length xu))%Z -> get_list_bool is_union (toN j) = operation_kind xu.[j].
+Hypothesis getA : forall j, (φ j < φ (PArray.length xu))%Z -> get_list_N elt_a (toN j) = toN (operation_first xu.[j]).
+Hypothesis getB : forall j, (φ j < φ (PArray.length xu))%Z -> get_list_N elt_b (toN j) = toN (operation_second xu.[j]).
 
-Local Notation conn := (connected is_union elt_a elt_b).
+Local Notation conn := (column_connected is_union elt_a elt_b).
 Local Notation q := (PArray.length xu).
 
 Lemma xn_val : (φ xn) = Z.of_N n.
 Proof. pose proof Hn as H. unfold repr, repr_uint in H. pose proof (to_Z_bounded xn). lia. Qed.
 
 Lemma xn_bounds : (1 <= (φ xn) <= 1000000)%Z.
-Proof. pose proof (vi_n _ _ _ _ Hv). rewrite xn_val. lia. Qed.
+Proof. pose proof Hsize. rewrite xn_val. lia. Qed.
 
 Lemma q_val : (φ q) = Z.of_nat (List.length is_union).
-Proof. destruct Hu as [Hl _]. symmetry. exact Hl. Qed.
+Proof. exact Lops. Qed.
 
 Lemma q_bound : ((φ q) <= 1000000)%Z.
-Proof. pose proof (vi_q _ _ _ _ Hv). unfold len in *. rewrite q_val. lia. Qed.
+Proof. pose proof Hcount. unfold len in *. rewrite q_val. lia. Qed.
 
 Lemma lenA : List.length elt_a = List.length is_union.
-Proof. pose proof (vi_a_length _ _ _ _ Hv). unfold len in *. lia. Qed.
+Proof. pose proof HA_length. unfold len in *. lia. Qed.
 
 Lemma lenB : List.length elt_b = List.length is_union.
-Proof. pose proof (vi_b_length _ _ _ _ Hv). unfold len in *. lia. Qed.
+Proof. pose proof HB_length. unfold len in *. lia. Qed.
 
-Lemma getU : forall j, ((φ j) < (φ q))%Z -> get_list_bool is_union (toN j) = xu.[j].
-Proof.
-  intros j Hj. pose proof (to_Z_bounded j). rewrite q_val in Hj.
-  destruct Hu as [_ Hc].
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as (m & Hm & Hr).
-  unfold repr, repr_bool in Hr.
-  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-  unfold get_list_bool, toN. rewrite Z_N_nat.
-  erewrite nth_error_nth; [|exact Hm]. symmetry. exact Hr.
-Qed.
 
-Lemma getA : forall j, ((φ j) < (φ q))%Z -> get_list_N elt_a (toN j) = toN (xa.[j]).
-Proof.
-  intros j Hj. pose proof (to_Z_bounded j). rewrite q_val, <- lenA in Hj.
-  destruct Ha as [_ Hc].
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as (m & Hm & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-  unfold get_list_N, toN. rewrite Z_N_nat.
-  erewrite nth_error_nth; [|exact Hm]. symmetry. exact Hr.
-Qed.
-
-Lemma getB : forall j, ((φ j) < (φ q))%Z -> get_list_N elt_b (toN j) = toN (xb.[j]).
-Proof.
-  intros j Hj. pose proof (to_Z_bounded j). rewrite q_val, <- lenB in Hj.
-  destruct Hb as [_ Hc].
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as (m & Hm & Hr).
-  unfold repr, repr_uint in Hr.
-  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-  unfold get_list_N, toN. rewrite Z_N_nat.
-  erewrite nth_error_nth; [|exact Hm]. symmetry. exact Hr.
-Qed.
 
 Lemma toN_lt_len : forall j, ((φ j) < (φ q))%Z -> (toN j < len is_union)%N.
 Proof.
@@ -770,18 +829,18 @@ Proof.
   unfold toN, len. lia.
 Qed.
 
-Lemma rangeA : forall j, ((φ j) < (φ q))%Z -> ((φ (xa.[j])) < (φ xn))%Z.
+Lemma rangeA : forall j, ((φ j) < (φ q))%Z -> ((φ (operation_first xu.[j])) < (φ xn))%Z.
 Proof.
-  intros j Hj. pose proof (vi_a_range _ _ _ _ Hv (toN j) (toN_lt_len j Hj)) as H.
+  intros j Hj. pose proof (proj1 (Hendpoints (toN j) (toN_lt_len j Hj))) as H.
   rewrite getA in H by exact Hj. unfold toN in H. rewrite xn_val.
-  pose proof (to_Z_bounded (xa.[j])). lia.
+  pose proof (to_Z_bounded (operation_first xu.[j])). lia.
 Qed.
 
-Lemma rangeB : forall j, ((φ j) < (φ q))%Z -> ((φ (xb.[j])) < (φ xn))%Z.
+Lemma rangeB : forall j, ((φ j) < (φ q))%Z -> ((φ (operation_second xu.[j])) < (φ xn))%Z.
 Proof.
-  intros j Hj. pose proof (vi_b_range _ _ _ _ Hv (toN j) (toN_lt_len j Hj)) as H.
+  intros j Hj. pose proof (proj2 (Hendpoints (toN j) (toN_lt_len j Hj))) as H.
   rewrite getB in H by exact Hj. unfold toN in H. rewrite xn_val.
-  pose proof (to_Z_bounded (xb.[j])). lia.
+  pose proof (to_Z_bounded (operation_second xu.[j])). lia.
 Qed.
 
 Lemma toN_succ : forall k, ((φ k) < (φ q))%Z -> toN (k + 1) = (toN k + 1)%N.
@@ -795,24 +854,24 @@ Lemma conn_mono : forall k a b, conn k a b -> forall k', (k <= k')%N -> conn k' 
 Proof.
   intros k a b H. induction H as [a | m Hm Hum | a b _ IH | a b c _ IH1 _ IH2];
     intros k' Hk'.
-  - apply conn_refl.
-  - apply conn_union; [lia | exact Hum].
-  - apply conn_sym. apply IH. exact Hk'.
-  - apply (conn_trans _ _ _ _ a b c); [apply IH1 | apply IH2]; exact Hk'.
+  - apply column_conn_refl.
+  - apply column_conn_union; [lia | exact Hum].
+  - apply column_conn_sym. apply IH. exact Hk'.
+  - apply (column_conn_trans _ _ _ _ a b c); [apply IH1 | apply IH2]; exact Hk'.
 Qed.
 
 (* The scan invariant after the first k operations. *)
 Definition Inv (k : int) (p : array int) : Prop :=
   PArray.length p = xn /\
   (forall y, ((φ y) < (φ xn))%Z -> ((φ (p.[y])) < (φ xn))%Z) /\
-  (forall m, ((φ m) < (φ k))%Z -> xu.[m] = true -> sameroot p (xa.[m]) (xb.[m])) /\
+  (forall m, ((φ m) < (φ k))%Z -> operation_kind xu.[m] = true -> sameroot p (operation_first xu.[m]) (operation_second xu.[m])) /\
   (forall x y, ((φ x) < (φ xn))%Z -> ((φ y) < (φ xn))%Z -> sameroot p x y ->
      conn (toN k) (toN x) (toN y)).
 
 (* The answers of the first k operations. *)
 Definition OutInv (k : int) (out : array bool) : Prop :=
   PArray.length out = q /\
-  forall j, ((φ j) < (φ k))%Z -> xu.[j] = false ->
+  forall j, ((φ j) < (φ k))%Z -> operation_kind xu.[j] = false ->
     (out.[j] = true <->
      conn (toN j) (get_list_N elt_a (toN j)) (get_list_N elt_b (toN j))).
 
@@ -826,7 +885,7 @@ Proof.
     apply (compat_sameroot p p' W C). exact S.
 Qed.
 
-(* Two elements connected by the first k operations. *)
+(* Two elements column_connected by the first k operations. *)
 Definition Srel (p : array int) (a b : N) : Prop :=
   a = b \/ exists x y, ((φ x) < (φ xn))%Z /\ ((φ y) < (φ xn))%Z /\
                        toN x = a /\ toN y = b /\ sameroot p x y.
@@ -843,7 +902,7 @@ Proof.
     { unfold j. rewrite of_Z_spec. apply Z.mod_small. unfold toN in Hm. lia. }
     assert (Hjq : ((φ j) < (φ q))%Z) by (unfold toN in Hm; lia).
     assert (Tj : toN j = m) by (unfold toN; rewrite Hj; lia).
-    right. exists (xa.[j]), (xb.[j]).
+    right. exists (operation_first xu.[j]), (operation_second xu.[j]).
     split; [exact (rangeA j Hjq)|]. split; [exact (rangeB j Hjq)|].
     split; [rewrite <- (getA j Hjq), Tj; reflexivity|].
     split; [rewrite <- (getB j Hjq), Tj; reflexivity|].
@@ -863,7 +922,7 @@ Proof.
 Qed.
 
 Lemma query_correct : forall k p ra rb, Inv k p -> wf_par p -> ((φ k) < (φ q))%Z ->
-  path p (xa.[k]) ra -> path p (xb.[k]) rb ->
+  path p (operation_first xu.[k]) ra -> path p (operation_second xu.[k]) rb ->
   ((ra =? rb) = true <->
    conn (toN k) (get_list_N elt_a (toN k)) (get_list_N elt_b (toN k))).
 Proof.
@@ -881,7 +940,7 @@ Proof.
       rewrite (path_det _ _ _ _ Pa P1). exact (path_det _ _ _ _ P2 Pb).
 Qed.
 
-Lemma query_inv : forall k p, Inv k p -> ((φ k) < (φ q))%Z -> xu.[k] = false ->
+Lemma query_inv : forall k p, Inv k p -> ((φ k) < (φ q))%Z -> operation_kind xu.[k] = false ->
   Inv (k + 1) p.
 Proof.
   intros k p (L & B & C1 & C2) Hk U.
@@ -896,7 +955,7 @@ Proof.
 Qed.
 
 Lemma union_inv_uv : forall k p ra rb u v, Inv k p -> wf_par p -> ((φ k) < (φ q))%Z ->
-  xu.[k] = true -> path p (xa.[k]) ra -> path p (xb.[k]) rb -> ra <> rb ->
+  operation_kind xu.[k] = true -> path p (operation_first xu.[k]) ra -> path p (operation_second xu.[k]) rb -> ra <> rb ->
   ((u = ra /\ v = rb) \/ (u = rb /\ v = ra)) ->
   Inv (k + 1) p.[u <- v].
 Proof.
@@ -912,7 +971,7 @@ Proof.
     by (destruct Huv as [[-> ->] | [-> ->]]; repeat split; auto).
   destruct Fu as (Fu & Fv & Nuv & Ru & Rv).
   assert (Hl : (u <? PArray.length p) = true) by (rewrite ltb_spec, L; exact Ru).
-  assert (Sab : sameroot p.[u <- v] (xa.[k]) (xb.[k])).
+  assert (Sab : sameroot p.[u <- v] (operation_first xu.[k]) (operation_second xu.[k])).
   { assert (Sr : sameroot p.[u <- v] ra rb).
     { destruct Huv as [[-> ->] | [-> ->]].
       - exact (link_sameroot2 p ra rb Fu Fv Nuv Hl).
@@ -921,20 +980,20 @@ Proof.
     - apply link_sameroot1; auto. apply sameroot_root. exact Pa.
     - apply (sameroot_trans _ _ rb); [exact Sr|].
       apply sameroot_sym. apply link_sameroot1; auto. apply sameroot_root. exact Pb. }
-  assert (Cab : conn (toN (k + 1)) (toN (xa.[k])) (toN (xb.[k]))).
-  { rewrite <- (getA k Hk), <- (getB k Hk). apply conn_union.
+  assert (Cab : conn (toN (k + 1)) (toN (operation_first xu.[k])) (toN (operation_second xu.[k]))).
+  { rewrite <- (getA k Hk), <- (getB k Hk). apply column_conn_union.
     - rewrite (toN_succ k Hk). lia.
     - unfold union_op. rewrite (getU k Hk). exact U. }
   assert (Hxy : forall x y, ((φ x) < (φ xn))%Z -> ((φ y) < (φ xn))%Z ->
             sameroot p x ra -> sameroot p y rb -> conn (toN (k + 1)) (toN x) (toN y)).
   { intros x y Hx Hy Sx Sy.
-    apply (conn_trans _ _ _ _ _ (toN (xa.[k]))).
+    apply (column_conn_trans _ _ _ _ _ (toN (operation_first xu.[k]))).
     - apply (conn_mono (toN k)); [| rewrite (toN_succ k Hk); lia].
-      apply C2; auto. apply (sameroot_trans _ _ ra); [exact Sx|].
+      apply C2; [exact Hx|exact RA|]. apply (sameroot_trans _ _ ra); [exact Sx|].
       apply sameroot_sym. apply sameroot_root. exact Pa.
-    - apply (conn_trans _ _ _ _ _ (toN (xb.[k]))); [exact Cab|].
+    - apply (column_conn_trans _ _ _ _ _ (toN (operation_second xu.[k]))); [exact Cab|].
       apply (conn_mono (toN k)); [| rewrite (toN_succ k Hk); lia].
-      apply C2; auto. apply (sameroot_trans _ _ rb).
+      apply C2; [exact RB|exact Hy|]. apply (sameroot_trans _ _ rb).
       + apply sameroot_root. exact Pb.
       + apply sameroot_sym. exact Sy. }
   split; [rewrite alength_set; exact L|]. split.
@@ -950,14 +1009,14 @@ Proof.
       * rewrite (toN_succ k Hk). apply (conn_mono (toN k)); [apply C2; auto | lia].
       * destruct Huv as [[-> ->] | [-> ->]].
         -- apply Hxy; auto.
-        -- apply conn_sym. apply Hxy; auto.
+        -- apply column_conn_sym. apply Hxy; auto.
       * destruct Huv as [[-> ->] | [-> ->]].
-        -- apply conn_sym. apply Hxy; auto.
+        -- apply column_conn_sym. apply Hxy; auto.
         -- apply Hxy; auto.
 Qed.
 
 Lemma union_inv : forall k p rk ra rb, Inv k p -> wf_par p -> ((φ k) < (φ q))%Z ->
-  xu.[k] = true -> path p (xa.[k]) ra -> path p (xb.[k]) rb ->
+  operation_kind xu.[k] = true -> path p (operation_first xu.[k]) ra -> path p (operation_second xu.[k]) rb ->
   Inv (k + 1) (fst (link p rk ra rb)).
 Proof.
   intros k p rk ra rb I W Hk U Pa Pb.
@@ -977,7 +1036,7 @@ Qed.
 
 Lemma scan_spec : forall z k p rk out W H,
   gap q k = z -> ((φ k) <= (φ q))%Z -> Inv k p -> OutInv k out ->
-  OutInv q (scan xu xa xb q k p rk out W H).
+  OutInv q (scan xu q k p rk out W H).
 Proof.
   intros z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
@@ -987,18 +1046,18 @@ Proof.
     pose proof q_bound. pose proof (to_Z_bounded k).
     assert (E1 : (φ (k + 1)) = ((φ k) + 1)%Z) by sia.
     cbv zeta.
-    destruct (find_spec p (xa.[k]) (W (xa.[k]))) as (Pa & Ca & La).
-    set (fa := find p (xa.[k]) (W (xa.[k]))) in *.
-    set (Wa := find_wf p (xa.[k]) (W (xa.[k])) W) in *.
+    destruct (find_spec p (operation_first xu.[k]) (W (operation_first xu.[k]))) as (Pa & Ca & La).
+    set (fa := find p (operation_first xu.[k]) (W (operation_first xu.[k]))) in *.
+    set (Wa := find_wf p (operation_first xu.[k]) (W (operation_first xu.[k])) W) in *.
     pose proof (inv_transfer k p (snd fa) W Ca La I) as I1.
-    destruct (find_spec (snd fa) (xb.[k]) (Wa (xb.[k]))) as (Pb & Cb & Lb).
-    set (fb := find (snd fa) (xb.[k]) (Wa (xb.[k]))) in *.
-    set (Wb := find_wf (snd fa) (xb.[k]) (Wa (xb.[k])) Wa) in *.
+    destruct (find_spec (snd fa) (operation_second xu.[k]) (Wa (operation_second xu.[k]))) as (Pb & Cb & Lb).
+    set (fb := find (snd fa) (operation_second xu.[k]) (Wa (operation_second xu.[k]))) in *.
+    set (Wb := find_wf (snd fa) (operation_second xu.[k]) (Wa (operation_second xu.[k])) Wa) in *.
     pose proof (inv_transfer k (snd fa) (snd fb) Wa Cb Lb I1) as I2.
     pose proof (compat_path _ _ Cb _ _ (compat_path _ _ Ca _ _ Pa)) as Pa2.
     pose proof (compat_path _ _ Cb _ _ Pb) as Pb2.
     destruct O as [Lo O].
-    destruct (xu.[k]) eqn:U.
+    destruct (operation_kind xu.[k]) eqn:U.
     + eapply IH; [ | reflexivity | lia | | ].
       * rewrite <- Hz. apply dec_step. exact Hkq.
       * apply union_inv; assumption.
@@ -1039,11 +1098,11 @@ Proof.
     + intros m Hm. change (φ 0) with 0%Z in Hm. pose proof (to_Z_bounded m). lia.
     + intros x y Hx Hy (r & P1 & P2).
       rewrite (path_of_root _ x r (P x Hx) P1) in P2.
-      rewrite <- (path_of_root _ y x (P y Hy) P2). apply conn_refl.
+      rewrite <- (path_of_root _ y x (P y Hy) P2). apply column_conn_refl.
 Qed.
 
 Lemma run_ops_raw_main : exists out : list bool,
-  repr (run_ops_raw xn xu xa xb) out /\ raw_spec n is_union elt_a elt_b out.
+  repr (run_ops_raw xn xu) out /\ raw_spec n is_union elt_a elt_b out.
 Proof.
   unfold run_ops_raw. cbv zeta.
   pose proof q_bound as Bq.
@@ -1057,7 +1116,7 @@ Proof.
                 (init_wf xn) (Zwf_well_founded 0 (gap q 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded q); lia)
                 init_inv O0) as [Lr Or].
-  set (r := scan xu xa xb q 0 (init_par xn) (PArray.make xn 0) (PArray.make q false)
+  set (r := scan xu q 0 (init_par xn) (PArray.make xn 0) (PArray.make q false)
                 (init_wf xn) (Zwf_well_founded 0 (gap q 0))) in *.
   exists (map (fun i => r.[of_nat i]) (seq 0 (List.length is_union))).
   assert (Hnth : forall i, (i < List.length is_union)%nat ->
@@ -1082,23 +1141,13 @@ Proof.
        unfold raw_answers_query, get_list_bool at 1.
       erewrite nth_error_nth; [| apply Hnth; lia].
       fold j. rewrite <- Tj.
-      assert (Uj : xu.[j] = false) by (rewrite <- (getU j Hjq), Tj; exact Hq).
+      assert (Uj : operation_kind xu.[j] = false) by (rewrite <- (getU j Hjq), Tj; exact Hq).
       exact (Or j Hjq Uj).
 Qed.
 
 End Correct.
 
-Theorem run_ops_raw_correct :
-  forall (n : N) (is_union : list bool) (elt_a elt_b : list N)
-         (xn : uint) (xu : array bool) (xa xb : array uint),
-  valid_input n is_union elt_a elt_b ->
-  repr xn n -> repr xu is_union -> repr xa elt_a -> repr xb elt_b ->
-  exists out : list bool,
-    repr (run_ops_raw xn xu xa xb) out /\ raw_spec n is_union elt_a elt_b out.
-Proof.
-  intros n is_union elt_a elt_b xn xu xa xb Hv Hn Hu Ha Hb.
-  exact (run_ops_raw_main n is_union elt_a elt_b xn xu xa xb Hv Hn Hu Ha Hb).
-Qed.
+
 
 (* ------------------------------------------------------------------ *)
 (* The spec's items, at top level                                      *)
@@ -1133,29 +1182,24 @@ Proof.
 Qed.
 
 Section CompactCorrect.
-Variables (ops : list bool) (xu : array bool).
-Hypothesis Hu : repr xu ops.
+Variables (ops : list bool) (xu : operation_array).
+Hypothesis Lops : φ (PArray.length xu) = Z.of_nat (List.length ops).
+Hypothesis Uops : forall k, (φ k < φ (PArray.length xu))%Z ->
+  nth (Z.to_nat (φ k)) ops false = operation_kind xu.[k].
 Hypothesis Bq : ((φ (PArray.length xu)) <= 1000000)%Z.
 Local Notation q := (PArray.length xu).
 Local Notation total := (List.length (filter negb ops)).
 Local Notation pref k := (prefix_queries ops (Z.to_nat (φ k))).
 
 Lemma compact_q_val : (φ q) = Z.of_nat (List.length ops).
-Proof. destruct Hu as [L _]. symmetry. exact L. Qed.
+Proof. exact Lops. Qed.
 
 Lemma compact_get : forall k, ((φ k) < (φ q))%Z ->
-  nth (Z.to_nat (φ k)) ops false = xu.[k].
-Proof.
-  intros k Hk. pose proof (to_Z_bounded k).
-  destruct Hu as [_ Hcells].
-  destruct (Hcells (Z.to_nat (φ k)) ltac:(rewrite compact_q_val in Hk; lia)) as (m & Hm & Hr).
-  unfold repr, repr_bool in Hr.
-  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-  erewrite nth_error_nth; [exact (eq_sym Hr)|exact Hm].
-Qed.
+  nth (Z.to_nat (φ k)) ops false = operation_kind xu.[k].
+Proof. exact Uops. Qed.
 
 Lemma compact_next : forall k, ((φ k) < (φ q))%Z ->
-  pref (k + 1) = if xu.[k] then pref k else S (pref k).
+  pref (k + 1) = if operation_kind xu.[k] then pref k else S (pref k).
 Proof.
   intros k Hk. pose proof (to_Z_bounded k).
   assert (E : (φ (k + 1)) = ((φ k) + 1)%Z) by sia.
@@ -1185,7 +1229,7 @@ Proof.
     pose proof (to_Z_bounded k).
     assert (E : (φ (k + 1)) = ((φ k) + 1)%Z) by sia.
     eapply IH; [rewrite <- Hz; apply dec_step; exact Hlt|reflexivity|lia|].
-    rewrite compact_next by exact L. destruct (xu.[k]); [exact Hc|].
+    rewrite compact_next by exact L. destruct (operation_kind xu.[k]); [exact Hc|].
     assert (Ec : (φ (c + 1)) = ((φ c) + 1)%Z) by sia.
     rewrite Ec, Nat2Z.inj_succ. lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hlt.
@@ -1205,7 +1249,7 @@ Qed.
 
 Definition Packed (raw : array bool) (k : int) (out : array bool) : Prop :=
   (φ (PArray.length out)) = Z.of_nat total /\
-  forall j, ((φ j) < (φ k))%Z -> xu.[j] = false ->
+  forall j, ((φ j) < (φ k))%Z -> operation_kind xu.[j] = false ->
     out.[query_slot j] = raw.[j].
 
 Lemma pack_queries_spec : forall raw z k c out H,
@@ -1221,7 +1265,7 @@ Proof.
     pose proof (to_Z_bounded k).
     assert (E : (φ (k + 1)) = ((φ k) + 1)%Z) by sia.
     pose proof (compact_next k L) as Next.
-    destruct (xu.[k]) eqn:U.
+    destruct (operation_kind xu.[k]) eqn:U.
     + eapply IH; [rewrite <- Hz; apply dec_step; exact Hlt|reflexivity|lia|rewrite Next; exact Hc|].
       split; [exact Lout|]. intros j Hj Uj.
       destruct (Z.eq_dec (φ j) (φ k)) as [Ej|Ej].
@@ -1275,23 +1319,106 @@ Proof.
   erewrite nth_error_nth; [exact Hr|exact Hv].
 Qed.
 
-Theorem run_ops_impl_correct :
-  forall (n : N) (ops : list bool) (elt_a elt_b : list N)
-         (xn : uint) (xu : array bool) (xa xb : array uint),
-  valid_input n ops elt_a elt_b ->
-  repr xn n -> repr xu ops -> repr xa elt_a -> repr xb elt_b ->
-  exists out : list bool,
-    repr (run_ops_impl xn xu xa xb) out /\ run_ops_spec n ops elt_a elt_b out.
+Lemma operation_field {A B} `{RAB : Repr A B} (xu : operation_array) (rows : list (operation N))
+    (p : operation uint -> A) (f : operation N -> B) (d : B) :
+  repr xu rows -> (forall c r, repr c r -> repr (p c) (f r)) ->
+  forall k : int, (φ k < φ (PArray.length xu))%Z ->
+  repr (p xu.[k]) (nth (Z.to_nat (φ k)) (map f rows) d).
 Proof.
-  intros n ops elt_a elt_b xn xu xa xb Hv Hn Hu Ha Hb.
-  destruct (run_ops_raw_correct n ops elt_a elt_b xn xu xa xb Hv Hn Hu Ha Hb)
+  intros [L H] F k K. pose proof (to_Z_bounded k) as W.
+  assert (I : (Z.to_nat (φ k) < List.length rows)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by exact (proj1 W);
+        exact (eq_ind_r (fun z => (φ k < z)%Z) K L)).
+  destruct (H _ I) as (r & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  pose proof (eq_trans (nth_error_map f _ rows) (f_equal (option_map f) E)) as G.
+  rewrite (nth_error_nth _ _ d G). exact (F _ _ R).
+Qed.
+
+Lemma operation_fields ops k u a b : nth_error ops (N.to_nat k) = Some (operation_of_bool u a b) ->
+  get_list_bool (op_kinds ops) k = u /\ get_list_N (op_first ops) k = a /\ get_list_N (op_second ops) k = b.
+Proof.
+  intros E. unfold get_list_bool, get_list_N, op_kinds, op_first, op_second.
+  destruct u; split; [|split| |split]; eapply nth_error_nth; rewrite nth_error_map, E; reflexivity.
+Qed.
+
+Lemma operation_bounds n ops : valid_input n ops ->
+  forall k, (k < len (op_kinds ops))%N ->
+    (get_list_N (op_first ops) k < n /\ get_list_N (op_second ops) k < n)%N.
+Proof.
+  intros [_ _ HR] k Hk. unfold len, op_kinds in Hk. rewrite length_map in Hk.
+  destruct (nth_error ops (N.to_nat k)) as [[a b|a b]|] eqn:E.
+  - destruct (operation_fields ops k true a b E) as (_ & -> & ->).
+    rewrite Forall_forall in HR. exact (HR _ (nth_error_In _ _ E)).
+  - destruct (operation_fields ops k false a b E) as (_ & -> & ->).
+    rewrite Forall_forall in HR. exact (HR _ (nth_error_In _ _ E)).
+  - exfalso. apply nth_error_None in E. apply (proj2 (Nat.nlt_ge _ _) E).
+    apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id.
+    exact (proj1 (N2Z.inj_lt _ _) Hk).
+Qed.
+
+Lemma connectivity_fields ops k a b : (k <= len ops)%N ->
+  column_connected (op_kinds ops) (op_first ops) (op_second ops) k a b <-> connected ops (N.to_nat k) a b.
+Proof.
+  intros K. split.
+  - intro H. induction H.
+    + apply conn_refl.
+    + unfold len in K. destruct (nth_error ops (N.to_nat m)) as [[a b|a b]|] eqn:E.
+      * destruct (operation_fields ops m true a b E) as (U & -> & ->).
+        eapply conn_union; [|exact E]. lia.
+      * destruct (operation_fields ops m false a b E) as (U & _).
+        unfold union_op in H0. rewrite U in H0. discriminate.
+      * exfalso. apply nth_error_None in E. lia.
+    + now apply conn_sym.
+    + eapply conn_trans; eassumption.
+  - intro H. induction H.
+    + apply column_conn_refl.
+    + assert (E : nth_error ops (N.to_nat (N.of_nat j)) = Some (Union a b)) by now rewrite Nat2N.id.
+      destruct (operation_fields ops (N.of_nat j) true a b E) as (U & A & B).
+      rewrite <- A, <- B. apply column_conn_union; [lia|exact U].
+    + now apply column_conn_sym.
+    + eapply column_conn_trans; eassumption.
+Qed.
+
+Lemma query_fields ops : List.length (filter negb (op_kinds ops)) = List.length (filter is_query ops).
+Proof. unfold op_kinds. induction ops as [|[a b|a b] xs IH]; simpl; now rewrite ?IH.
+Qed.
+
+Theorem run_ops_impl_correct :
+  forall (n : N) (rows : list (operation N)) (xn : uint) (xu : operation_array),
+  valid_input n rows -> repr xn n -> repr xu rows ->
+  exists out : list bool, repr (run_ops_impl xn xu) out /\ run_ops_spec n rows out.
+Proof.
+  intros n rows xn xu Hv Hn Hr. pose proof (operation_bounds n rows Hv) as Bounds.
+  destruct Hv as [Hsize Hcount0 _]. unfold run_ops_spec, Prelude.query_index.
+  set (ops := op_kinds rows) in *. set (elt_a := op_first rows) in *. set (elt_b := op_second rows) in *.
+  assert (Hcount : (len ops <= 10 ^ 6)%N) by (unfold len, ops, op_kinds; now rewrite length_map).
+  assert (L_a : len elt_a = len ops) by (unfold len, elt_a, ops, op_first, op_kinds; now rewrite !length_map).
+  assert (L_b : len elt_b = len ops) by (unfold len, elt_b, ops, op_second, op_kinds; now rewrite !length_map).
+  assert (Qval : φ (PArray.length xu) = Z.of_nat (List.length ops))
+    by (unfold ops, op_kinds; rewrite length_map; symmetry; exact (proj1 Hr)).
+  pose proof (operation_field xu rows operation_kind operation_kind false Hr
+    ltac:(intros [a b|a b] [c d|c d] R; cbn in R |- *; try contradiction; reflexivity)) as U.
+  pose proof (operation_field xu rows operation_first operation_first 0%N Hr
+    ltac:(intros [a b|a b] [c d|c d] R; cbn in R |- *; try contradiction; exact (proj1 R))) as A.
+  pose proof (operation_field xu rows operation_second operation_second 0%N Hr
+    ltac:(intros [a b|a b] [c d|c d] R; cbn in R |- *; try contradiction; exact (proj2 R))) as B.
+  fold (op_kinds rows) in U. fold (op_first rows) in A. fold (op_second rows) in B.
+  fold ops in U. fold elt_a in A. fold elt_b in B.
+  assert (Uops : forall k, (φ k < φ (PArray.length xu))%Z ->
+    nth (Z.to_nat (φ k)) ops false = operation_kind xu.[k]) by (intros k K; symmetry; exact (U k K)).
+  assert (GU : forall k, (φ k < φ (PArray.length xu))%Z -> get_list_bool ops (toN k) = operation_kind xu.[k])
+    by (intros k K; unfold get_list_bool, toN; rewrite Z_N_nat; exact (Uops k K)).
+  assert (GA : forall k, (φ k < φ (PArray.length xu))%Z -> get_list_N elt_a (toN k) = toN (operation_first xu.[k]))
+    by (intros k K; unfold get_list_N, toN; rewrite Z_N_nat; symmetry; exact (A k K)).
+  assert (GB : forall k, (φ k < φ (PArray.length xu))%Z -> get_list_N elt_b (toN k) = toN (operation_second xu.[k]))
+    by (intros k K; unfold get_list_N, toN; rewrite Z_N_nat; symmetry; exact (B k K)).
+  destruct (run_ops_raw_main n ops elt_a elt_b xn xu Hsize Hcount L_a L_b Bounds Hn Qval GU GA GB)
     as (raw & Hraw & RawLen & RawAnswers).
-  assert (Qval : (φ (PArray.length xu)) = Z.of_nat (List.length ops)).
-  { destruct Hu as [L _]. symmetry. exact L. }
   assert (Qbound : ((φ (PArray.length xu)) <= 1000000)%Z).
-  { pose proof (vi_q _ _ _ _ Hv). unfold len in H. rewrite Qval. lia. }
-  pose proof (compact_queries_spec ops xu Hu Qbound (run_ops_raw xn xu xa xb)) as [Lr Pr].
-  set (r := compact_queries xu (run_ops_raw xn xu xa xb)) in *.
+  { pose proof Hcount. unfold len in H. rewrite Qval. lia. }
+  pose proof (compact_queries_spec ops xu Qval Uops Qbound (run_ops_raw xn xu)) as [Lr Pr].
+  set (r := compact_queries xu (run_ops_raw xn xu)) in *.
   set (total := List.length (filter negb ops)) in *.
   exists (map (fun i => r.[of_nat i]) (seq 0 total)).
   assert (Hnth : forall i, (i < total)%nat ->
@@ -1304,44 +1431,49 @@ Proof.
     + intros i Hi. rewrite length_map, length_seq in Hi.
       exists (r.[of_nat i]). split; [apply Hnth; exact Hi|reflexivity].
   - split.
-    + unfold len, query_count. rewrite length_map, length_seq. reflexivity.
-    + intros k Hk Hquery.
-      set (i := N.to_nat k).
-      assert (Hi : (i < List.length ops)%nat) by (unfold i, len in *; lia).
-      assert (Ui : nth i ops false = false) by exact Hquery.
-      assert (Pi : (prefix_queries ops i < total)%nat).
-      { pose proof (prefix_queries_step ops i Hi) as Step. rewrite Ui in Step.
-        pose proof (prefix_queries_mono ops (S i) (List.length ops) ltac:(lia)) as Mono.
+    + rewrite length_map, length_seq. apply query_fields.
+    + intros i a b E.
+      set (k := N.of_nat i).
+      assert (K : N.to_nat k = i) by (unfold k; apply Nat2N.id).
+      assert (E' : nth_error rows (N.to_nat k) = Some (Query a b)) by now rewrite K.
+      destruct (operation_fields rows k false a b E') as (Hquery & Ea & Eb).
+      assert (Ib : (i < List.length rows)%nat).
+      { apply nth_error_Some. intro F. discriminate (eq_trans (eq_sym E) F). }
+      assert (C' : (k < len rows)%N).
+      { unfold k, len. apply (proj2 (N2Z.inj_lt _ _)). rewrite !nat_N_Z.
+        now apply Nat2Z.inj_lt. }
+      assert (Hk : (k < len ops)%N) by (unfold len, ops, op_kinds; rewrite length_map; exact C').
+      assert (C : (k <= len rows)%N) by (apply N.lt_le_incl; exact C').
+      rewrite <- K, <- (connectivity_fields rows k a b C), <- Ea, <- Eb.
+      assert (I : List.length (filter is_query (firstn (N.to_nat k) rows)) = prefix_queries ops (N.to_nat k)).
+      { unfold prefix_queries, ops, op_kinds. rewrite firstn_map. symmetry. apply query_fields. }
+      rewrite I. fold ops elt_a elt_b in Hquery, Ea, Eb |- *.
+      set (i' := N.to_nat k).
+      assert (Hi : (i' < List.length ops)%nat) by (unfold i', ops, op_kinds; rewrite K, length_map; exact Ib).
+      assert (Ui : nth i' ops false = false) by exact Hquery.
+      assert (Pi : (prefix_queries ops i' < total)%nat).
+      { pose proof (prefix_queries_step ops i' Hi) as Step. rewrite Ui in Step.
+        pose proof (prefix_queries_mono ops (S i') (List.length ops) ltac:(lia)) as Mono.
         unfold prefix_queries at 2 in Mono. rewrite firstn_all in Mono. fold total in Mono. lia. }
-      set (j := of_nat i).
-      assert (Jval : (φ j) = Z.of_nat i).
+      set (j := of_nat i').
+      assert (Jval : (φ j) = Z.of_nat i').
       { unfold j. rewrite of_Z_spec. apply Z.mod_small.
         change wB with 9223372036854775808%Z. rewrite Qval in Qbound. lia. }
       assert (Jq : ((φ j) < (φ (PArray.length xu)))%Z) by (rewrite Jval, Qval; lia).
-      assert (Jnat : Z.to_nat (φ j) = i) by (rewrite Jval, Nat2Z.id; reflexivity).
-      assert (Uj : xu.[j] = false).
-      { unfold j. rewrite (bool_repr_nth xu ops i Hu Hi). exact Ui. }
-      unfold answers_query, get_list_bool at 1.
-      assert (Index : N.to_nat (query_index ops k) = prefix_queries ops i).
-      { unfold query_index, query_count, len, prefix_queries, i. rewrite Nat2N.id. reflexivity. }
-      rewrite Index. erewrite nth_error_nth; [|apply Hnth; exact Pi].
-      replace (of_nat (prefix_queries ops i)) with (query_slot ops j)
+      assert (Jnat : Z.to_nat (φ j) = i') by (rewrite Jval, Nat2Z.id; reflexivity).
+      assert (Uj : operation_kind xu.[j] = false).
+      { rewrite <- (Uops j Jq), Jval, Nat2Z.id. exact Ui. }
+      erewrite nth_error_nth; [|apply Hnth; exact Pi].
+      replace (of_nat (prefix_queries ops i')) with (query_slot ops j)
         by (unfold query_slot; rewrite Jnat; reflexivity).
       rewrite (Pr j Jq Uj) at 1.
       unfold j.
-      rewrite (bool_repr_nth (run_ops_raw xn xu xa xb) raw i Hraw) at 1.
-      * exact (RawAnswers k Hk Hquery).
+      rewrite (bool_repr_nth (run_ops_raw xn xu) raw i' Hraw) at 1.
+      * specialize (RawAnswers k Hk Hquery).
+        unfold answers_query, get_list_bool, query_index, query_count, len in RawAnswers.
+        exact RawAnswers.
       * unfold len in RawLen. lia.
 Qed.
 
-Definition run_ops : uint -> array bool -> array uint -> array uint ->
-                     array bool := run_ops_impl.
-
-Definition run_ops_correct :
-  forall (n : N) (is_union : list bool) (elt_a elt_b : list N)
-         (xn : uint) (xu : array bool) (xa xb : array uint),
-  valid_input n is_union elt_a elt_b ->
-  repr xn n -> repr xu is_union -> repr xa elt_a -> repr xb elt_b ->
-  exists out : list bool,
-    repr (run_ops xn xu xa xb) out /\ run_ops_spec n is_union elt_a elt_b out
-  := run_ops_impl_correct.
+Definition run_ops : uint -> operation_array -> array bool := run_ops_impl.
+Definition run_ops_correct := run_ops_impl_correct.

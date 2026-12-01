@@ -4,6 +4,9 @@ From Stdlib Require Import ZArith NArith List Uint63 PArray ZifyUint63 Lia Zwf.
 From Stdlib Require Import FinFun.
 From Stdlib Require Import Permutation.
 From KattisLib Require Import Cost.
+
+Local Definition entry (column : list N) (moose : N) : N :=
+  nth (N.to_nat moose) column 0%N.
 Import ListNotations.
 
 Open Scope uint63_scope.
@@ -121,10 +124,14 @@ Definition step (st : array int * int * array int) (yr sv : int)
 Elpi complexity step.
 Arguments step_cost : simpl never.
 
-Fixpoint fill (ys ps : array int) (m i : int) (st : array int * int * array int)
+Definition moose_array := array (uint * uint).
+Elpi complexity fst.
+Elpi complexity snd.
+
+Fixpoint fill (ys : moose_array) (m i : int) (st : array int * int * array int)
     (H : Acc (Zwf 0) (gap m i)) {struct H} : array int * int * array int :=
   match bdec (i <? m) with
-  | left Hi => fill ys ps m (i + 1) (step st ys.[i] ps.[i]) (Acc_inv H (dec_step m i Hi))
+  | left Hi => fill ys m (i + 1) ((let row := ys.[i] in step st (fst row) (snd row))) (Acc_inv H (dec_step m i Hi))
   | right _ => st
   end.
 Elpi complexity fill.
@@ -147,10 +154,10 @@ Fixpoint sim (t h : array int) (n p s d : int) (H : Acc (Zwf 0) (gap n d)) {stru
 Elpi complexity sim.
 Arguments sim_cost : simpl never.
 
-Definition knigs_impl (k n y p : uint) (ys ps : array uint) : option uint :=
+Definition knigs_impl (k n y p : uint) (ys : moose_array) : option uint :=
   let m := PArray.length ys in
   let st0 := step (PArray.make (m + 1) 0, 0, PArray.make n 0) y p in
-  let '(h, s, t) := fill ys ps m 0 st0 (Zwf_well_founded 0 (gap m 0)) in
+  let '(h, s, t) := fill ys m 0 st0 (Zwf_well_founded 0 (gap m 0)) in
   sim t h n p s 0 (Zwf_well_founded 0 (gap n 0)).
 Elpi complexity knigs_impl.
 Arguments knigs_impl_cost : simpl never.
@@ -185,10 +192,10 @@ Lemma sift_down_eq : forall h s i H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma fill_eq : forall ys ps m i st H,
-  fill ys ps m i st H =
+Lemma fill_eq : forall ys m i st H,
+  fill ys m i st H =
   match bdec (i <? m) with
-  | left Hi => fill ys ps m (i + 1) (step st ys.[i] ps.[i]) (Acc_inv H (dec_step m i Hi))
+  | left Hi => fill ys m (i + 1) ((let row := ys.[i] in step st (fst row) (snd row))) (Acc_inv H (dec_step m i Hi))
   | right _ => st
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -731,33 +738,104 @@ Lemma len_yrsl : forall d, List.length (yrsl d) = d.
 Proof. intros d. unfold yrsl. rewrite length_map, length_seq. reflexivity. Qed.
 
 (* ------------------------------------------------------------------ *)
-(* The math side: the schedule exists and is unique                   *)
+(* The math side: the column_schedule exists and is unique                   *)
 (* ------------------------------------------------------------------ *)
+
+Local Open Scope N_scope.
+
+(** [moose] has entered by [year] and has not won in any earlier year, according to
+    [winner]. *)
+Definition column_contender (all_years : list N)
+  (winner : N -> N) (year moose : N)
+    : Prop :=
+  moose < len all_years /\ entry all_years moose <= year /\
+  forall year', 2011 <= year' < year ->
+    winner year' <> moose.
+
+(** [winner] selects, for each year covered by the data, a competing moose at least
+    as strong as every other column_contender. *)
+Definition column_schedule (year_count : N)
+  (all_years all_strengths : list N)
+    (winner : N -> N) : Prop :=
+  forall year, data_year year_count year ->
+    column_contender all_years winner year (winner year) /\
+    forall moose, column_contender all_years winner year moose ->
+      entry all_strengths moose <= entry all_strengths
+        (winner year).
+
+(** ** Correctness *)
+
+Definition knigs_columns_spec
+    (pool_size year_count karl_year karl_strength : N)
+    (other_years other_strengths : list N) (output : option
+      N) : Prop :=
+  (exists winner, column_schedule year_count (karl_year ::
+    other_years)
+            (karl_strength :: other_strengths)
+            winner) /\
+  forall winner, column_schedule year_count (karl_year ::
+    other_years)
+                   (karl_strength :: other_strengths) winner
+            ->
+    forall year, output = Some year <->
+      data_year year_count year /\ winner year = 0.
+
+Local Close Scope N_scope.
+
+Local Open Scope N_scope.
+Lemma pool_fields (test : N -> bool) herd :
+  map fst (filter (fun m : moose => test (fst m)) herd) = filter test (map fst herd).
+Proof. induction herd as [|m ms IH]; simpl; [reflexivity|]. destruct (test (fst m)); simpl; now rewrite IH. Qed.
+
+Lemma initial_pool_size k n y p rows : valid_input k n y p rows ->
+  len (filter (N.eqb 2011) (y :: map fst rows)) = k.
+Proof.
+  intros [_ _ _ _ _ _ Pool _ _].
+  unfold len in *. rewrite <- (length_map fst) in Pool.
+    rewrite (pool_fields (fun year => (year =? 2011)%N)) in Pool. simpl map in Pool.
+    rewrite <- Pool. f_equal. f_equal. apply filter_ext. intro year. apply N.eqb_sym.
+Qed.
+Local Close Scope N_scope.
 
 Section Problem.
 
-Variables (k n y p : N) (ys ps : list N).
-Hypothesis Hv : valid_input k n y p ys ps.
+Variables (k n y p : N) (others : list moose).
+Hypothesis Hv : valid_input k n y p others.
+Local Notation ys := (map fst others).
+Local Notation ps := (map snd others).
+
+Local Open Scope N_scope.
+Lemma other_year_count : len ys = n + k - 2.
+Proof. unfold len. rewrite length_map. exact (vi_count _ _ _ _ _ Hv). Qed.
+Lemma other_year_bounds : Forall (data_year n) ys.
+Proof. rewrite Forall_map. eapply Forall_impl; [|exact (vi_moose _ _ _ _ _ Hv)]. intros [a b] H. exact (proj1 H). Qed.
+Lemma other_strength_bounds : Forall (fun strength => strength <= 2 ^ 31 - 1) ps.
+Proof. rewrite Forall_map. eapply Forall_impl; [|exact (vi_moose _ _ _ _ _ Hv)]. intros [a b] H. exact (proj2 H). Qed.
+Lemma newcomer_years : NoDup (filter (fun year => negb (year =? 2011)) (y :: ys)).
+Proof.
+  pose proof (vi_newcomers _ _ _ _ _ Hv) as H.
+  rewrite (pool_fields (fun year => negb (year =? 2011))) in H. exact H.
+Qed.
+Local Close Scope N_scope.
 
 Local Notation yrs := (y :: ys).
 Local Notation strs := (p :: ps).
 Local Notation M := (len (y :: ys)).
 
 Lemma len_ys_ps : List.length ps = List.length ys.
-Proof. pose proof (vi_ys_len _ _ _ _ _ _ Hv). pose proof (vi_ps_len _ _ _ _ _ _ Hv).
-  unfold len in *. lia. Qed.
+Proof. now rewrite !length_map. Qed.
 
 Lemma M_val : M = (n + k - 1)%N.
 Proof.
-  pose proof (vi_ys_len _ _ _ _ _ _ Hv). pose proof (vi_n _ _ _ _ _ _ Hv).
-  pose proof (vi_k _ _ _ _ _ _ Hv). unfold len in *. simpl List.length. lia.
+  pose proof (other_year_count). pose proof (vi_n _ _ _ _ _ Hv).
+  pose proof (vi_k _ _ _ _ _ Hv). unfold len in *. simpl List.length. lia.
 Qed.
 
 Lemma yr_range : forall c, (c < M)%N -> (2011 <= entry yrs c <= 2011 + n - 1)%N.
 Proof.
   intros c Hc.
   assert (F : Forall (fun z => (2011 <= z <= 2011 + n - 1)%N) yrs)
-    by (constructor; [exact (vi_y _ _ _ _ _ _ Hv) | exact (vi_ys _ _ _ _ _ _ Hv)]).
+    by (constructor; [exact (vi_y _ _ _ _ _ Hv) | exact (other_year_bounds)]).
   rewrite Forall_nth in F. unfold entry. apply F. unfold len in Hc. lia.
 Qed.
 
@@ -765,7 +843,7 @@ Lemma str_range : forall c, (c < M)%N -> (entry strs c <= 2 ^ 31 - 1)%N.
 Proof.
   intros c Hc.
   assert (F : Forall (fun z => (z <= 2 ^ 31 - 1)%N) strs)
-    by (constructor; [exact (vi_p _ _ _ _ _ _ Hv) | exact (vi_ps _ _ _ _ _ _ Hv)]).
+    by (constructor; [exact (vi_p _ _ _ _ _ Hv) | exact (other_strength_bounds)]).
   rewrite Forall_nth in F. unfold entry. apply F. pose proof len_ys_ps.
   unfold len in Hc. simpl List.length in *. lia.
 Qed.
@@ -773,7 +851,8 @@ Qed.
 Lemma str_inj : forall c1 c2, (c1 < M)%N -> (c2 < M)%N ->
   entry strs c1 = entry strs c2 -> c1 = c2.
 Proof.
-  intros c1 c2 H1 H2 E. pose proof (vi_strengths _ _ _ _ _ _ Hv) as ND.
+  intros c1 c2 H1 H2 E. pose proof (vi_strengths _ _ _ _ _ Hv) as ND.
+  change (NoDup strs) in ND.
   rewrite (NoDup_nth _ 0%N) in ND. unfold entry in E. pose proof len_ys_ps.
   unfold len in H1, H2. simpl List.length in *.
   assert (N.to_nat c1 = N.to_nat c2) by (apply ND; simpl List.length; lia).
@@ -783,7 +862,7 @@ Qed.
 Lemma nc_uniq : forall c1 c2, (c1 < M)%N -> (c2 < M)%N ->
   entry yrs c1 = entry yrs c2 -> entry yrs c1 <> 2011%N -> c1 = c2.
 Proof.
-  intros c1 c2 H1 H2 E Hne. pose proof (vi_newcomers _ _ _ _ _ _ Hv) as ND.
+  intros c1 c2 H1 H2 E Hne. pose proof (newcomer_years) as ND.
   unfold entry in E, Hne. unfold len in H1, H2.
   assert (N.to_nat c1 = N.to_nat c2); [|lia].
   eapply nodup_filter_nth; [exact ND | lia | lia | exact E |].
@@ -794,7 +873,7 @@ Lemma year_ex : forall Z, (2011 <= Z <= 2010 + n)%N ->
   exists c, (c < M)%N /\ entry yrs c = Z.
 Proof.
   intros Z HZ. destruct (N.eq_dec Z 2011) as [->|HZ2].
-  - pose proof (vi_pool _ _ _ _ _ _ Hv) as Hp. pose proof (vi_k _ _ _ _ _ _ Hv).
+  - pose proof (initial_pool_size k n y p others Hv) as Hp. pose proof (vi_k _ _ _ _ _ Hv).
     destruct (filter (N.eqb 2011) yrs) as [|x l] eqn:Ef; [unfold len in Hp; simpl in Hp; lia|].
     assert (Hx : In x (filter (N.eqb 2011) yrs)) by (rewrite Ef; left; reflexivity).
     rewrite filter_In, N.eqb_eq in Hx. destruct Hx as [Hx <-].
@@ -804,8 +883,8 @@ Proof.
     { pose proof (filter_len_split (N.eqb 2011) yrs) as Hs.
       replace (filter (fun x => negb (N.eqb 2011 x)) yrs) with Lf in Hs
         by (apply filter_ext; intro a; rewrite N.eqb_sym; reflexivity).
-      pose proof (vi_pool _ _ _ _ _ _ Hv) as Hp. pose proof M_val as HM.
-      pose proof (vi_n _ _ _ _ _ _ Hv). pose proof (vi_k _ _ _ _ _ _ Hv).
+      pose proof (initial_pool_size k n y p others Hv) as Hp. pose proof M_val as HM.
+      pose proof (vi_n _ _ _ _ _ Hv). pose proof (vi_k _ _ _ _ _ Hv).
       unfold len in Hp, HM. lia. }
     set (R := map (fun j => (2012 + N.of_nat j)%N) (seq 0 (N.to_nat n - 1))).
     assert (HR : List.length R = (N.to_nat n - 1)%nat)
@@ -815,7 +894,7 @@ Proof.
       destruct Hx as [Hx Hx2]. destruct (in_entry _ _ Hx) as [c [Hc Ec]].
       pose proof (yr_range c Hc). unfold R. rewrite in_map_iff.
       exists (N.to_nat (x - 2012)). rewrite in_seq. lia. }
-    pose proof (@NoDup_length_incl _ Lf R (vi_newcomers _ _ _ _ _ _ Hv) ltac:(lia) Inc)
+    pose proof (@NoDup_length_incl _ Lf R (newcomer_years) ltac:(lia) Inc)
       as Inc2.
     assert (HZR : In Z R) by (unfold R; rewrite in_map_iff;
       exists (N.to_nat (Z - 2012)); rewrite in_seq; lia).
@@ -839,10 +918,10 @@ Proof.
 Qed.
 
 Lemma contender_W : forall w d c,
-  contender yrs w (2011 + N.of_nat d) c <->
+  column_contender yrs w (2011 + N.of_nat d) c <->
   (c < M)%N /\ (entry yrs c <= 2011 + N.of_nat d)%N /\ ~ In c (map w (yrsl d)).
 Proof.
-  intros w d c. unfold contender. split.
+  intros w d c. unfold column_contender. split.
   - intros [H1 [H2 H3]]. split; [exact H1|]. split; [exact H2|].
     intros Hin. rewrite in_map_iff in Hin. destruct Hin as [Y' [E HY']].
     rewrite in_yrsl in HY'. exact (H3 Y' HY' E).
@@ -852,7 +931,7 @@ Proof.
 Qed.
 
 Lemma some_contender : forall w d, (2011 + N.of_nat d <= 2010 + n)%N ->
-  exists c, contender yrs w (2011 + N.of_nat d) c.
+  exists c, column_contender yrs w (2011 + N.of_nat d) c.
 Proof.
   intros w d Hd.
   set (Y := (2011 + N.of_nat d)%N).
@@ -885,14 +964,14 @@ Proof.
 Qed.
 
 Lemma max_contender : forall w d, (2011 + N.of_nat d <= 2010 + n)%N ->
-  exists x, contender yrs w (2011 + N.of_nat d) x /\
-    forall c, contender yrs w (2011 + N.of_nat d) c -> (entry strs c <= entry strs x)%N.
+  exists x, column_contender yrs w (2011 + N.of_nat d) x /\
+    forall c, column_contender yrs w (2011 + N.of_nat d) c -> (entry strs c <= entry strs x)%N.
 Proof.
   intros w d Hd.
   set (W := map w (yrsl d)).
   set (C := filter (fun c => andb (entry yrs c <=? 2011 + N.of_nat d)%N
                              (negb (existsb (N.eqb c) W))) ms).
-  assert (Cin : forall c, In c C <-> contender yrs w (2011 + N.of_nat d) c).
+  assert (Cin : forall c, In c C <-> column_contender yrs w (2011 + N.of_nat d) c).
   { intros c. unfold C. rewrite filter_In, contender_W, in_ms, Bool.andb_true_iff,
       N.leb_le, Bool.negb_true_iff.
     assert (existsb (N.eqb c) W = false <-> ~ In c W).
@@ -912,15 +991,15 @@ Qed.
 
 Lemma contender_ext : forall w w' Y c,
   (forall Y', (2011 <= Y' < Y)%N -> w Y' = w' Y') ->
-  contender yrs w Y c <-> contender yrs w' Y c.
+  column_contender yrs w Y c <-> column_contender yrs w' Y c.
 Proof.
-  intros w w' Y c E. unfold contender. split; intros [A [B C]]; (split; [exact A|]);
+  intros w w' Y c E. unfold column_contender. split; intros [A [B C]]; (split; [exact A|]);
     (split; [exact B|]); intros Y' HY'; [rewrite <- E | rewrite E]; auto.
 Qed.
 
 Definition sched_at (w : N -> N) (Y : N) : Prop :=
-  contender yrs w Y (w Y) /\
-  forall c, contender yrs w Y c -> (entry strs c <= entry strs (w Y))%N.
+  column_contender yrs w Y (w Y) /\
+  forall c, column_contender yrs w Y c -> (entry strs c <= entry strs (w Y))%N.
 
 Lemma sched_upto : forall d, (N.of_nat d <= n)%N ->
   exists w, forall Y, (2011 <= Y < 2011 + N.of_nat d)%N -> sched_at w Y.
@@ -942,24 +1021,24 @@ Proof.
     unfold sched_at.
     destruct (N.eq_dec Y (2011 + N.of_nat d)) as [->|HY'].
     + rewrite Ex.
-      assert (CE : forall c, contender yrs w (2011 + N.of_nat d) c <->
-                             contender yrs w' (2011 + N.of_nat d) c)
+      assert (CE : forall c, column_contender yrs w (2011 + N.of_nat d) c <->
+                             column_contender yrs w' (2011 + N.of_nat d) c)
         by (intros c; apply contender_ext; intros Y' HY'; apply (Ext Y' HY'); lia).
       split; [apply CE; exact Hx|]. intros c Hc. apply Hm. apply CE. exact Hc.
     + rewrite Eo by exact HY'.
       destruct (Hw Y ltac:(lia)) as [C1 M1].
-      assert (CE : forall c, contender yrs w Y c <-> contender yrs w' Y c)
+      assert (CE : forall c, column_contender yrs w Y c <-> column_contender yrs w' Y c)
         by (intros c; apply contender_ext; intros Y' HY2; apply (Ext Y' HY2); lia).
       split; [apply CE; exact C1|]. intros c Hc. apply M1. apply CE. exact Hc.
 Qed.
 
-Lemma sched_exists : exists w, schedule n yrs strs w.
+Lemma sched_exists : exists w, column_schedule n yrs strs w.
 Proof.
   destruct (sched_upto (N.to_nat n) ltac:(lia)) as [w Hw].
   exists w. intros Y HY. unfold data_year in HY. apply Hw. lia.
 Qed.
 
-Lemma sched_uniq : forall w w', schedule n yrs strs w -> schedule n yrs strs w' ->
+Lemma sched_uniq : forall w w', column_schedule n yrs strs w -> column_schedule n yrs strs w' ->
   forall Y, data_year n Y -> w Y = w' Y.
 Proof.
   intros w w' Hw Hw'.
@@ -985,23 +1064,25 @@ Proof.
   pose proof (to_Z_bounded x). rewrite Z2N.id by lia. reflexivity.
 Qed.
 
-Lemma rget : forall (x : array@{Set} uint) (l : list N), repr x l ->
-  forall i : int, (φ i) < Z.of_nat (List.length l) ->
-  (φ (PArray.get@{Set} x i)) = Z.of_N (nth (Z.to_nat (φ i)) l 0%N).
+Lemma moose_field (xt : moose_array) (rows : list (N * N))
+    (f : uint * uint -> uint) (g : N * N -> N) :
+  repr xt rows -> (forall x r, repr x r -> repr (f x) (g r)) ->
+  forall k : int, (φ k < Z.of_nat (List.length (map g rows)))%Z ->
+  φ (f xt.[k]) = Z.of_N (nth (Z.to_nat (φ k)) (map g rows) 0%N).
 Proof.
-  intros x l [Hl Hc] i Hi.
-  destruct (Hc (Z.to_nat (φ i)) ltac:(lia)) as (m & Hm & Hr).
-  cbv [repr repr_uint] in Hr.
-  rewrite Z2Nat.id in Hr by (pose proof (to_Z_bounded i); lia).
-  rewrite of_to_Z in Hr.
-  assert (Hn : nth (Z.to_nat (φ i)) l 0%N = m) by (apply nth_error_nth; exact Hm).
-  rewrite Hn. rewrite <- Hr.
-  pose proof (to_Z_bounded (x.[i])). rewrite Z2N.id by lia. reflexivity.
+  intros [_ H] F i K. rewrite length_map in K.
+  pose proof (to_Z_bounded i) as B.
+  assert (I : (Z.to_nat (φ i) < List.length rows)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by exact (proj1 B); exact K).
+  destruct (H _ I) as (r & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by exact (proj1 B).
+  pose proof (eq_trans (nth_error_map g _ rows) (f_equal (option_map g) E)) as G.
+  rewrite (nth_error_nth _ _ 0%N G).
+  pose proof (F _ _ R) as V. unfold repr, repr_uint in V.
+  transitivity (Z.of_N (Z.to_N (φ (f xt.[i])))).
+  - symmetry. apply Z2N.id, to_Z_bounded.
+  - exact (f_equal Z.of_N V).
 Qed.
-
-Lemma rlen : forall (x : array@{Set} uint) (l : list N), repr x l ->
-  (φ (PArray.length@{Set} x)) = Z.of_nat (List.length l).
-Proof. intros x l [Hl _]. symmetry. exact Hl. Qed.
 
 Lemma entry_succ : forall (a : N) (l : list N) (z : Z), 0 <= z ->
   entry (a :: l) (Z.to_N z + 1) = nth (Z.to_nat z) l 0%N.
@@ -1010,9 +1091,11 @@ Proof.
   replace (N.to_nat (Z.to_N z + 1)) with (S (Z.to_nat z)) by lia. reflexivity.
 Qed.
 
-Variables (nx yx px : uint) (ysx psx : array uint).
+Variables (nx yx px : uint) (ysx : moose_array).
 Hypotheses (Rn : repr nx n) (Ry : repr yx y) (Rp : repr px p)
-  (Rys : repr ysx ys) (Rps : repr psx ps).
+  (Ly : φ (PArray.length ysx) = Z.of_nat (List.length ys))
+  (Rys : forall i : int, (φ i < Z.of_nat (List.length ys))%Z -> φ (fst ysx.[i]) = Z.of_N (nth (Z.to_nat (φ i)) ys 0%N))
+  (Rps : forall i : int, (φ i < Z.of_nat (List.length ps))%Z -> φ (snd ysx.[i]) = Z.of_N (nth (Z.to_nat (φ i)) ps 0%N)).
 
 Local Notation Sz c := (Z.of_N (entry (p :: ps) c)).
 Local Notation Ez c := (Z.of_N (entry (y :: ys) c)).
@@ -1020,8 +1103,8 @@ Local Notation Ez c := (Z.of_N (entry (y :: ys) c)).
 Lemma bounds : (1 <= n <= 100000)%N /\ (1 <= k <= 100000)%N /\
   M = (n + k - 1)%N /\ Z.of_nat (List.length ys) = Z.of_N (n + k - 2).
 Proof.
-  pose proof (vi_n _ _ _ _ _ _ Hv). pose proof (vi_k _ _ _ _ _ _ Hv).
-  pose proof (vi_ys_len _ _ _ _ _ _ Hv). pose proof M_val. unfold len in *.
+  pose proof (vi_n _ _ _ _ _ Hv). pose proof (vi_k _ _ _ _ _ Hv).
+  pose proof (other_year_count). pose proof M_val. unfold len in *.
   split; [lia|]. split; [lia|]. split; [lia|]. lia.
 Qed.
 
@@ -1089,11 +1172,11 @@ Qed.
 Lemma fill_inv : forall z (i : int) st (H : Acc (Zwf 0) (gap (PArray.length ysx) i)),
   gap (PArray.length ysx) i = z -> (φ i) <= (φ (PArray.length ysx)) ->
   FillInv (Z.to_N (φ i) + 1) st ->
-  FillInv M (fill ysx psx (PArray.length ysx) i st H).
+  FillInv M (fill ysx (PArray.length ysx) i st H).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i st H Hz Hi Hinv. rewrite fill_eq.
-  pose proof (rlen _ _ Rys) as Ly. pose proof (rlen _ _ Rps) as Lp.
+
   pose proof len_ys_ps as Lyp.
   destruct bounds as (Bn & Bk & BM & Bys).
   pose proof (to_Z_bounded i) as Bi.
@@ -1104,8 +1187,8 @@ Proof.
     replace (Z.to_N (φ (i + 1)) + 1)%N with ((Z.to_N (φ i) + 1) + 1)%N by lia.
     pose proof M_len as HML.
     apply step_inv; [exact Hinv | lia | |].
-    + rewrite entry_succ by lia. apply rget; [exact Rys | lia].
-    + rewrite entry_succ by lia. apply rget; [exact Rps | lia].
+    + rewrite entry_succ by lia. apply Rys; lia.
+    + rewrite entry_succ by lia. apply Rps; lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hge.
     pose proof M_len as HML.
     replace M with (Z.to_N (φ i) + 1)%N; [exact Hinv|]. lia.
@@ -1115,11 +1198,11 @@ Definition SimInv (w : N -> N) (d : int) (h : array int) (s : int) (t : array in
   (φ (PArray.length h)) = Z.of_N M /\ (φ (PArray.length t)) = Z.of_N n /\
   hp (rd h) (φ s) /\ (φ s) <= Z.of_N M /\ NoDup (cnt (rd h) (φ s)) /\
   (forall v, In v (cnt (rd h) (φ s)) <->
-     exists c, contender yrs w (2011 + Z.to_N (φ d)) c /\ Sz c = v) /\
+     exists c, column_contender yrs w (2011 + Z.to_N (φ d)) c /\ Sz c = v) /\
   (forall Y', (2011 <= Y' < 2011 + Z.to_N (φ d))%N -> w Y' <> 0%N) /\
   (forall c, (c < M)%N -> entry yrs c <> 2011%N -> rd t (Ez c - 2011) = Sz c).
 
-Lemma sim_inv : forall w, schedule n yrs strs w ->
+Lemma sim_inv : forall w, column_schedule n yrs strs w ->
   forall z (d : int) h s t (H : Acc (Zwf 0) (gap nx d)),
   gap nx d = z -> (φ d) < (φ nx) -> SimInv w d h s t ->
   exists o, repr (sim t h nx px s d H : option uint) o /\
@@ -1245,12 +1328,12 @@ Proof.
 Qed.
 
 Lemma impl_correct : forall kx : uint,
-  exists o, repr (knigs_impl kx nx yx px ysx psx) o /\ knigsoftheforest_spec k n y p ys ps o.
+  exists o, repr (knigs_impl kx nx yx px ysx) o /\ knigs_columns_spec k n y p ys ps o.
 Proof.
   intros kx.
   destruct sched_exists as [w Hw].
   destruct bounds as (Bn & Bk & BM & Bys).
-  pose proof (rlen _ _ Rys) as Ly. pose proof (uint_val _ _ Rn) as En.
+   pose proof (uint_val _ _ Rn) as En.
   pose proof (uint_val _ _ Ry) as Ey. pose proof (uint_val _ _ Rp) as Ep.
   unfold knigs_impl. cbv zeta.
   set (m := PArray.length ysx) in *.
@@ -1270,7 +1353,7 @@ Proof.
   assert (F2 := fill_inv _ 0 _ (Zwf_well_founded 0 (gap m 0)) eq_refl
                   ltac:(change (φ 0) with 0; pose proof (to_Z_bounded m); lia) F1).
   fold m in F2. revert F2.
-  destruct (fill ysx psx m 0 (step (PArray.make (m + 1) 0%uint63, 0%uint63, PArray.make nx 0%uint63) yx px)
+  destruct (fill ysx m 0 (step (PArray.make (m + 1) 0%uint63, 0%uint63, PArray.make nx 0%uint63) yx px)
               (Zwf_well_founded 0 (gap m 0))) as [[h s] t].
   intros F2. cbv beta iota zeta delta [FillInv] in F2. destruct F2 as (Lh & Lt & Hh & Hs & ND & Mem & Tb).
   assert (SI : SimInv w 0 h s t).
@@ -1297,21 +1380,37 @@ End Problem.
 (* ------------------------------------------------------------------ *)
 
 Definition knigsoftheforest :
-  uint -> uint -> uint -> uint -> array uint -> array uint -> option uint := knigs_impl.
+  uint -> uint -> uint -> uint -> moose_array -> option uint := knigs_impl.
 Elpi complexity knigsoftheforest.
 
-Lemma knigsoftheforest_correct :
-  forall (k n y p : N) (ys ps : list N)
-         (kx nx yx px : uint) (ysx psx : array uint),
-  valid_input k n y p ys ps ->
-  repr kx k -> repr nx n -> repr yx y -> repr px p ->
-  repr ysx ys -> repr psx ps ->
-  exists o : option N,
-    repr (knigsoftheforest kx nx yx px ysx psx) o /\
-    knigsoftheforest_spec k n y p ys ps o.
+Lemma schedule_fields n herd w : schedule n herd w <-> column_schedule n (map fst herd) (map snd herd) w.
 Proof.
-  intros k n y p ys ps kx nx yx px ysx psx Hv _ Rn Ry Rp Rys Rps.
-  exact (impl_correct k n y p ys ps Hv nx yx px ysx psx Rn Ry Rp Rys Rps kx).
+  unfold schedule, column_schedule, contender, column_contender, entry, len. cbv zeta.
+  setoid_rewrite length_map.
+  assert (F : forall i, nth i (map fst herd) 0%N = fst (nth i herd (0,0)%N)).
+  { intro i. exact (map_nth fst herd (0,0)%N i). }
+  assert (S : forall i, nth i (map snd herd) 0%N = snd (nth i herd (0,0)%N)).
+  { intro i. exact (map_nth snd herd (0,0)%N i). }
+  setoid_rewrite F. setoid_rewrite S.
+  reflexivity.
+Qed.
+
+Lemma knigsoftheforest_correct :
+  forall (k n y p : N) (rows : list (N * N)) (kx nx yx px : uint) (ysx : array (uint * uint)),
+  valid_input k n y p rows ->
+  repr kx k -> repr nx n -> repr yx y -> repr px p -> repr ysx rows ->
+  exists o : option N, repr (knigsoftheforest kx nx yx px ysx) o /\ knigsoftheforest_spec k n y p rows o.
+Proof.
+  intros k n y p rows kx nx yx px ysx Hv _ Rn Ry Rp Hr.
+  unfold knigsoftheforest_spec.
+  setoid_rewrite schedule_fields.
+  set (ys := map fst rows) in *. set (ps := map snd rows) in *.
+  assert (Ly : φ (PArray.length ysx) = Z.of_nat (List.length ys))
+    by (unfold ys; rewrite length_map; symmetry; exact (proj1 Hr)).
+  pose proof (moose_field ysx rows fst fst Hr (fun _ _ R => proj1 R)) as Rys.
+  pose proof (moose_field ysx rows snd snd Hr (fun _ _ R => proj2 R)) as Rps.
+  fold ys in Rys. fold ps in Rps.
+  exact (impl_correct k n y p rows Hv nx yx px ysx Rn Ry Rp Ly Rys Rps kx).
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -1328,7 +1427,7 @@ Qed.
      200 log2 (s - 1) + 40; step: 100 log2 (s + 1) + 80;
    - fill from i: (m - i) (100 log2 K + 300) + 20, under the invariant
      s + (moose of year 2011 among ys.[i..m-1]) <= K ([pool_left]), which
-     also gives s <= K at the end ([fill_s]); K = k by [vi_pool];
+     also gives s <= K at the end ([fill_s]); K = k by [column_vi_pool];
    - sim from d with heap size 1 <= s <= K (s does not change):
      (n - d) (300 log2 K + 300) + 20;
    - knigsoftheforest_time: c1 = 1000, c2 = 1000. *)
@@ -1530,10 +1629,10 @@ Proof.
 Qed.
 
 (* The number of moose of year 2011 among ys.[i], ..., ys.[i + c - 1]. *)
-Fixpoint pool_left (ys : array int) (i : int) (c : nat) : nat :=
+Fixpoint pool_left (ys : moose_array) (i : int) (c : nat) : nat :=
   match c with
   | O => O
-  | S c' => ((if (ys.[i] =? 2011)%uint63 then 1 else 0) + pool_left ys (i + 1) c')%nat
+  | S c' => ((if (fst ys.[i] =? 2011)%uint63 then 1 else 0) + pool_left ys (i + 1) c')%nat
   end.
 
 Lemma step_s (st : array int * int * array int) (yr sv : int) :
@@ -1565,18 +1664,18 @@ Ltac gen_step := repeat match goal with |- context [@cost ?T ?X] =>
     have Hc := (step_time a aC b bC c cC : (@cost T X <= _)%nat);
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
-Lemma fill_time ys yC ps pC m mC i iC st stC H HC (K : Z) :
+Lemma fill_time ys yC m mC i iC st stC H HC (K : Z) :
   (1 <= K <= 4194302)%Z ->
   (φ (snd (fst st)) + Z.of_nat (pool_left ys i (Z.to_nat (gap m i))) <= K)%Z ->
-  (cost (ext (ext (ext (ext (ext (fill_cost stepsCM ys yC) ps pC) m mC) i iC) st stC) H HC)
+  (cost (ext (ext (ext (ext (fill_cost stepsCM ys yC) m mC) i iC) st stC) H HC)
      <= Z.to_nat (gap m i) * (Z.to_nat (Z.log2 K) * 100 + 300) + 20)%nat.
 Proof.
   intros HK. remember (Z.to_nat (Z.log2 K)) as LK eqn:ELK.
   unfold fill_cost. cbn.
-  match goal with |- context [@cost ?T (?G ys yC ps pC m mC i iC st stC H HC)] =>
+  match goal with |- context [@cost ?T (?G ys yC m mC i iC st stC H HC)] =>
     assert (HG : forall k i iC st stC H HC, (Z.to_nat (gap m i) <= k)%nat ->
        (φ (snd (fst st)) + Z.of_nat (pool_left ys i (Z.to_nat (gap m i))) <= K)%Z ->
-       (cost (G ys yC ps pC m mC i iC st stC H HC) <= k * (LK * 100 + 300) + 20)%nat) end.
+       (cost (G ys yC m mC i iC st stC H HC) <= k * (LK * 100 + 300) + 20)%nat) end.
   { induction k as [|k IH]; intros i' iC' st' stC' [g] HC' Hk Hinv;
       cost_simpl;
       pose proof (bdec_time (i' <? m) (bool_w (i' <? m))) as HB;
@@ -1588,23 +1687,29 @@ Proof.
       rewrite <- Hs in Hinv. cbn [pool_left] in Hinv.
       pose proof (to_Z_bounded (snd (fst st'))) as Bs.
       pose proof (log_s (φ (snd (fst st'))) K ltac:(lia) ltac:(lia)) as HL.
-      assert (Hinv' : (φ (snd (fst (step st' ys.[i'] ps.[i']))) +
+      assert (Hinv' : (φ (snd (fst (step st' (fst ys.[i']) (snd ys.[i'])))) +
           Z.of_nat (pool_left ys (i' + 1) (Z.to_nat (gap m (i' + 1)))) <= K)%Z).
-      { rewrite step_s; [lia|]. destruct (ys.[i'] =? 2011); lia. }
+      { rewrite step_s; [lia|]. destruct (fst ys.[i'] =? 2011); lia. }
       z0 step_cost. z1 step_cost. gen_step.
-      match goal with |- context [@cost ?T (?G' ys yC ps pC m mC (i' + 1)%uint63 ?w ?st2 ?stC2 ?b ?bC)] =>
-        have HI := (IH (i' + 1)%uint63 w st2 stC2 b bC Hk' Hinv' : (@cost T (G' ys yC ps pC m mC (i' + 1)%uint63 w st2 stC2 b bC) <= _)%nat);
-        revert HI; generalize (@cost T (G' ys yC ps pC m mC (i' + 1)%uint63 w st2 stC2 b bC)); intros r HI end.
-      rewrite <- ELK in HL. clear -HB Hstep HL HI. nia.
+      match goal with |- context [@cost ?T (?G' ys yC m mC (i' + 1)%uint63 ?w ?st2 ?stC2 ?b ?bC)] =>
+        have HI := (IH (i' + 1)%uint63 w st2 stC2 b bC Hk' Hinv' : (@cost T (G' ys yC m mC (i' + 1)%uint63 w st2 stC2 b bC) <= _)%nat);
+        revert HI; generalize (@cost T (G' ys yC m mC (i' + 1)%uint63 w st2 stC2 b bC)); intros r HI end.
+      rewrite <- ELK in HL. clear -HB Hstep HL HI.
+      set (rowC := array_elems yC i') in *. clearbody rowC.
+      set (row := @PArray.get (uint * uint) ys i') in *.
+      change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) row) in rowC.
+      clearbody row. destruct rowC.
+      cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+      nia.
     - lia. }
-  match goal with |- context [@cost ?T (?G ys yC ps pC m mC i iC st stC H HC)] =>
-    exact (HG _ i iC st stC H HC (le_n _) : _ -> (@cost T (G ys yC ps pC m mC i iC st stC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G ys yC m mC i iC st stC H HC)] =>
+    exact (HG _ i iC st stC H HC (le_n _) : _ -> (@cost T (G ys yC m mC i iC st stC H HC) <= _)%nat) end.
 Qed.
 
-Lemma fill_s ys ps m (K : Z) : (K <= 4194302)%Z ->
+Lemma fill_s ys m (K : Z) : (K <= 4194302)%Z ->
   forall k i st H, (Z.to_nat (gap m i) <= k)%nat ->
   (φ (snd (fst st)) + Z.of_nat (pool_left ys i (Z.to_nat (gap m i))) <= K)%Z ->
-  (φ (snd (fst (fill ys ps m i st H))) <= K)%Z.
+  (φ (snd (fst (fill ys m i st H))) <= K)%Z.
 Proof.
   intros HK k. induction k as [|k IH]; intros i st H Hk Hinv; rewrite fill_eq;
     destruct (bdec (i <? m)) as [Hi|Hi].
@@ -1613,7 +1718,7 @@ Proof.
   - pose proof (gap_step m i Hi) as Hs. apply IH; [lia|].
     rewrite <- Hs in Hinv. cbn [pool_left] in Hinv.
     pose proof (to_Z_bounded (snd (fst st))) as Bs.
-    rewrite step_s; [lia|]. destruct (ys.[i] =? 2011); lia.
+    rewrite step_s; [lia|]. destruct (fst ys.[i] =? 2011); lia.
   - lia.
 Qed.
 
@@ -1676,22 +1781,25 @@ Proof.
   apply IH. lia.
 Qed.
 
-Lemma pool_left_list (x : array uint) (l : list N) : repr x l ->
+Lemma pool_left_list (x : moose_array) (l : list N) :
+  φ (PArray.length x) = Z.of_nat (List.length l) ->
+  (forall i : int, (φ i < Z.of_nat (List.length l))%Z ->
+    φ (fst x.[i]) = Z.of_N (nth (Z.to_nat (φ i)) l 0%N)) ->
   forall c i, (φ i + Z.of_nat c <= Z.of_nat (List.length l))%Z ->
   pool_left x i c = List.length (filter (N.eqb 2011) (firstn c (skipn (Z.to_nat (φ i)) l))).
 Proof.
-  intros R c. induction c as [|c IH]; intros i Hi; [reflexivity|].
+  intros L R c. induction c as [|c IH]; intros i Hi; [reflexivity|].
   cbn [pool_left]. pose proof (to_Z_bounded i) as Bi.
   rewrite (skipn_cons_nth l (Z.to_nat (φ i))); [lia|].
   cbn [firstn filter].
-  assert (Hg := rget x l R i ltac:(lia)).
-  assert (Hi1 : φ (i + 1) = (φ i + 1)%Z) by (pose proof (rlen x l R); pose proof (to_Z_bounded (PArray.length x)); sia).
+  assert (Hg := R i ltac:(lia)).
+  assert (Hi1 : φ (i + 1) = (φ i + 1)%Z) by (pose proof (to_Z_bounded (PArray.length x)); sia).
   rewrite IH; [lia|]. rewrite Hi1.
   replace (Z.to_nat (φ i + 1)) with (S (Z.to_nat (φ i))) by lia.
-  assert (Eb : (x.[i] =? 2011)%uint63 = N.eqb 2011 (nth (Z.to_nat (φ i)) l 0%N)).
-  { destruct (x.[i] =? 2011)%uint63 eqn:E1; symmetry.
+  assert (Eb : (fst x.[i] =? 2011)%uint63 = N.eqb 2011 (nth (Z.to_nat (φ i)) l 0%N)).
+  { destruct (fst x.[i] =? 2011)%uint63 eqn:E1; symmetry.
     - rewrite eqb_spec in E1. apply N.eqb_eq. 
-      assert (φ (x.[i]) = 2011)%Z by (rewrite E1; reflexivity). lia.
+      assert (φ (fst x.[i]) = 2011)%Z by (rewrite E1; reflexivity). lia.
     - apply N.eqb_neq. intros E2. rewrite <- Bool.not_true_iff_false, eqb_spec in E1. apply E1.
       apply to_Z_inj. change (φ 2011) with 2011%Z. lia. }
   rewrite Eb. destruct (N.eqb 2011 _); cbn [List.length]; lia.
@@ -1717,37 +1825,35 @@ Ltac make_simpl :=
   end.
 
 Ltac gen_fill K HK HI := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with ext (ext (ext (ext (ext (fill_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
+  lazymatch X with ext (ext (ext (ext (fill_cost stepsCM ?a ?aC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
     let Hc := fresh "Hfill" in
-    have Hc := (fill_time a aC b bC c cC d dC e eC f fC K HK HI : (@cost T X <= _)%nat);
+    have Hc := (fill_time a aC c cC d dC e eC f fC K HK HI : (@cost T X <= _)%nat);
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 
 Theorem knigsoftheforest_time : exists c1 c2 : nat,
-  forall (pool_size year_count karl_year karl_strength : N)
-  (other_years other_strengths : list N)
-  (pool_size_int year_count_int karl_year_int
-  karl_strength_int : uint)
-  (other_years_arr other_strengths_arr : array uint),
-  valid_input pool_size year_count karl_year karl_strength
-  other_years
-  other_strengths ->
-  repr pool_size_int pool_size ->
-  repr year_count_int year_count ->
-  repr karl_year_int karl_year ->
-  repr karl_strength_int karl_strength ->
-  repr other_years_arr other_years ->
-  repr other_strengths_arr other_strengths ->
-  (cost6 knigsoftheforest_cost pool_size_int year_count_int karl_year_int karl_strength_int other_years_arr other_strengths_arr <= c1 * ((size other_years_arr + size pool_size_int + size year_count_int + 1) * (Nat.log2 (size pool_size_int) + 1)) + c2)%nat.
+  forall (k n y p : N) (rows : list (N * N)) (kx nx yx px : uint) (ysx : array (uint * uint)),
+  valid_input k n y p rows ->
+  repr kx k -> repr nx n -> repr yx y -> repr px p -> repr ysx rows ->
+  knigsoftheforest_time_spec c1 c2 (size ysx) (size kx) (size nx)
+    (cost5 knigsoftheforest_cost kx nx yx px ysx).
 Proof.
   exists 1000%nat, 1000%nat.
-  intros k n y p ys ps kx nx yx px ysx psx Hv Rk Rn Ry Rp Rys Rps.
+  intros k n y p rows kx nx yx px ysx Hv Rk Rn Ry Rp Hr.
+  unfold knigsoftheforest_time_spec.
+  set (ys := map fst rows) in *. set (ps := map snd rows) in *.
+  assert (Ly : φ (PArray.length ysx) = Z.of_nat (List.length ys))
+    by (unfold ys; rewrite length_map; symmetry; exact (proj1 Hr)).
+  pose proof (moose_field ysx rows fst fst Hr (fun _ _ R => proj1 R)) as Rys.
+  pose proof (moose_field ysx rows snd snd Hr (fun _ _ R => proj2 R)) as Rps.
+  fold ys in Rys. fold ps in Rps.
   pose proof (uint_val _ _ Rk) as Ek. pose proof (uint_val _ _ Rn) as En.
-  pose proof (uint_val _ _ Ry) as Ey. pose proof (rlen _ _ Rys) as Ly.
-  pose proof (vi_k _ _ _ _ _ _ Hv) as Bk. pose proof (vi_n _ _ _ _ _ _ Hv) as Bn.
-  pose proof (vi_pool _ _ _ _ _ _ Hv) as Pool.
+  pose proof (uint_val _ _ Ry) as Ey.
+  pose proof (vi_k _ _ _ _ _ Hv) as Bk. pose proof (vi_n _ _ _ _ _ Hv) as Bn.
+  pose proof (initial_pool_size k n y p rows Hv) as Pool.
+  fold ys in Pool.
   assert (Hpool : ((if (yx =? 2011)%uint63 then 1 else 0) +
      Z.of_nat (pool_left ysx 0 (Z.to_nat (gap (PArray.length ysx) 0))) = φ kx)%Z).
-  { rewrite (pool_left_list ysx ys Rys); [unfold gap; change (φ 0) with 0%Z; lia|].
+  { rewrite (pool_left_list ysx ys Ly Rys); [unfold gap; change (φ 0) with 0%Z; lia|].
     unfold gap. change (φ 0) with 0%Z. rewrite Z.sub_0_r Ly Nat2Z.id. cbn [Z.to_nat skipn].
     rewrite firstn_all. unfold len in Pool. cbn [filter List.length] in Pool.
     assert (Eb : (yx =? 2011)%uint63 = N.eqb 2011 y).
@@ -1759,17 +1865,17 @@ Proof.
     rewrite Eb. destruct (N.eqb 2011 y); cbn [List.length] in Pool; lia. }
   assert (HK : (1 <= φ kx <= 4194302)%Z) by lia.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
-  unfold cost6, knigsoftheforest_cost, knigs_impl_cost. cost_simpl.
+  unfold cost5, knigsoftheforest_cost, knigs_impl_cost. cost_simpl.
   make_simpl. z0 step_cost. z1 step_cost. gen_step.
-  z0 fill_cost. z1 fill_cost. z2 fill_cost. z3 fill_cost. z4 fill_cost.
+  z0 fill_cost. z1 fill_cost. z2 fill_cost. z3 fill_cost.
   cbn [fst snd] in Hstep. change (φ 0) with 0%Z in Hstep.
-  match goal with |- context [ext (ext (ext (ext (ext (fill_cost stepsCM _ _) _ _) _ _) _ _) ?st _) _ _] =>
+  match goal with |- context [ext (ext (ext (ext (fill_cost stepsCM _ _) _ _) _ _) ?st _) _ _] =>
     assert (HI : (φ (snd (fst st)) + Z.of_nat (pool_left ysx 0 (Z.to_nat (gap (PArray.length ysx) 0))) <= φ kx)%Z)
       by (destruct (yx =? 2011)%uint63; cbn [fst snd]; change (φ 0) with 0%Z in *; change (φ 1) with 1%Z; lia) end.
   gen_fill (φ kx) HK HI.
-  match goal with |- context [fill ?a ?b ?c ?d ?e ?f] =>
-    pose proof (fill_s a b c (φ kx) ltac:(lia) _ d e f (le_n _) HI) as Hs;
-    revert Hs; cost_destruct_witness (fill a b c d e f) as [pr prC t tC] eqn:EF end.
+  match goal with |- context [fill ?a ?c ?d ?e ?f] =>
+    pose proof (fill_s a c (φ kx) ltac:(lia) _ d e f (le_n _) HI) as Hs;
+    revert Hs; cost_destruct_witness (fill a c d e f) as [pr prC t tC] eqn:EF end.
   destruct prC as [h hC s sC]. intros Hs. cbn [fst snd] in Hs.
   cost_simpl.
   z0 sim_cost. z1 sim_cost. z2 sim_cost. z3 sim_cost. z4 sim_cost. z5 sim_cost.

@@ -61,34 +61,56 @@ pub fn loop_<St: Clone + 'static>(hi: Int63, f: Rc<dyn Fn(Int63, St) -> St>, i: 
   wloop_1::<St>(hi, f, i, s)
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Communicationssatellite.communicationssatellite_implem.dsq
 // Variant: uncurried
-pub fn dsq(x: Array<Int63>, y: Array<Int63>, i: Int63, j: Int63) -> Int63 {
-  let tmp = x.get_cloned(i);
-  let tmp_1 = x.get_cloned(j);
+pub fn dsq(x: Array<((Int63, Int63), Int63)>, i: Int63, j: Int63) -> Int63 {
+  let x_ref = &x;
+  let tmp = x_ref.get_cloned(i);
+  let a_1 = fst::<(Int63, Int63), Int63>(tmp);
+  let x_ref_1 = &x;
+  let tmp_1 = x_ref_1.get_cloned(j);
   std::mem::drop(x);
-  let dx = tmp - tmp_1;
-  let tmp_2 = y.get_cloned(i);
-  let tmp_3 = y.get_cloned(j);
-  std::mem::drop(y);
-  let dy = tmp_2 - tmp_3;
+  let b_1 = fst::<(Int63, Int63), Int63>(tmp_1);
+  let a_clone = Clone::clone(&a_1);
+  let tmp_2 = fst::<Int63, Int63>(a_clone);
+  let b_clone = Clone::clone(&b_1);
+  let dx = tmp_2 - fst::<Int63, Int63>(b_clone);
+  let dy = snd::<Int63, Int63>(a_1) - snd::<Int63, Int63>(b_1);
   dx * dx + dy * dy
 }
 
 // Rocq: Communicationssatellite.communicationssatellite_implem.wt
 // Variant: uncurried
-pub fn wt(x: Array<Int63>, y: Array<Int63>, r: Array<Int63>, i: Int63, j: Int63) -> f64 {
-  let tmp = rocq_float64::sqrt(rocq_float64::of_uint63(dsq(x, y, i, j)));
-  let tmp_1 = r.get_cloned(i);
-  let tmp_2 = r.get_cloned(j);
-  std::mem::drop(r);
-  rocq_float64::sub(tmp, rocq_float64::of_uint63(tmp_1 + tmp_2))
+pub fn wt(x: Array<((Int63, Int63), Int63)>, i: Int63, j: Int63) -> f64 {
+  let x_clone = Clone::clone(&x);
+  let tmp = rocq_float64::sqrt(rocq_float64::of_uint63(dsq(x_clone, i, j)));
+  let x_ref = &x;
+  let tmp_1 = x_ref.get_cloned(i);
+  let tmp_2 = snd::<(Int63, Int63), Int63>(tmp_1);
+  let x_ref_1 = &x;
+  let tmp_3 = x_ref_1.get_cloned(j);
+  std::mem::drop(x);
+  rocq_float64::sub(tmp, rocq_float64::of_uint63(tmp_2 + snd::<(Int63, Int63), Int63>(tmp_3)))
 }
 
 // Rocq: Communicationssatellite.communicationssatellite_implem.init_step
 // Variant: uncurried
-pub fn init_step(x: Array<Int63>, y: Array<Int63>, r: Array<Int63>, v: Int63, key: Array<f64>) -> Array<f64> {
-  let tmp = wt(x, y, r, int63!(0), v);
+pub fn init_step(x: Array<((Int63, Int63), Int63)>, v: Int63, key: Array<f64>) -> Array<f64> {
+  let tmp = wt(x, int63!(0), v);
   key.set(v, tmp)
 }
 
@@ -126,16 +148,14 @@ pub fn amin_step(n: Int63, inT: &Array<bool>, key: &Array<f64>, v: Int63, st: (I
 
 // Rocq: Communicationssatellite.communicationssatellite_implem.upd_step
 // Variant: uncurried
-pub fn upd_step(x: Array<Int63>, y: Array<Int63>, r: Array<Int63>, inT: Array<bool>, b_1: Int63, v: Int63, key: Array<f64>) -> Array<f64> {
+pub fn upd_step(x: Array<((Int63, Int63), Int63)>, inT: Array<bool>, b_1: Int63, v: Int63, key: Array<f64>) -> Array<f64> {
   let tmp = inT.get_cloned(v);
   if tmp {
     std::mem::drop(x);
-    std::mem::drop(y);
-    std::mem::drop(r);
     std::mem::drop(inT);
     key
   } else {
-    let wv = wt(x, y, r, b_1, v);
+    let wv = wt(x, b_1, v);
     let tmp_1 = key.get_cloned(v);
     if rocq_float64::ltb(wv, tmp_1) {
       std::mem::drop(inT);
@@ -149,50 +169,46 @@ pub fn upd_step(x: Array<Int63>, y: Array<Int63>, r: Array<Int63>, inT: Array<bo
 
 // Rocq: Communicationssatellite.communicationssatellite_implem.prim_step
 // Variant: borrowed, uncurried
-pub fn prim_step(x: &Array<Int63>, y: &Array<Int63>, r: &Array<Int63>, n: Int63, _k: Int63, st: ((Array<bool>, Array<f64>), f64)) -> ((Array<bool>, Array<f64>), f64) {
+pub fn prim_step(x: &Array<((Int63, Int63), Int63)>, n: Int63, _k: Int63, st: ((Array<bool>, Array<f64>), f64)) -> ((Array<bool>, Array<f64>), f64) {
   let n_1 = n;
   let st_1 = st;
   match st_1 {
-    (v9, v11) => {
-      match v9 {
-        (v14, v16) => {
-          let key = &v14;
-          let inT = &v16;
+    (v7, v9) => {
+      match v7 {
+        (v12, v14) => {
+          let key = &v12;
+          let inT = &v14;
           let key_clone = Clone::clone(key);
           let inT_clone = Clone::clone(inT);
           let callback: Rc<dyn Fn(Int63, (Int63, f64)) -> (Int63, f64)> = Rc::new({
-            let __anf_capture_28 = n_1;
-            move |v34: Int63, v35: (Int63, f64)| -> (Int63, f64) {
-              let n = &__anf_capture_28;
+            let __anf_capture_26 = n_1;
+            move |v32: Int63, v33: (Int63, f64)| -> (Int63, f64) {
+              let n = &__anf_capture_26;
               let key = &key_clone;
               let inT = &inT_clone;
-              let tmp = amin_step(Clone::clone(n), key, inT, v34, v35);
+              let tmp = amin_step(Clone::clone(n), key, inT, v32, v33);
               tmp
             }
           });
-          let tmp_1 = (n_1, __rocq_global_353);
+          let tmp_1 = (n_1, __rocq_global_358);
           let tmp_2 = loop_::<(Int63, f64)>(n_1, callback, int63!(0), tmp_1);
           match tmp_2 {
-            (v69, _v71) => {
-              let tmp_3 = inT.get_cloned(v69);
-              let tot = rocq_float64::add(v11, tmp_3);
-              let inT_1 = v14.set(v69, true);
+            (v67, _v69) => {
+              let tmp_3 = inT.get_cloned(v67);
+              let tot = rocq_float64::add(v9, tmp_3);
+              let inT_1 = v12.set(v67, true);
               let x_clone = Clone::clone(x);
-              let y_clone = Clone::clone(y);
-              let r_clone = Clone::clone(r);
               let inT_clone_1 = Clone::clone(&inT_1);
               let callback_1: Rc<dyn Fn(Int63, Array<f64>) -> Array<f64>> = Rc::new({
-                let __anf_capture_115 = v69;
-                move |v117: Int63, v118: Array<f64>| -> Array<f64> {
+                let __anf_capture_103 = v67;
+                move |v105: Int63, v106: Array<f64>| -> Array<f64> {
                   let tmp_4 = Clone::clone(&x_clone);
-                  let tmp_5 = Clone::clone(&y_clone);
-                  let tmp_6 = Clone::clone(&r_clone);
-                  let tmp_7 = Clone::clone(&inT_clone_1);
-                  let tmp_8 = Clone::clone(&__anf_capture_115);
-                  upd_step(tmp_4, tmp_5, tmp_6, tmp_7, tmp_8, v117, v118)
+                  let tmp_5 = Clone::clone(&inT_clone_1);
+                  let tmp_6 = Clone::clone(&__anf_capture_103);
+                  upd_step(tmp_4, tmp_5, tmp_6, v105, v106)
                 }
               });
-              let key_1 = loop_::<Array<f64>>(n_1, callback_1, int63!(0), v16);
+              let key_1 = loop_::<Array<f64>>(n_1, callback_1, int63!(0), v14);
               ((inT_1, key_1), tot)
             },
           }
@@ -203,47 +219,38 @@ pub fn prim_step(x: &Array<Int63>, y: &Array<Int63>, r: &Array<Int63>, n: Int63,
 }
 
 // Rocq: Communicationssatellite.communicationssatellite_implem.comsat
-// Variant: uncurried
-pub fn comsat(x: Array<Int63>, y: Array<Int63>, r: Array<Int63>) -> f64 {
+pub fn comsat(x: Array<((Int63, Int63), Int63)>) -> f64 {
   let n = x.length();
   let inT = Array::<bool>::make(n, false).set(int63!(0), true);
   let x_clone = Clone::clone(&x);
-  let y_clone = Clone::clone(&y);
-  let r_clone = Clone::clone(&r);
   let callback: Rc<dyn Fn(Int63, Array<f64>) -> Array<f64>> = Rc::new({
-    move |v40: Int63, v41: Array<f64>| -> Array<f64> {
+    move |v28: Int63, v29: Array<f64>| -> Array<f64> {
       let tmp = Clone::clone(&x_clone);
-      let tmp_1 = Clone::clone(&y_clone);
-      let tmp_2 = Clone::clone(&r_clone);
-      init_step(tmp, tmp_1, tmp_2, v40, v41)
+      init_step(tmp, v28, v29)
     }
   });
-  let tmp_3 = Array::<f64>::make(n, __rocq_global_353);
-  let key = loop_::<Array<f64>>(n, callback, int63!(0), tmp_3);
+  let tmp_1 = Array::<f64>::make(n, __rocq_global_358);
+  let key = loop_::<Array<f64>>(n, callback, int63!(0), tmp_1);
   let callback_1: Rc<dyn Fn(Int63, ((Array<bool>, Array<f64>), f64)) -> ((Array<bool>, Array<f64>), f64)> = Rc::new({
-    let __anf_capture_85 = x;
-    let __anf_capture_87 = y;
-    let __anf_capture_89 = r;
-    let __anf_capture_91 = n;
-    move |v93: Int63, v94: ((Array<bool>, Array<f64>), f64)| -> ((Array<bool>, Array<f64>), f64) {
-      let x = &__anf_capture_85;
-      let y = &__anf_capture_87;
-      let r = &__anf_capture_89;
-      let tmp_4 = prim_step(x, y, r, Clone::clone(&__anf_capture_91), v93, v94);
-      tmp_4
+    let __anf_capture_65 = x;
+    let __anf_capture_67 = n;
+    move |v69: Int63, v70: ((Array<bool>, Array<f64>), f64)| -> ((Array<bool>, Array<f64>), f64) {
+      let x = &__anf_capture_65;
+      let tmp_2 = prim_step(x, Clone::clone(&__anf_capture_67), v69, v70);
+      tmp_2
     }
   });
-  let tmp_5 = loop_::<((Array<bool>, Array<f64>), f64)>(n, callback_1, int63!(1), ((inT, key), __rocq_global_353));
-  match tmp_5 {
-    (v135, v137) => {
-      match v135 {
-        (v140, v142) => {
-          std::mem::drop(v140);
-          std::mem::drop(v142);
-          v137
+  let tmp_3 = loop_::<((Array<bool>, Array<f64>), f64)>(n, callback_1, int63!(1), ((inT, key), __rocq_global_358));
+  match tmp_3 {
+    (v109, v111) => {
+      match v109 {
+        (v114, v116) => {
+          std::mem::drop(v114);
+          std::mem::drop(v116);
+          v111
         },
       }
     },
   }
 }
-const __rocq_global_353: f64 = f64::from_bits(0u64);
+const __rocq_global_358: f64 = f64::from_bits(0u64);

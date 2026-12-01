@@ -1744,23 +1744,30 @@ End Count.
 (* One of the four families of clipped sums: the odd (par = 0) or even
    (par = 1) centres, the left half of every query (rev = false) or its
    right half read backwards (rev = true). *)
-Definition fam (n m : int) (cnt xl xr : array int) (par : int) (rev : bool) : array int :=
+Definition query_left (qs : array (uint * uint)) (k : int) : uint := fst qs.[k].
+Definition query_right (qs : array (uint * uint)) (k : int) : uint := snd qs.[k].
+Elpi complexity query_left.
+Elpi complexity query_right.
+Arguments query_left_cost : simpl never.
+Arguments query_right_cost : simpl never.
+
+Definition fam (n m : int) (cnt : array int) (qs : array (uint * uint)) (par : int) (rev : bool) : array int :=
   let d := tab n (fun i => cnt.[2 * (if rev then n - 1 - i else i) + par]) in
-  let as_ := tab m (fun k => if rev then n - (xr.[k] - par) else xl.[k] - 1) in
-  let ts := tab m (fun k => let h := (xl.[k] + xr.[k] - par) >> 1 in
+  let as_ := tab m (fun k => if rev then n - (query_right qs k - par) else query_left qs k - 1) in
+  let ts := tab m (fun k => let h := (query_left qs k + query_right qs k - par) >> 1 in
                             if rev then n - h else h) in
   lsum_all n m d as_ ts.
 Elpi complexity fam.
 Arguments fam_cost : simpl never.
 
-Definition palindromes_impl (x : PrimString.string) (xl xr : array uint) : array uint :=
+Definition palindromes_impl (x : PrimString.string) (qs : array (uint * uint)) : array uint :=
   let n := PrimString.length x in
-  let m := PArray.length xl in
+  let m := PArray.length qs in
   let cnt := manacher x in
-  let v0 := fam n m cnt xl xr 0 false in
-  let v1 := fam n m cnt xl xr 0 true in
-  let v2 := fam n m cnt xl xr 1 false in
-  let v3 := fam n m cnt xl xr 1 true in
+  let v0 := fam n m cnt qs 0 false in
+  let v1 := fam n m cnt qs 0 true in
+  let v2 := fam n m cnt qs 1 false in
+  let v3 := fam n m cnt qs 1 true in
   tab m (fun k => v0.[k] + v1.[k] + v2.[k] + v3.[k]).
 Elpi complexity palindromes_impl.
 Arguments palindromes_impl_cost : simpl never.
@@ -1772,43 +1779,43 @@ Arguments palindromes_impl_cost : simpl never.
 Lemma of_Z_phi : forall z, (0 <= z < wB)%Z -> (φ (of_Z z)) = z.
 Proof. intros z Hz. rewrite of_Z_spec. apply Z.mod_small. exact Hz. Qed.
 
-Lemma fam_spec : forall (n m : int) cnt xl xr (par : int) (rev : bool),
+Lemma fam_spec : forall (n m : int) cnt qs (par : int) (rev : bool),
   ((φ n) <= 1000000)%Z -> ((φ m) <= 4194303)%Z -> ((φ par) <= 1)%Z ->
   (forall k : int, ((φ k) < (φ m))%Z ->
-     (1 <= (φ (xl.[k])) <= (φ (xr.[k])))%Z /\ ((φ (xr.[k])) <= (φ n))%Z) ->
+     (1 <= (φ ((fst qs.[k]))) <= (φ ((snd qs.[k]))))%Z /\ ((φ ((snd qs.[k]))) <= (φ n))%Z) ->
   exists d,
   (forall i, (0 <= i < (φ n))%Z ->
      (φ (d.[of_Z i])) = (φ (cnt.[of_Z (2 * (if rev then (φ n) - 1 - i else i) + (φ par))]))) /\
-  (φ (PArray.length (fam n m cnt xl xr par rev))) = (φ m) /\
+  (φ (PArray.length (fam n m cnt qs par rev))) = (φ m) /\
   forall k : int, ((φ k) < (φ m))%Z ->
-    (φ ((fam n m cnt xl xr par rev).[k]))
-    = (Vsum d (if rev then (φ n) - ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) / 2
-               else ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) / 2)
-              (if rev then (φ n) - ((φ (xr.[k])) - (φ par)) else (φ (xl.[k])) - 1) mod wB)%Z.
+    (φ ((fam n m cnt qs par rev).[k]))
+    = (Vsum d (if rev then (φ n) - ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) / 2
+               else ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) / 2)
+              (if rev then (φ n) - ((φ ((snd qs.[k]))) - (φ par)) else (φ ((fst qs.[k]))) - 1) mod wB)%Z.
 Proof.
-  intros n m cnt xl xr par rev Hn Hm Hpar Hq.
+  intros n m cnt qs par rev Hn Hm Hpar Hq.
   pose proof (to_Z_bounded par) as Bp.
   unfold fam. cbv zeta.
   set (d := tab n (fun i => cnt.[2 * (if rev then n - 1 - i else i) + par])).
-  set (as_ := tab m (fun k => if rev then n - (xr.[k] - par) else xl.[k] - 1)).
-  set (ts := tab m (fun k => if rev then n - ((xl.[k] + xr.[k] - par) >> 1)
-                             else (xl.[k] + xr.[k] - par) >> 1)).
+  set (as_ := tab m (fun k => if rev then n - ((snd qs.[k]) - par) else (fst qs.[k]) - 1)).
+  set (ts := tab m (fun k => if rev then n - (((fst qs.[k]) + (snd qs.[k]) - par) >> 1)
+                             else ((fst qs.[k]) + (snd qs.[k]) - par) >> 1)).
   destruct (tab_spec n (fun i => cnt.[2 * (if rev then n - 1 - i else i) + par]) ltac:(lia)) as [Dl Dc].
-  destruct (tab_spec m (fun k => if rev then n - (xr.[k] - par) else xl.[k] - 1) Hm) as [Al Ac].
-  destruct (tab_spec m (fun k => if rev then n - ((xl.[k] + xr.[k] - par) >> 1)
-                                 else (xl.[k] + xr.[k] - par) >> 1) Hm) as [Tl Tc].
+  destruct (tab_spec m (fun k => if rev then n - ((snd qs.[k]) - par) else (fst qs.[k]) - 1) Hm) as [Al Ac].
+  destruct (tab_spec m (fun k => if rev then n - (((fst qs.[k]) + (snd qs.[k]) - par) >> 1)
+                                 else ((fst qs.[k]) + (snd qs.[k]) - par) >> 1) Hm) as [Tl Tc].
   fold d in Dl, Dc. fold as_ in Al, Ac. fold ts in Tl, Tc.
   assert (EH : forall k : int, ((φ k) < (φ m))%Z ->
-     (φ ((xl.[k] + xr.[k] - par) >> 1)) = (((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) / 2)%Z).
+     (φ (((fst qs.[k]) + (snd qs.[k]) - par) >> 1)) = (((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) / 2)%Z).
   { intros k Hk. destruct (Hq k Hk). rewrite lsr1. f_equal. sia. }
   assert (EA : forall k : int, ((φ k) < (φ m))%Z ->
-     (φ (as_.[k])) = (if rev then (φ n) - ((φ (xr.[k])) - (φ par)) else (φ (xl.[k])) - 1)%Z).
+     (φ (as_.[k])) = (if rev then (φ n) - ((φ ((snd qs.[k]))) - (φ par)) else (φ ((fst qs.[k]))) - 1)%Z).
   { intros k Hk. rewrite Ac by exact Hk. destruct (Hq k Hk). destruct rev; sia. }
   assert (ET : forall k : int, ((φ k) < (φ m))%Z ->
-     (φ (ts.[k])) = (if rev then (φ n) - ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) / 2
-                   else ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) / 2)%Z).
+     (φ (ts.[k])) = (if rev then (φ n) - ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) / 2
+                   else ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) / 2)%Z).
   { intros k Hk. rewrite Tc by exact Hk. pose proof (EH k Hk) as E. destruct (Hq k Hk).
-    pose proof (half_facts ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) ltac:(lia)).
+    pose proof (half_facts ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) ltac:(lia)).
     destruct rev; [|exact E]. rewrite sub_spec, E. apply Z.mod_small. lia. }
   exists d. split.
   - intros i Hi. rewrite Dc by (rewrite of_Z_phi; lia).
@@ -1816,7 +1823,7 @@ Proof.
     destruct rev; rewrite ?of_Z_phi by lia; sia.
   - destruct (lsum_all_spec n m d as_ ts Hn Hm) as [L1 L2].
     + intros k Hk. rewrite EA, ET by exact Hk. destruct (Hq k Hk).
-      pose proof (half_facts ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) ltac:(lia)).
+      pose proof (half_facts ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) ltac:(lia)).
       destruct rev; lia.
     + split; [exact L1|]. intros k Hk. rewrite L2 by exact Hk. rewrite EA, ET by exact Hk.
       reflexivity.
@@ -1859,20 +1866,18 @@ Proof.
     + apply (IH k H1 H2).
 Qed.
 
-Lemma repr_cell : forall (xa : array uint) (l : list N), repr xa l ->
-  forall k : nat, (k < List.length l)%nat ->
-  (φ (xa.[of_Z (Z.of_nat k)])) = Z.of_N (nth k l 0%N).
+Lemma query_cell (qs : array (uint * uint)) (queries : list (N * N)) :
+  repr qs queries -> forall k, (k < List.length queries)%nat ->
+  (φ (fst qs.[of_Z (Z.of_nat k)])) = Z.of_N (nth k (map fst queries) 0%N) /\
+  (φ (snd qs.[of_Z (Z.of_nat k)])) = Z.of_N (nth k (map snd queries) 0%N).
 Proof.
-  intros xa l [Hl Hc] k Hk.
-  destruct (Hc k Hk) as (v & Hv & Hr).
-  assert (E : Z.to_N (φ (xa.[of_Z (Z.of_nat k)])) = v) by exact Hr.
-  rewrite (nth_error_nth l k 0%N Hv). rewrite <- E.
-  pose proof (to_Z_bounded (xa.[of_Z (Z.of_nat k)])). lia.
+  intros [_ H] k K. destruct (H k K) as ([l r] & E & Rl & Rr).
+  rewrite (map_nth (@fst N N) queries (0,0)%N), (map_nth (@snd N N) queries (0,0)%N).
+  rewrite (nth_error_nth _ _ (0,0)%N E).
+  unfold repr, repr_uint in Rl, Rr. split.
+  - rewrite <- Rl. symmetry. apply Z2N.id, to_Z_bounded.
+  - rewrite <- Rr. symmetry. apply Z2N.id, to_Z_bounded.
 Qed.
-
-Lemma repr_len : forall (xa : array uint) (l : list N), repr xa l ->
-  (φ (PArray.length xa)) = Z.of_nat (List.length l).
-Proof. intros xa l [Hl _]. symmetry. exact Hl. Qed.
 
 Lemma add4_spec : forall a b c d : int,
   (φ (a + b + c + d)) = (((φ a) + (φ b) + (φ c) + (φ d)) mod wB)%Z.
@@ -1951,36 +1956,42 @@ Qed.
 
 End Query.
 
-Lemma palindromes_impl_correct : forall (s : String.string) (ls rs : list N)
-    (x : PrimString.string) (xl xr : array uint),
-  valid_input s ls rs -> repr x s -> repr xl ls -> repr xr rs ->
-  exists o : list N, repr (palindromes_impl x xl xr) o /\ palindromes_spec s ls rs o.
+Lemma palindromes_impl_correct : forall (s : String.string) (queries : list (N * N))
+    (x : PrimString.string) (qs : array (uint * uint)),
+  valid_input s queries -> repr x s -> repr qs queries ->
+  exists o : list N, repr (palindromes_impl x qs) o /\ palindromes_spec s queries o.
 Proof.
-  intros s ls rs x xl xr Hv Hx Hl Hr.
+  intros s queries x qs Hv Hx Hqs.
+
+  set (ls := map fst queries) in *. set (rs := map snd queries) in *.
   pose proof Hv as Hv'. destruct Hv' as [_ Hvn Hvm Hvlr].
   unfold slen in Hvn. unfold len in Hvm.
-  pose proof (Forall2_length Hvlr) as Hlr.
+  assert (Hlr : List.length ls = List.length rs)
+    by (unfold ls, rs; now rewrite !length_map).
   assert (Hn : (φ (PrimString.length x)) = nlen s)
     by (destruct Hx as [H _]; unfold nlen; symmetry; exact H).
-  pose proof (repr_len xl ls Hl) as Hml. pose proof (repr_len xr rs Hr) as Hmr.
+  assert (Lls : List.length ls = List.length queries) by (unfold ls; apply length_map).
+  assert (Hml : (φ (PArray.length qs)) = Z.of_nat (List.length ls))
+    by (rewrite Lls; symmetry; exact (proj1 Hqs)).
   assert (Hcells : forall k : nat, (k < List.length ls)%nat ->
-     (φ (xl.[of_Z (Z.of_nat k)])) = Z.of_N (nth k ls 0%N) /\
-     (φ (xr.[of_Z (Z.of_nat k)])) = Z.of_N (nth k rs 0%N) /\
+     (φ ((fst qs.[of_Z (Z.of_nat k)]))) = Z.of_N (nth k ls 0%N) /\
+     (φ ((snd qs.[of_Z (Z.of_nat k)]))) = Z.of_N (nth k rs 0%N) /\
      (1 <= nth k ls 0%N <= nth k rs 0%N)%N /\ (nth k rs 0%N <= slen s)%N).
-  { intros k Hk. split; [apply (repr_cell xl ls Hl k Hk)|].
-    split; [apply (repr_cell xr rs Hr k ltac:(lia))|].
-    assert (Hk2 : (k < List.length rs)%nat) by lia.
-    pose proof (Forall2_nth_error _ _ _ _ _ k _ _ Hvlr (nth_error_nth' ls 0%N Hk)
-                  (nth_error_nth' rs 0%N Hk2)) as [H1 H2].
-    unfold slen. split; [exact H1 | exact H2]. }
-  set (n := PrimString.length x) in *. set (m := PArray.length xl) in *.
+  { intros k Hk. destruct (query_cell qs queries Hqs k ltac:(rewrite <- Lls; exact Hk)) as [A B].
+    split; [exact A|]. split; [exact B|].
+    assert (Hk' : (k < List.length queries)%nat) by lia.
+    rewrite Forall_forall in Hvlr.
+    specialize (Hvlr _ (nth_In queries (0%N, 0%N) Hk')).
+    unfold ls, rs. rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)).
+    destruct (nth k queries (0%N, 0%N)). exact Hvlr. }
+  set (n := PrimString.length x) in *. set (m := PArray.length qs) in *.
   assert (Hnb : ((φ n) <= 100000)%Z) by (pose proof Hn as H; unfold nlen in H; lia).
   assert (Hnb' : (nlen s <= 100000)%Z) by lia.
   assert (Hn2 : (2 * (φ n) <= 4194303)%Z) by lia.
   assert (Hint : forall k : int, ((φ k) < (φ m))%Z -> k = of_Z (Z.of_nat (Z.to_nat (φ k)))).
   { intros k Hk. rewrite Z2Nat.id by (pose proof (to_Z_bounded k); lia). symmetry. apply of_to_Z. }
   assert (Hq : forall k : int, ((φ k) < (φ m))%Z ->
-     (1 <= (φ (xl.[k])) <= (φ (xr.[k])))%Z /\ ((φ (xr.[k])) <= (φ n))%Z).
+     (1 <= (φ ((fst qs.[k]))) <= (φ ((snd qs.[k]))))%Z /\ ((φ ((snd qs.[k]))) <= (φ n))%Z).
   { intros k Hk. rewrite (Hint k Hk).
     destruct (Hcells (Z.to_nat (φ k)) ltac:(lia)) as (H1 & H2 & H3 & H4).
     rewrite H1, H2. unfold slen in H4. pose proof Hn as Hn'. unfold nlen in Hn'. lia. }
@@ -1993,17 +2004,17 @@ Proof.
     pose proof (Cc (of_Z q) ltac:(rewrite of_Z_phi; rewrite ?wB_val; lia) j Hj) as P.
     rewrite of_Z_phi in P by (rewrite wB_val; lia). rewrite <- Hn. exact P. }
   assert (Bm : ((φ m) <= 4194303)%Z) by lia.
-  destruct (fam_spec n m cnt xl xr 0 false ltac:(lia) Bm ltac:(change (φ 0) with 0%Z; lia) Hq)
+  destruct (fam_spec n m cnt qs 0 false ltac:(lia) Bm ltac:(change (φ 0) with 0%Z; lia) Hq)
     as (d0 & D0 & L0 & V0).
-  destruct (fam_spec n m cnt xl xr 0 true ltac:(lia) Bm ltac:(change (φ 0) with 0%Z; lia) Hq)
+  destruct (fam_spec n m cnt qs 0 true ltac:(lia) Bm ltac:(change (φ 0) with 0%Z; lia) Hq)
     as (d1 & D1 & L1 & V1).
-  destruct (fam_spec n m cnt xl xr 1 false ltac:(lia) Bm ltac:(change (φ 1) with 1%Z; lia) Hq)
+  destruct (fam_spec n m cnt qs 1 false ltac:(lia) Bm ltac:(change (φ 1) with 1%Z; lia) Hq)
     as (d2 & D2 & L2 & V2).
-  destruct (fam_spec n m cnt xl xr 1 true ltac:(lia) Bm ltac:(change (φ 1) with 1%Z; lia) Hq)
+  destruct (fam_spec n m cnt qs 1 true ltac:(lia) Bm ltac:(change (φ 1) with 1%Z; lia) Hq)
     as (d3 & D3 & L3 & V3).
-  set (v0 := fam n m cnt xl xr 0 false) in *. set (v1 := fam n m cnt xl xr 0 true) in *.
-  set (v2 := fam n m cnt xl xr 1 false) in *. set (v3 := fam n m cnt xl xr 1 true) in *.
-  change (palindromes_impl x xl xr) with
+  set (v0 := fam n m cnt qs 0 false) in *. set (v1 := fam n m cnt qs 0 true) in *.
+  set (v2 := fam n m cnt qs 1 false) in *. set (v3 := fam n m cnt qs 1 true) in *.
+  change (palindromes_impl x qs) with
     (tab m (fun k => v0.[k] + v1.[k] + v2.[k] + v3.[k])).
   destruct (tab_spec m (fun k => v0.[k] + v1.[k] + v2.[k] + v3.[k]) Bm) as [TL TC].
   set (out := tab m (fun k => v0.[k] + v1.[k] + v2.[k] + v3.[k])) in *.
@@ -2014,9 +2025,13 @@ Proof.
     rewrite TC by exact Hk'. rewrite add4_spec.
     rewrite V0, V1, V2, V3 by exact Hk'. rewrite mod4.
     destruct (Hcells k Hk) as (H1 & H2 & H3 & H4).
-    assert (H1' : (φ (@PArray.get@{Set} int xl (of_Z (Z.of_nat k)))) = Z.of_N (nth k ls 0%N)) by exact H1.
-    assert (H2' : (φ (@PArray.get@{Set} int xr (of_Z (Z.of_nat k)))) = Z.of_N (nth k rs 0%N)) by exact H2.
-    rewrite H1', H2'.
+    match goal with |- context [φ (fst ?p)] =>
+      change (φ (fst p) = Z.of_N (nth k ls 0%N)) in H1
+    end.
+    match goal with |- context [φ (snd ?p)] =>
+      change (φ (snd p) = Z.of_N (nth k rs 0%N)) in H2
+    end.
+    rewrite H1, H2.
     change (φ 0) with 0%Z. change (φ 1) with 1%Z. cbv iota. rewrite Hn.
     destruct (query_ok s x cnt (nlen s) d0 d1 d2 d3 (Z.of_N (nth k ls 0%N)) (Z.of_N (nth k rs 0%N))
                 Hx eq_refl ltac:(lia) Hcnt) as [Q1 Q2].
@@ -2049,26 +2064,30 @@ Proof.
                   = palindromic_count s (nth k ls 0%N) (nth k rs 0%N))
         by (rewrite Key by exact Hk; apply N2Z.id).
       exact E.
-  - split.
-    + unfold len. rewrite length_map, length_seq. reflexivity.
-    + intros k Hk. unfold len in Hk. rewrite length_map, length_seq in Hk.
-      unfold at_ at 1. rewrite (nth_error_nth _ _ 0%N (Hnth (N.to_nat k) ltac:(lia))).
-      reflexivity.
+  - unfold palindromes_spec.
+    apply nth_ext with (d := 0%N) (d' := palindromic_count s 0%N 0%N).
+    + rewrite !length_map, length_seq. exact Lls.
+    + rewrite length_map, length_seq. intros k Hk.
+      rewrite (nth_error_nth _ _ 0%N (Hnth k Hk)).
+      rewrite (@map_nth (N * N) N (fun '(lo, hi) => palindromic_count s lo hi)
+        queries (0%N, 0%N)).
+      unfold ls, rs. rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)).
+      destruct (nth k queries (0%N, 0%N)). reflexivity.
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition palindromes : PrimString.string -> array uint -> array uint -> array uint :=
+Definition palindromes : PrimString.string -> array (uint * uint) -> array uint :=
   palindromes_impl.
 Elpi complexity palindromes.
 
 Definition palindromes_correct :
-  forall (s : String.string) (ls rs : list N)
-         (x : PrimString.string) (xl xr : array uint),
-  valid_input s ls rs -> repr x s -> repr xl ls -> repr xr rs ->
-  exists o : list N, repr (palindromes x xl xr) o /\ palindromes_spec s ls rs o
+  forall (s : String.string) (queries : list (N * N))
+         (x : PrimString.string) (qs : array (uint * uint)),
+  valid_input s queries -> repr x s -> repr qs queries ->
+  exists o : list N, repr (palindromes x qs) o /\ palindromes_spec s queries o
   := palindromes_impl_correct.
 
 (* ------------------------------------------------------------------ *)
@@ -2701,28 +2720,54 @@ Proof.
   pose proof (arith_lsum (zn n) (zn m) _ (LL n) _ n3 G3 G5 Hs). subst n1 n2. lia.
 Qed.
 
-Lemma fam_time n nC m mC cnt cntC xl xlC xr xrC par parC rev revC :
+Lemma query_left_time qs qsC j jC :
+  (cost (extract (query_left_cost stepsCM qs qsC) j jC) <= 12)%nat.
+Proof.
+  unfold query_left_cost. cost_simpl.
+  generalize (array_elems qsC j); generalize (qs.[j]); intros p w; destruct w.
+  unfold fst_cost. cost_simpl. lia.
+Qed.
+
+Lemma query_right_time qs qsC j jC :
+  (cost (extract (query_right_cost stepsCM qs qsC) j jC) <= 12)%nat.
+Proof.
+  unfold query_right_cost. cost_simpl.
+  generalize (array_elems qsC j); generalize (qs.[j]); intros p w; destruct w.
+  unfold snd_cost. cost_simpl. lia.
+Qed.
+
+Ltac bound_query := repeat match goal with |- context [@cost ?T ?X] =>
+  lazymatch X with
+  | extract (query_left_cost stepsCM ?a ?aC) ?i ?iC =>
+      let H := fresh in pose proof (query_left_time a aC i iC : (@cost T X <= _)%nat) as H;
+      revert H; generalize (@cost T X); intros ? H
+  | extract (query_right_cost stepsCM ?a ?aC) ?i ?iC =>
+      let H := fresh in pose proof (query_right_time a aC i iC : (@cost T X <= _)%nat) as H;
+      revert H; generalize (@cost T X); intros ? H
+  end end.
+
+Lemma fam_time n nC m mC cnt cntC qs qsC par parC rev revC :
   ((φ n) <= 1000000)%Z -> ((φ m) <= 4194303)%Z -> ((φ par) <= 1)%Z ->
   (forall k : int, ((φ k) < (φ m))%Z ->
-     (1 <= (φ (xl.[k])) <= (φ (xr.[k])))%Z /\ ((φ (xr.[k])) <= (φ n))%Z) ->
-  (cost (extract (extract (extract (extract (extract (extract (fam_cost stepsCM n nC) m mC) cnt cntC) xl xlC) xr xrC) par parC) rev revC)
-    <= (zn n + zn m + 1) * ((LL n + 1) * 1200) + (zn n + zn m + zn m) * 80 + 500)%nat.
+     (1 <= (φ ((fst qs.[k]))) <= (φ ((snd qs.[k]))))%Z /\ ((φ ((snd qs.[k]))) <= (φ n))%Z) ->
+  (cost (extract (extract (extract (extract (extract (fam_cost stepsCM n nC) m mC) cnt cntC) qs qsC) par parC) rev revC)
+    <= (zn n + zn m + 1) * ((LL n + 1) * 1200) + (zn n + zn m + zn m) * 100 + 500)%nat.
 Proof.
   intros Hn Hm Hpar Hq.
   pose proof (to_Z_bounded par) as Bp.
-  set (ts := tab m (fun k => if rev then n - ((xl.[k] + xr.[k] - par) >> 1)
-                             else (xl.[k] + xr.[k] - par) >> 1)).
-  set (as_ := tab m (fun k => if rev then n - (xr.[k] - par) else xl.[k] - 1)).
-  destruct (tab_spec m (fun k => if rev then n - (xr.[k] - par) else xl.[k] - 1) Hm) as [Al Ac].
-  destruct (tab_spec m (fun k => if rev then n - ((xl.[k] + xr.[k] - par) >> 1)
-                                 else (xl.[k] + xr.[k] - par) >> 1) Hm) as [Tl Tc].
+  set (ts := tab m (fun k => if rev then n - (((fst qs.[k]) + (snd qs.[k]) - par) >> 1)
+                             else ((fst qs.[k]) + (snd qs.[k]) - par) >> 1)).
+  set (as_ := tab m (fun k => if rev then n - ((snd qs.[k]) - par) else (fst qs.[k]) - 1)).
+  destruct (tab_spec m (fun k => if rev then n - ((snd qs.[k]) - par) else (fst qs.[k]) - 1) Hm) as [Al Ac].
+  destruct (tab_spec m (fun k => if rev then n - (((fst qs.[k]) + (snd qs.[k]) - par) >> 1)
+                                 else ((fst qs.[k]) + (snd qs.[k]) - par) >> 1) Hm) as [Tl Tc].
   fold as_ in Al, Ac. fold ts in Tl, Tc.
   assert (EH : forall k : int, ((φ k) < (φ m))%Z ->
-     (φ ((xl.[k] + xr.[k] - par) >> 1)) = (((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) / 2)%Z).
+     (φ (((fst qs.[k]) + (snd qs.[k]) - par) >> 1)) = (((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) / 2)%Z).
   { intros k Hk. destruct (Hq k Hk). rewrite lsr1. f_equal. sia. }
   assert (Hts : forall k : int, ((φ k) < (φ m))%Z -> ((φ (ts.[k])) <= (φ n))%Z /\ ((φ (as_.[k])) <= (φ n))%Z).
   { intros k Hk. rewrite Tc, Ac by exact Hk. pose proof (EH k Hk) as E. destruct (Hq k Hk).
-    pose proof (half_facts ((φ (xl.[k])) + (φ (xr.[k])) - (φ par)) ltac:(lia)).
+    pose proof (half_facts ((φ ((fst qs.[k]))) + (φ ((snd qs.[k]))) - (φ par)) ltac:(lia)).
     destruct rev.
     - split; [rewrite sub_spec, E; rewrite Z.mod_small; lia|]. sia.
     - split; [rewrite E; lia | sia]. }
@@ -2731,7 +2776,9 @@ Proof.
     lazymatch X with
     | extract (tab_cost stepsCM ?a ?aC) ?f ?fC =>
         let Hc := fresh "Ht" in
-        pose proof (tab_time a aC f fC 40 ltac:(intros j jC; destruct revC; cbn; lia) : (@cost T X <= _)%nat) as Hc;
+        pose proof (tab_time a aC f fC 60 ltac:(
+          intros j jC; destruct revC; cost_simpl; zero_partials;
+          bound_query; lia) : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
     end end.
   fold ts as_.
@@ -3007,12 +3054,12 @@ Proof.
   fold nm in Hm |- *. rewrite G1, G2 in Hm. lia.
 Qed.
 
-Lemma palindromes_impl_time x xC xl xlC xr xrC :
-  (φ (PrimString.length x) <= 100000)%Z -> (φ (PArray.length xl) <= 4194303)%Z ->
-  (forall k : int, ((φ k) < (φ (PArray.length xl)))%Z ->
-     (1 <= (φ (xl.[k])) <= (φ (xr.[k])))%Z /\ ((φ (xr.[k])) <= (φ (PrimString.length x)))%Z) ->
-  (cost (extract (extract (palindromes_impl_cost stepsCM x xC) xl xlC) xr xrC)
-    <= (zn (PrimString.length x) + zn (PArray.length xl) + 1) * ((LL (PrimString.length x) + 1) * 1000 * 7) + 3000)%nat.
+Lemma palindromes_impl_time x xC qs qsC :
+  (φ (PrimString.length x) <= 100000)%Z -> (φ (PArray.length qs) <= 4194303)%Z ->
+  (forall k : int, ((φ k) < (φ (PArray.length qs)))%Z ->
+     (1 <= (φ ((fst qs.[k]))) <= (φ ((snd qs.[k]))))%Z /\ ((φ ((snd qs.[k]))) <= (φ (PrimString.length x)))%Z) ->
+  (cost (extract (palindromes_impl_cost stepsCM x xC) qs qsC)
+    <= (zn (PrimString.length x) + zn (PArray.length qs) + 1) * ((LL (PrimString.length x) + 1) * 1000 * 7) + 3000)%nat.
 Proof.
   intros Hn Hm Hq.
   unfold palindromes_impl_cost. cost_simpl. zero_partials.
@@ -3021,9 +3068,9 @@ Proof.
     revert Hma; generalize (@cost T (manacher_cost stepsCM x xC)); intros ? Hma end.
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with
-    | extract (extract (extract (extract (extract (extract (fam_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
+    | extract (extract (extract (extract (extract (fam_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
         let Hc := fresh "Hf" in
-        pose proof (fam_time a aC b bC c cC d dC e eC f fC g gC ltac:(lia) Hm
+        pose proof (fam_time a aC b bC c cC d dC e eC f fC ltac:(lia) Hm
                       ltac:(first [change (φ 0) with 0%Z; lia | change (φ 1) with 1%Z; lia]) Hq : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
     | extract (tab_cost stepsCM ?a ?aC) ?f ?fC =>
@@ -3057,57 +3104,59 @@ Proof.
 Qed.
 
 Theorem palindromes_time : exists c1 c2 : nat,
-  forall (name : String.string) (left_ends right_ends : list
-  N)
-  (name_str : PrimString.string)
-  (left_ends_arr right_ends_arr : array uint),
-  valid_input name left_ends right_ends ->
-  repr name_str name ->
-  repr left_ends_arr left_ends ->
-  repr right_ends_arr right_ends ->
-  (cost3 palindromes_cost name_str left_ends_arr right_ends_arr <= c1 * ((size name_str + size left_ends_arr + 1) * (Nat.log2 (size name_str + size left_ends_arr) + 1)) + c2)%nat.
+  forall (name : String.string) (queries : list (N * N))
+  (x : PrimString.string) (qs : array (uint * uint)),
+  valid_input name queries -> repr x name -> repr qs queries ->
+  palindromes_time_spec c1 c2 (size x) (size qs) (cost2 palindromes_cost x qs).
 Proof.
   exists (1000 * 14)%nat, 3000%nat.
-  intros s ls rs x xl xr Hv Hx Hl Hr.
+  intros s queries x qs Hv Hx Hqs.
+  unfold palindromes_time_spec.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
+
+  set (ls := map fst queries) in *. set (rs := map snd queries) in *.
   pose proof Hv as Hv'. destruct Hv' as [_ Hvn Hvm Hvlr].
   unfold slen in Hvn. unfold len in Hvm.
-  pose proof (Forall2_length Hvlr) as Hlr.
+  assert (Hlr : List.length ls = List.length rs)
+    by (unfold ls, rs; now rewrite !length_map).
   assert (Hn : (φ (PrimString.length x)) = nlen s)
     by (destruct Hx as [H _]; unfold nlen; symmetry; exact H).
-  pose proof (repr_len xl ls Hl) as Hml. pose proof (repr_len xr rs Hr) as Hmr.
+  assert (Lls : List.length ls = List.length queries) by (unfold ls; apply length_map).
+  assert (Hml : (φ (PArray.length qs)) = Z.of_nat (List.length ls))
+    by (rewrite Lls; symmetry; exact (proj1 Hqs)).
   assert (Hcells : forall k : nat, (k < List.length ls)%nat ->
-     (φ (xl.[of_Z (Z.of_nat k)])) = Z.of_N (nth k ls 0%N) /\
-     (φ (xr.[of_Z (Z.of_nat k)])) = Z.of_N (nth k rs 0%N) /\
+     (φ ((fst qs.[of_Z (Z.of_nat k)]))) = Z.of_N (nth k ls 0%N) /\
+     (φ ((snd qs.[of_Z (Z.of_nat k)]))) = Z.of_N (nth k rs 0%N) /\
      (1 <= nth k ls 0%N <= nth k rs 0%N)%N /\ (nth k rs 0%N <= slen s)%N).
-  { intros k Hk. split; [apply (repr_cell xl ls Hl k Hk)|].
-    split; [apply (repr_cell xr rs Hr k ltac:(lia))|].
-    assert (Hk2 : (k < List.length rs)%nat) by lia.
-    pose proof (Forall2_nth_error _ _ _ _ _ k _ _ Hvlr (nth_error_nth' ls 0%N Hk)
-                  (nth_error_nth' rs 0%N Hk2)) as [H1 H2].
-    unfold slen. split; [exact H1 | exact H2]. }
+  { intros k Hk. destruct (query_cell qs queries Hqs k ltac:(rewrite <- Lls; exact Hk)) as [A B].
+    split; [exact A|]. split; [exact B|].
+    assert (Hk' : (k < List.length queries)%nat) by lia.
+    rewrite Forall_forall in Hvlr.
+    specialize (Hvlr _ (nth_In queries (0%N, 0%N) Hk')).
+    unfold ls, rs. rewrite (map_nth fst queries (0%N, 0%N)), (map_nth snd queries (0%N, 0%N)).
+    destruct (nth k queries (0%N, 0%N)). exact Hvlr. }
   assert (Hnb : ((φ (PrimString.length x)) <= 100000)%Z) by (pose proof Hn as H; unfold nlen in H; lia).
   assert (Hn1 : (1 <= φ (PrimString.length x))%Z) by (pose proof Hn as H; unfold nlen in H; lia).
-  assert (Hint : forall k : int, ((φ k) < (φ (PArray.length xl)))%Z -> k = of_Z (Z.of_nat (Z.to_nat (φ k)))).
+  assert (Hint : forall k : int, ((φ k) < (φ (PArray.length qs)))%Z -> k = of_Z (Z.of_nat (Z.to_nat (φ k)))).
   { intros k Hk. rewrite Z2Nat.id by (pose proof (to_Z_bounded k); lia). symmetry. apply of_to_Z. }
-  assert (Hq : forall k : int, ((φ k) < (φ (PArray.length xl)))%Z ->
-     (1 <= (φ (xl.[k])) <= (φ (xr.[k])))%Z /\ ((φ (xr.[k])) <= (φ (PrimString.length x)))%Z).
+  assert (Hq : forall k : int, ((φ k) < (φ (PArray.length qs)))%Z ->
+     (1 <= (φ ((fst qs.[k]))) <= (φ ((snd qs.[k]))))%Z /\ ((φ ((snd qs.[k]))) <= (φ (PrimString.length x)))%Z).
   { intros k Hk. rewrite (Hint k Hk).
     destruct (Hcells (Z.to_nat (φ k)) ltac:(lia)) as (H1 & H2 & H3 & H4).
     rewrite H1, H2. unfold slen in H4. pose proof Hn as Hn'. unfold nlen in Hn'. lia. }
-  assert (Bm : ((φ (PArray.length xl)) <= 4194303)%Z) by lia.
-  assert (Bm1 : (1 <= zn (PArray.length xl))%nat) by (unfold zn; lia).
-  pose proof (palindromes_impl_time x (witness x) xl (witness xl) xr (witness xr) Hnb Bm Hq) as HT.
-  pose proof (LL_le (PrimString.length x) (zn (PArray.length xl)) Hn1 Bm1) as HL.
+  assert (Bm : ((φ (PArray.length qs)) <= 4194303)%Z) by lia.
+  assert (Bm1 : (1 <= zn (PArray.length qs))%nat) by (unfold zn; lia).
+  pose proof (palindromes_impl_time x (witness x) qs (witness qs) Hnb Bm Hq) as HT.
+  pose proof (LL_le (PrimString.length x) (zn (PArray.length qs)) Hn1 Bm1) as HL.
   change (size x) with (zn (PrimString.length x)) in ER.
-  change (size xl) with (zn (PArray.length xl)) in ER.
-  unfold cost3. rewrite call_cost3_eq. unfold palindromes_cost.
-  rewrite call_cost2_eq. zero_partials.
-  match goal with |- (?A <= _)%nat => assert (EA : A = cost (extract (extract (palindromes_impl_cost stepsCM x (witness x)) xl (witness xl)) xr (witness xr))) by reflexivity end.
+  change (size qs) with (zn (PArray.length qs)) in ER.
+  unfold cost2. rewrite call_cost2_eq. unfold palindromes_cost.
+  cost_simpl. zero_partials.
+  match goal with |- (?A <= _)%nat => assert (EA : A = cost (extract (palindromes_impl_cost stepsCM x (witness x)) qs (witness qs))) by reflexivity end.
   rewrite EA. refine (Nat.le_trans _ _ _ HT _). subst RHS.
   do 5 try match goal with H : context [zn ?b] |- _ => match goal with |- context [zn ?a] =>
     tryif constr_eq a b then fail else (unify a b; change (zn a) with (zn b)) end end.
-  set (a := zn (PrimString.length x)) in *. set (b := zn (PArray.length xl)) in *.
+  set (a := zn (PrimString.length x)) in *. set (b := zn (PArray.length qs)) in *.
   set (L := LL (PrimString.length x)) in *. set (G := Nat.log2 (a + b)) in *.
   clearbody a b L G. nia.
 Qed.

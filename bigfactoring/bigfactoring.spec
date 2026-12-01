@@ -92,8 +92,9 @@ Program bigfactoring : Z -> array Z.
     the program returns a represented output satisfying
     [bigfactoring_spec]. *)
 Specification bigfactoring_correct : forall (number : Z)
-  (number_int : Z),
-  valid_input number -> repr number_int number ->
+                                            (number_int : Z),
+  valid_input number ->
+  repr number_int number ->
   exists output : list Z,
     repr (bigfactoring number_int) output /\
     bigfactoring_spec number output.

@@ -32,10 +32,9 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        communicationssatellite
-   @signature       array sint -> array sint -> array uint -> float
-   @math_signature  list Z -> list Z -> list N -> R
-   @summary         Dish i is the circle of centre (x_coordinates_i,
-                    y_coordinates_i) and radius radii_i ; no two dishes
+   @signature       array (sint * sint * uint) -> float
+   @math_signature  list (Z * Z * N) -> R
+   @summary         Dish $i$ has centre $(x_i,y_i)$ and radius $r_i$; no two dishes
                     overlap.  A compliant design is a set of straight beams,
                     each joining a point on the circumference of one dish to a
                     point on the circumference of a different dish, such that
@@ -43,10 +42,10 @@ Output:
                     of a dish, and dishes and beams form one connected
                     structure.  The result is the minimum total beam length
                     of a compliant design, with absolute or relative error
-                    below 10^-6.
-                    It runs in at most c1 * (n + 1)^2 + c2 steps of the cost
-                    model on a valid input, n the number of antennas (Prim's
-                    algorithm in its dense form), for two constants c1, c2.
+                    below $10^{-6}$.
+                    It runs in at most $c_1 (n + 1)^2 + c_2$ steps of the cost
+                    model on a valid input, $n$ the number of antennas (Prim's
+                    algorithm in its dense form), for two constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray
@@ -83,10 +82,8 @@ Definition on_beam (segment : beam)
   (location : point) : Prop :=
   exists fraction, 0 <= fraction <= 1 /\
     location =
-      (fst (fst segment) + fraction * (fst
-        (snd segment) - fst (fst segment)),
-       snd (fst segment) + fraction * (snd
-         (snd segment) - snd (fst segment))).
+      (fst (fst segment) + fraction * (fst (snd segment) - fst (fst segment)),
+       snd (fst segment) + fraction * (snd (snd segment) - snd (fst segment))).
 
 (** The Euclidean length of the beam. *)
 Definition beam_length (segment : beam) : R :=
@@ -101,20 +98,23 @@ Fixpoint total_length (design : list beam) : R :=
 
 Section Dishes.
 
-Variables (x_coordinates y_coordinates : list Z)
-  (radii : list N).
+Variable dishes : list (Z * Z * N).
 
 (** The index names an input dish. *)
 Definition is_dish (i : N) : Prop :=
-  (i < len x_coordinates)%N.
+  (i < len dishes)%N.
 
-(** The centre of dish [i]. *)
+(** The input record [(x, y, radius)] at zero-based dish index [i], or
+    [(0, 0, 0)] if absent. Geometric constraints use valid dish indices. *)
+Definition dish_at (i : N) := nth (N.to_nat i) dishes (0%Z, 0%Z, 0%N).
+
+(** The centre of dish [i], with its integer coordinates embedded in the
+    reals for geometric comparisons. *)
 Definition centre (i : N) : point :=
-  (IZR (nth (N.to_nat i) x_coordinates 0%Z),
-   IZR (nth (N.to_nat i) y_coordinates 0%Z)).
+  let '(x, y, _) := dish_at i in (IZR x, IZR y).
+
 (** The radius of dish [i]. *)
-Definition radius (i : N) : R :=
-  IZR (Z.of_N (nth (N.to_nat i) radii 0%N)).
+Definition radius (i : N) : R := IZR (Z.of_N (snd (dish_at i))).
 
 (** The point lies on the circumference of dish [i]. *)
 Definition on_circle (i : N) (location : point) : Prop :=
@@ -137,13 +137,12 @@ Definition joins_two_dishes (segment : beam) : Prop :=
 (** The two closed beam segments have no common point: they neither cross nor meet
     at an endpoint. *)
 Definition apart (segment segment' : beam) : Prop :=
-  forall location, on_beam segment location
-    -> ~ on_beam segment' location.
+  forall location, on_beam segment location ->
+    ~ on_beam segment' location.
 
 (** The beam does not pass through any dish interior. *)
 Definition occludes_no_dish (segment : beam) : Prop :=
-  forall i location, is_dish i -> on_beam segment location
-    ->
+  forall i location, is_dish i -> on_beam segment location ->
     ~ in_interior i location.
 
 (** The two distinct dishes touch externally. *)
@@ -183,34 +182,17 @@ Definition compliant (design : list beam) : Prop :=
 Definition minimum_cost (best_cost : R) : Prop :=
   (exists design, compliant design
     /\ total_length design = best_cost) /\
-  (forall design, compliant design
-    -> best_cost <= total_length design).
+  (forall design, compliant design ->
+    best_cost <= total_length design).
 
 End Dishes.
 
-(** [@inside communicationssatellite_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (x_coordinates y_coordinates : list Z)
-  (radii : list N)
-  : Prop := {
-  (* 1 <= N <= 2 * 10^3, the number of dish antennas *)
-  vi_n : (1 <= len x_coordinates <= 2000)%N;
-  (* N lines, each of which contains three integers X, Y and
-    R *)
-  vi_len_ys : len y_coordinates = len x_coordinates;
-  vi_len_rs : len radii = len x_coordinates;
-  (* -10^3 <= X, Y <= 10^3 *)
-  vi_xs : Forall (fun x_coordinate =>
-    (-1000 <= x_coordinate <= 1000)%Z)
-            x_coordinates;
-  vi_ys : Forall (fun y_coordinate =>
-    (-1000 <= y_coordinate <= 1000)%Z)
-            y_coordinates;
-  (* 1 <= R <= 100 *)
-  vi_rs : Forall (fun dish_radius =>
-    (1 <= dish_radius <= 100)%N) radii;
-  (* NASA guarantees that no two dish antennas overlap *)
-  vi_no_overlap : no_overlap x_coordinates y_coordinates
-    radii;
+(** [@inside communicationssatellite_correct] Bounds on dishes; interiors do not overlap. *)
+Record valid_input (dishes : list (Z * Z * N)) : Prop := {
+  vi_n : (1 <= len dishes <= 2000)%N;
+  vi_dishes : Forall (fun '(x, y, r) =>
+    (-1000 <= x <= 1000)%Z /\ (-1000 <= y <= 1000)%Z /\ (1 <= r <= 100)%N) dishes;
+  vi_no_overlap : no_overlap dishes;
 }.
 
 (** Absolute or relative error below $10^{-6}$. *)
@@ -225,35 +207,29 @@ Definition within_tolerance
     The output approximates the minimum total length of a valid connection of the
     circles, within the specified absolute or relative tolerance. *)
 Definition communicationssatellite_spec
-    (x_coordinates y_coordinates : list Z) (radii : list N)
-    (output : R) : Prop :=
-  exists best_cost, minimum_cost x_coordinates y_coordinates
-    radii best_cost /\
+  (dishes : list (Z * Z * N)) (output : R) : Prop :=
+  exists best_cost, minimum_cost dishes best_cost /\
     within_tolerance output best_cost.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O(n^2)$ steps, where $n$ is the number of satellites. *)
-Definition communicationssatellite_time_spec (c1 c2 n_x_coordinates steps : nat) : Prop :=
-  (steps <= c1 * ((n_x_coordinates + 1) * (n_x_coordinates + 1)) + c2)%nat.
+Definition communicationssatellite_time_spec (c1 c2 n_dishes steps : nat) : Prop :=
+  (steps <= c1 * ((n_dishes + 1) * (n_dishes + 1)) + c2)%nat.
 
 (** ** Interface *)
 
 (** Connect nonoverlapping circles with straight segments of minimum total length. Segments
     must join circle boundaries without crossing each other or entering any circle's
     interior.
-    - Input [x_coordinates]: Horizontal coordinates of the circle centers.
-    - Input [y_coordinates]: Vertical coordinates of the circle centers.
-    - Input [radii]: Radius of each corresponding circle.
+    - Input [dishes]: Centre coordinates and radius of each dish, as [((x, y), radius)].
     - Output [output]: The output approximates the minimum total length of a valid connection of the circles, within the specified absolute or relative tolerance. *)
 Program communicationssatellite :
-  array sint -> array sint -> array uint -> float.
+  array (sint * sint * uint) -> float.
 
 (** [@example communicationssatellite]
     - Sample: 1
-    - Input [x_coordinates]: [3; 0; 4; 9]%Z
-    - Input [y_coordinates]: [4; 0; -2; 4]%Z
-    - Input [radii]: [3; 2; 2; 1]
+    - Input [dishes]: [((3%Z, 4%Z), 3%N); ((0%Z, 0%Z), 2%N); ((4%Z, (-2)%Z), 2%N); ((9%Z, 4%Z), 1%N)]
     - Output [output]: fval 2.47213595%float
 *)
 
@@ -264,21 +240,13 @@ Program communicationssatellite :
     inputs, the program returns a represented output
     satisfying [communicationssatellite_spec]. *)
 Specification communicationssatellite_correct :
-  forall (x_coordinates y_coordinates : list Z)
-    (radii : list N)
-         (x_coordinates_arr y_coordinates_arr : array sint)
-         (radii_arr : array uint),
-    valid_input x_coordinates y_coordinates radii ->
-    repr x_coordinates_arr x_coordinates ->
-    repr y_coordinates_arr y_coordinates
-      -> repr radii_arr radii ->
-    exists output : R,
-      repr (communicationssatellite x_coordinates_arr
-        y_coordinates_arr
-              radii_arr) output /\
-      communicationssatellite_spec x_coordinates
-        y_coordinates radii
-        output.
+  forall (dishes : list (Z * Z * N)) (dishes_arr : array (sint * sint * uint)),
+  valid_input dishes ->
+  repr dishes_arr dishes ->
+  exists output : R,
+    repr (communicationssatellite dishes_arr)
+      output /\
+    communicationssatellite_spec dishes output.
 
 (** ** Complexity *)
 
@@ -286,18 +254,12 @@ Specification communicationssatellite_correct :
     recomputes it and compares) ... *)
 Complexity communicationssatellite_cost for communicationssatellite.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + 1)^2 + c2 steps of the cost model on a valid input, n the number of antennas (Prim's algorithm in its dense form), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + 1)^2 + c_2$ steps of the cost model on a valid input, $n$ the number of antennas (Prim's algorithm in its dense form), for two constants
     quantified before the inputs, on every valid input. [@requirement communicationssatellite_time_spec] *)
 Specification communicationssatellite_time : exists c1 c2 : nat,
-  forall (x_coordinates y_coordinates : list Z)
-  (radii : list N)
-  (x_coordinates_arr y_coordinates_arr : array sint)
-  (radii_arr : array uint),
-  valid_input x_coordinates y_coordinates radii ->
-  repr x_coordinates_arr x_coordinates ->
-  repr y_coordinates_arr y_coordinates
-  -> repr radii_arr radii ->
-  communicationssatellite_time_spec c1 c2 (size x_coordinates_arr) (cost3 communicationssatellite_cost x_coordinates_arr y_coordinates_arr radii_arr).
+  forall (dishes : list (Z * Z * N)) (dishes_arr : array (sint * sint * uint)),
+    valid_input dishes -> repr dishes_arr dishes ->
+    communicationssatellite_time_spec c1 c2 (size dishes_arr) (cost1 communicationssatellite_cost dishes_arr).
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

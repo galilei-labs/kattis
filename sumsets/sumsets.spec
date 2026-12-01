@@ -60,8 +60,7 @@ Definition len {A} (l : list A) : N :=
 Definition sum_of_three (elements : list Z) (target : Z) :
   Prop :=
   exists first second third,
-    In first elements /\ In second elements /\ In third
-      elements /\
+    In first elements /\ In second elements /\ In third elements /\
     In target elements /\
     first <> second /\ first <> third /\ first <> target /\
     second <> third /\ second <> target /\ third <> target
@@ -76,8 +75,7 @@ Record valid_input (elements : list Z) : Prop := {
   vi_distinct : NoDup elements;
   (* each element x satisfies -2^29 <= x <= 2^29 - 1 *)
   vi_range : Forall
-    (fun element => -536870912 <= element <= 536870911)
-               elements;
+    (fun element => -536870912 <= element <= 536870911) elements;
 }.
 
 (** ** Correctness *)
@@ -86,9 +84,7 @@ Record valid_input (elements : list Z) : Prop := {
     The output is the greatest input value expressible as the sum of three other
     distinct input elements, or None if no such value exists. *)
 Definition sumsets_spec
-  (elements : list Z )
-  (output : option Z )
-  : Prop :=
+  (elements : list Z ) (output : option Z ) : Prop :=
   match output with
   | Some target =>
       sum_of_three elements target /\
@@ -119,7 +115,8 @@ Program sumsets : array sint -> option sint.
     [sumsets_spec]. *)
 Specification sumsets_correct :
   forall (elements : list Z) (elements_arr : array sint),
-  valid_input elements -> repr elements_arr elements ->
+  valid_input elements ->
+  repr elements_arr elements ->
   exists output : option Z,
     repr (sumsets elements_arr) output /\
     sumsets_spec elements output.

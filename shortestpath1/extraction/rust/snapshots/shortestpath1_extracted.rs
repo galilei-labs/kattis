@@ -58,26 +58,34 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
 // Rocq: Shortestpath1.shortestpath1_implem.count_loop
 // Variant: uncurried
-pub fn count_loop_1(us: Array<Int63>, m: Int63, k: Int63, c: Array<Int63>) -> Array<Int63> {
-  count_loop(us, m, k, c, ())
+pub fn count_loop_1(xe: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63, c: Array<Int63>) -> Array<Int63> {
+  count_loop(xe, m, k, c, ())
 }
 
 // Rocq: Shortestpath1.shortestpath1_implem.count_loop (local: count_loop)
 // Variant: uncurried, lifted
-pub fn count_loop(us: Array<Int63>, m: Int63, k: Int63, c: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn count_loop(xe: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63, c: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = k < m;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = us.get_cloned(k);
-      let u1 = tmp_1 + int63!(1);
+      let xe_ref = &xe;
+      let tmp_1 = xe_ref.get_cloned(k);
+      let u1 = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_1)) + int63!(1);
       let tmp_2 = k + int63!(1);
       let tmp_3 = c.get_cloned(u1);
-      count_loop(us, m, tmp_2, c.set(u1, tmp_3 + int63!(1)), ())
+      count_loop(xe, m, tmp_2, c.set(u1, tmp_3 + int63!(1)), ())
     },
     sumbool::right => {
-      std::mem::drop(us);
+      std::mem::drop(xe);
       c
     },
   }
@@ -105,31 +113,40 @@ pub fn prefix_loop(n: Int63, i: Int63, c: Array<Int63>, _H: ()) -> Array<Int63> 
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Shortestpath1.shortestpath1_implem.fill_loop
 // Variant: uncurried
-pub fn fill_loop_1(us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, m: Int63, k: Int63, pos: Array<Int63>, adj: Array<Int63>, wt: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
-  fill_loop(us, vs, ws, m, k, pos, adj, wt, ())
+pub fn fill_loop_1(xe: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63, pos: Array<Int63>, adj: Array<Int63>, wt: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+  fill_loop(xe, m, k, pos, adj, wt, ())
 }
 
 // Rocq: Shortestpath1.shortestpath1_implem.fill_loop (local: fill_loop)
 // Variant: uncurried, lifted
-pub fn fill_loop(us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, m: Int63, k: Int63, pos: Array<Int63>, adj: Array<Int63>, wt: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn fill_loop(xe: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63, pos: Array<Int63>, adj: Array<Int63>, wt: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = k < m;
   match bdec(tmp) {
     sumbool::left => {
-      let u = us.get_cloned(k);
+      let xe_ref = &xe;
+      let tmp_1 = xe_ref.get_cloned(k);
+      let u = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_1));
       let j = pos.get_cloned(u);
-      let tmp_1 = k + int63!(1);
-      let tmp_2 = pos.set(u, j + int63!(1));
-      let tmp_3 = vs.get_cloned(k);
-      let tmp_4 = adj.set(j, tmp_3);
-      let tmp_5 = ws.get_cloned(k);
-      fill_loop(us, vs, ws, m, tmp_1, tmp_2, tmp_4, wt.set(j, tmp_5), ())
+      let tmp_2 = k + int63!(1);
+      let tmp_3 = pos.set(u, j + int63!(1));
+      let xe_ref_1 = &xe;
+      let tmp_4 = xe_ref_1.get_cloned(k);
+      let tmp_5 = adj.set(j, snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_4)));
+      let xe_ref_2 = &xe;
+      let tmp_6 = xe_ref_2.get_cloned(k);
+      fill_loop(xe, m, tmp_2, tmp_3, tmp_5, wt.set(j, snd::<(Int63, Int63), Int63>(tmp_6)), ())
     },
     sumbool::right => {
-      std::mem::drop(us);
-      std::mem::drop(vs);
-      std::mem::drop(ws);
+      std::mem::drop(xe);
       std::mem::drop(pos);
       (adj, wt)
     },
@@ -394,7 +411,7 @@ pub fn out_loop(dist: Array<Int63>, n: Int63, v: Int63, out: Array<Rc<option<Int
     sumbool::left => {
       let d = dist.get_cloned(v);
       let tmp_1 = v + int63!(1);
-      let tmp_2 = __rocq_global_253;
+      let tmp_2 = __rocq_global_261;
       let tmp_3 = if d == tmp_2 {
         Rc::new(option::<Int63>::None)
       } else {
@@ -411,26 +428,26 @@ pub fn out_loop(dist: Array<Int63>, n: Int63, v: Int63, out: Array<Rc<option<Int
 
 // Rocq: Shortestpath1.shortestpath1_implem.dijkstra_impl
 // Variant: uncurried
-pub fn dijkstra_impl(n: Int63, us: Array<Int63>, vs: Array<Int63>, ws: Array<Int63>, s: Int63) -> Array<Rc<option<Int63>>> {
-  let m = us.length();
+pub fn dijkstra_impl(n: Int63, xe: Array<((Int63, Int63), Int63)>, s: Int63) -> Array<Rc<option<Int63>>> {
+  let m = xe.length();
   let tmp = Array::<Int63>::make(n + int63!(1), int63!(0));
-  let us_clone = Clone::clone(&us);
-  let c = count_loop_1(us_clone, m, int63!(0), tmp);
+  let xe_clone = Clone::clone(&xe);
+  let c = count_loop_1(xe_clone, m, int63!(0), tmp);
   let off = prefix_loop_1(n, int63!(0), c);
   let off_ref = &off;
   let tmp_1 = off_ref.copy();
   let tmp_2 = Array::<Int63>::make(m, int63!(0));
   let tmp_3 = Array::<Int63>::make(m, int63!(0));
-  let tmp_4 = fill_loop_1(us, vs, ws, m, int63!(0), tmp_1, tmp_2, tmp_3);
+  let tmp_4 = fill_loop_1(xe, m, int63!(0), tmp_1, tmp_2, tmp_3);
   match tmp_4 {
-    (v82, v84) => {
-      let dist0 = Array::<Int63>::make(n, __rocq_global_253).set(s, int63!(0));
+    (v76, v78) => {
+      let dist0 = Array::<Int63>::make(n, __rocq_global_261).set(s, int63!(0));
       let hk0 = Array::<Int63>::make(m + int63!(1), int63!(0));
       let hv0 = Array::<Int63>::make(m + int63!(1), int63!(0)).set(int63!(0), s);
-      let dist = main_2(off, v82, v84, Array::<Int63>::make(n, int63!(0)), Rc::new(St { st_dist: dist0, st_hk: hk0, st_hv: hv0, st_sz: int63!(1) }));
+      let dist = main_2(off, v76, v78, Array::<Int63>::make(n, int63!(0)), Rc::new(St { st_dist: dist0, st_hk: hk0, st_hv: hv0, st_sz: int63!(1) }));
       let tmp_5 = Array::<Rc<option<Int63>>>::make(n, Rc::new(option::<Int63>::None));
       out_loop_1(dist, n, int63!(0), tmp_5)
     },
   }
 }
-const __rocq_global_253: Int63 = int63!(9223372036854775807);
+const __rocq_global_261: Int63 = int63!(9223372036854775807);

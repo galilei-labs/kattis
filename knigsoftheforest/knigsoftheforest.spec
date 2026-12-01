@@ -38,25 +38,24 @@ Output:
 
 (** ** [@hide] Environment *)
 (* @function        knigsoftheforest
-   @signature       uint -> uint -> uint -> uint -> array uint -> array uint
+   @signature       uint -> uint -> uint -> uint -> array (uint * uint)
                     -> option uint
-   @math_signature  N -> N -> N -> N -> list N -> list N -> option N
+   @math_signature  N -> N -> N -> N -> list (N * N) -> option N
    @summary         [knigsoftheforest pool_size year_count karl_year
-                    karl_strength other_years other_strengths]: Karl-Algtav
-                    enters the tournament in year karl_year with strength
-                    karl_strength, the other moose in years other_years with
-                    strengths other_strengths (parallel lists).  Every year
-                    from 2011 on, the strongest moose that has entered and
-                    not yet won wins and leaves.  The result is Some year
-                    when Karl wins in that year, one of the year_count years
-                    2011 .. 2011 + year_count - 1 the data cover, and None
+                    karl_strength other_moose]: Karl-Algtav
+                    enters the tournament in year [karl_year] with strength
+                    [karl_strength], the other moose given as [(year, strength)] pairs.  Every year
+                    from $2011$ on, the strongest moose that has entered and
+                    not yet won wins and leaves.  The result is [Some year]
+                    when Karl wins in that year, one of the [year_count] years covered by
+                    the data starting in $2011$, and [None]
                     ("unknown") otherwise.
-                    It runs in at most c1 * (n + k + y + 1) * (log2 k + 1) +
-                    c2 steps of the cost model on a valid input, n the
-                    number of other moose, k the pool size and y the number
+                    It runs in at most $c_1 (n + k + y + 1) (\log_2 k + 1) + c_2$
+                    steps of the cost model on a valid input, $n$ the
+                    number of other moose, $k$ the pool size and $y$ the number
                     of years (one heap extraction per year and one insertion
-                    per newcomer, on a heap of at most k moose), for two
-                    constants c1, c2.
+                    per newcomer, on a heap of at most $k$ moose), for two
+                    constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
@@ -71,96 +70,61 @@ Open Scope N_scope.
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry for [moose] in the supplied data column. *)
-Definition entry (column : list N) (moose : N) : N :=
-  nth (N.to_nat moose) column 0.
-
 (** [year] is one of the [year_count] years for which the data are sufficient. *)
 Definition data_year (year_count year : N) : Prop :=
   2011 <= year <= 2011 + year_count - 1.
 
-(** [moose] has entered by [year] and has not won in any earlier year, according to
-    [winner]. *)
-Definition contender (all_years : list N)
-  (winner : N -> N) (year moose : N)
-    : Prop :=
-  moose < len all_years /\ entry all_years moose <= year /\
-  forall year', 2011 <= year' < year ->
-    winner year' <> moose.
+(** A contestant [(entry_year, strength)]. The year determines when the
+    moose joins the pool; strength determines which eligible contestant wins. *)
+Definition moose := (N * N)%type.
 
-(** [winner] selects, for each year covered by the data, a competing moose at least
-    as strong as every other contender. *)
-Definition schedule (year_count : N)
-  (all_years all_strengths : list N)
-    (winner : N -> N) : Prop :=
+(** A contender has arrived and has not won before this year. *)
+Definition contender (herd : list moose) (winner : N -> N) (year i : N) : Prop :=
+  i < len herd /\ fst (nth (N.to_nat i) herd (0, 0)) <= year /\
+  forall earlier, 2011 <= earlier < year -> winner earlier <> i.
+
+(** Each year's winner is a strongest contender and then leaves the pool. *)
+Definition schedule (year_count : N) (herd : list moose) (winner : N -> N) : Prop :=
+  let strength i := snd (nth (N.to_nat i) herd (0, 0)) in
   forall year, data_year year_count year ->
-    contender all_years winner year (winner year) /\
-    forall moose, contender all_years winner year moose ->
-      entry all_strengths moose <= entry all_strengths
-        (winner year).
+    contender herd winner year (winner year) /\
+    forall i, contender herd winner year i -> strength i <= strength (winner year).
 
-(** [@inside knigsoftheforest_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input
-  (pool_size year_count karl_year karl_strength : N)
-    (other_years other_strengths : list N) : Prop := {
-  (* 1 <= k <= 10^5, the size of the tournament pool *)
+(** [@inside knigsoftheforest_correct] Input bounds for the known arrivals. *)
+Record valid_input (pool_size year_count karl_year karl_strength : N)
+  (others : list moose) : Prop := {
   vi_k : 1 <= pool_size <= 10 ^ 5;
-  (* 1 <= n <= 10^5, the number of years with sufficient
-     information *)
   vi_n : 1 <= year_count <= 10 ^ 5;
-  (* Karl-Algtav: 2011 <= y <= 2011 + n - 1 *)
-  vi_y : 2011 <= karl_year <= 2011 + year_count - 1;
-  (* Karl-Algtav: 0 <= p <= 2^31 - 1 *)
+  vi_y : data_year year_count karl_year;
   vi_p : karl_strength <= 2 ^ 31 - 1;
-  (* then follow n + k - 2 lines describing each of the
-     other moose *)
-  vi_ys_len : len other_years = year_count + pool_size - 2;
-  vi_ps_len : len other_strengths = year_count + pool_size -
-    2;
-  (* in the same format as for Karl-Algtav *)
-  vi_ys : Forall (fun year => 2011 <= year <= 2011 +
-    year_count - 1)
-            other_years;
-  vi_ps : Forall (fun strength => strength <= 2 ^ 31 - 1)
-    other_strengths;
-  (* exactly k of the moose will have 2011 as their year
-     of entry *)
-  vi_pool : len (filter (N.eqb 2011) (karl_year ::
-    other_years)) = pool_size;
-  (* the remaining n - 1 moose will have unique years of
-     entry *)
-  vi_newcomers : NoDup (filter (fun year => negb (year =?
-    2011))
-            (karl_year :: other_years));
-  (* the strength of each moose is unique *)
-  vi_strengths : NoDup (karl_strength :: other_strengths);
+  vi_count : len others = year_count + pool_size - 2;
+  vi_moose : Forall (fun '(year, strength) => data_year year_count year /\ strength <= 2 ^ 31 - 1) others;
+  (* The initial pool enters in 2011; the other moose enter in distinct
+     later years. Both counts include Karl according to his entry year. *)
+  vi_pool : len (filter (fun m => fst m =? 2011) ((karl_year, karl_strength) :: others)) = pool_size;
+  (* Entry years are unique among moose joining after 2011, including Karl if he joins later. *)
+  vi_newcomers : NoDup (map fst (filter (fun m => negb (fst m =? 2011))
+    ((karl_year, karl_strength) :: others)));
+  (* Strengths are distinct across all moose, including Karl. *)
+  vi_strengths : NoDup (map snd ((karl_year, karl_strength) :: others));
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output is the year Karl wins the moose tournament, or [None] if he
-    does not win during the years covered by the known arrivals. *)
+(** [@requirement] Return Karl's winning year, or [None] if he does not win in the known years. *)
 Definition knigsoftheforest_spec
-    (pool_size year_count karl_year karl_strength : N)
-    (other_years other_strengths : list N) (output : option
-      N) : Prop :=
-  (exists winner, schedule year_count (karl_year ::
-    other_years)
-            (karl_strength :: other_strengths)
-            winner) /\
-  forall winner, schedule year_count (karl_year ::
-    other_years)
-                   (karl_strength :: other_strengths) winner
-            ->
-    forall year, output = Some year <->
-      data_year year_count year /\ winner year = 0.
+  (pool_size year_count karl_year karl_strength : N)
+  (others : list moose) (output : option N) : Prop :=
+  let herd := (karl_year, karl_strength) :: others in
+  (exists winner, schedule year_count herd winner) /\
+  forall winner, schedule year_count herd winner ->
+    forall year, output = Some year <-> data_year year_count year /\ winner year = 0.
 
 (** ** Complexity *)
 
 (** [@requirement] Runs in $O((m+k+y+1)\log(k+2))$ steps, where $m$ is the number of other moose, $k$ the pool size, and $y$ the number of years. *)
-Definition knigsoftheforest_time_spec (c1 c2 n_other_years n_pool_size n_year_count steps : nat) : Prop :=
-  (steps <= c1 * ((n_other_years + n_pool_size + n_year_count + 1) * (Nat.log2 (n_pool_size) + 1)) + c2)%nat.
+Definition knigsoftheforest_time_spec (c1 c2 n_other_moose n_pool_size n_year_count steps : nat) : Prop :=
+  (steps <= c1 * ((n_other_moose + n_pool_size + n_year_count + 1) * (Nat.log2 (n_pool_size) + 1)) + c2)%nat.
 
 (** ** Interface *)
 
@@ -170,12 +134,10 @@ Definition knigsoftheforest_time_spec (c1 c2 n_other_years n_pool_size n_year_co
     - Input [year_count]: Number of tournament years covered by the known arrivals, starting in 2011.
     - Input [karl_year]: Year Karl enters the tournament pool.
     - Input [karl_strength]: Karl's strength.
-    - Input [other_years]: Entry years of the other moose.
-    - Input [other_strengths]: Strengths of the corresponding moose.
+    - Input [other_moose]: [(year, strength)] pairs for the other moose.
     - Output [output]: [Some] year when Karl wins, or [None] if he does not win within the known years and later results cannot be determined. *)
 Program knigsoftheforest :
-  uint -> uint -> uint -> uint -> array uint ->
-    array uint -> option uint.
+  uint -> uint -> uint -> uint -> array (uint * uint) -> option uint.
 
 (** [@example knigsoftheforest]
     - Sample: 1
@@ -183,8 +145,7 @@ Program knigsoftheforest :
     - Input [year_count]: 4
     - Input [karl_year]: 2013
     - Input [karl_strength]: 2
-    - Input [other_years]: [2011; 2011; 2014; 2012]
-    - Input [other_strengths]: [1; 3; 4; 6]
+    - Input [other_moose]: [(2011,1); (2011,3); (2014,4); (2012,6)]%N
     - Output [output]: Some 2013
 *)
 
@@ -194,28 +155,12 @@ Program knigsoftheforest :
     statement] On valid represented inputs, [knigsoftheforest]
     returns a represented output satisfying [knigsoftheforest_spec]. *)
 Specification knigsoftheforest_correct :
-  forall (pool_size year_count karl_year karl_strength : N)
-         (other_years other_strengths : list N)
-         (pool_size_int year_count_int karl_year_int
-           karl_strength_int : uint)
-         (other_years_arr other_strengths_arr : array uint),
-  valid_input pool_size year_count karl_year karl_strength
-    other_years
-    other_strengths ->
-  repr pool_size_int pool_size ->
-    repr year_count_int year_count ->
-  repr karl_year_int karl_year ->
-    repr karl_strength_int karl_strength ->
-  repr other_years_arr other_years ->
-  repr other_strengths_arr other_strengths ->
-  exists output : option N,
-    repr (knigsoftheforest pool_size_int year_count_int
-      karl_year_int
-            karl_strength_int other_years_arr
-              other_strengths_arr) output /\
-    knigsoftheforest_spec pool_size year_count karl_year
-      karl_strength
-      other_years other_strengths output.
+  forall (k n y p : N) (rows : list (N * N)) (kx nx yx px : uint) (ysx : array (uint * uint)),
+  valid_input k n y p rows ->
+  repr kx k ->
+  repr nx n -> repr yx y ->
+  repr px p -> repr ysx rows ->
+  exists o : option N, repr (knigsoftheforest kx nx yx px ysx) o /\ knigsoftheforest_spec k n y p rows o.
 
 (** ** Complexity *)
 
@@ -223,24 +168,16 @@ Specification knigsoftheforest_correct :
     recomputes it and compares) ... *)
 Complexity knigsoftheforest_cost for knigsoftheforest.
 
-(** [@fold complexity bound] ... and runs in at most c1 * (n + k + y + 1) * (log2 k + 1) + c2 steps of the cost model on a valid input, n the number of other moose, k the pool size and y the number of years (one heap extraction per year and one insertion per newcomer, on a heap of at most k moose), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 (n + k + y + 1) (\log_2 k + 1) + c_2$ steps of the cost model on a valid input, $n$ the number of other moose, $k$ the pool size and $y$ the number of years (one heap extraction per year and one insertion per newcomer, on a heap of at most $k$ moose), for two constants
     quantified before the inputs, on every valid input. [@requirement knigsoftheforest_time_spec] *)
 Specification knigsoftheforest_time : exists c1 c2 : nat,
-  forall (pool_size year_count karl_year karl_strength : N)
-  (other_years other_strengths : list N)
-  (pool_size_int year_count_int karl_year_int
-  karl_strength_int : uint)
-  (other_years_arr other_strengths_arr : array uint),
-  valid_input pool_size year_count karl_year karl_strength
-  other_years
-  other_strengths ->
-  repr pool_size_int pool_size ->
-  repr year_count_int year_count ->
-  repr karl_year_int karl_year ->
-  repr karl_strength_int karl_strength ->
-  repr other_years_arr other_years ->
-  repr other_strengths_arr other_strengths ->
-  knigsoftheforest_time_spec c1 c2 (size other_years_arr) (size pool_size_int) (size year_count_int) (cost6 knigsoftheforest_cost pool_size_int year_count_int karl_year_int karl_strength_int other_years_arr other_strengths_arr).
+  forall (k n y p : N)
+         (rows : list (N * N)) (kx nx yx px : uint)
+         (ysx : array (uint * uint)),
+  valid_input k n y p rows ->
+  repr kx k -> repr nx n -> repr yx y -> repr px p -> repr ysx rows ->
+  knigsoftheforest_time_spec c1 c2 (size ysx) (size kx) (size nx)
+    (cost5 knigsoftheforest_cost kx nx yx px ysx).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

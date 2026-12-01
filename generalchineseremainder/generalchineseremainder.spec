@@ -58,8 +58,7 @@ Open Scope N_scope.
 (** [candidate] satisfies both congruences: residue [residue1] modulo [modulus1],
     and residue [residue2] modulo [modulus2]. *)
 Definition solves
-  (residue1 modulus1 residue2 modulus2 : N) (candidate : Z)
-    : Prop :=
+  (residue1 modulus1 residue2 modulus2 : N) (candidate : Z) : Prop :=
   (candidate mod Z.of_N modulus1 = Z.of_N residue1)%Z /\
   (candidate mod Z.of_N modulus2 = Z.of_N residue2)%Z.
 
@@ -80,17 +79,14 @@ Record valid_input
     The output gives the least nonnegative simultaneous solution and the least common
     multiple of the moduli, or None exactly when the congruences are inconsistent. *)
 Definition crt_spec
-  (residue1 modulus1 residue2 modulus2 : N)
-    (output : option (N * N)) : Prop :=
+  (residue1 modulus1 residue2 modulus2 : N) (output : option (N * N)) : Prop :=
   match output with
   | Some (value, period) =>
       period = N.lcm modulus1 modulus2 /\ value < period /\
-      solves residue1 modulus1 residue2 modulus2 (Z.of_N
-        value)
+      solves residue1 modulus1 residue2 modulus2 (Z.of_N value)
   | None =>
       ~ exists candidate : Z,
-          solves residue1 modulus1 residue2 modulus2
-            candidate
+          solves residue1 modulus1 residue2 modulus2 candidate
   end.
 
 (** ** Complexity *)
@@ -149,17 +145,14 @@ Program crt : uint -> uint -> uint -> uint -> option
     satisfying [crt_spec]. *)
 Specification crt_correct :
   forall (residue1 modulus1 residue2 modulus2 : N)
-         (residue1_int modulus1_int residue2_int
-           modulus2_int : uint),
+         (residue1_int modulus1_int residue2_int modulus2_int : uint),
   valid_input residue1 modulus1 residue2 modulus2 ->
   repr residue1_int residue1 ->
-    repr modulus1_int modulus1 ->
+  repr modulus1_int modulus1 ->
   repr residue2_int residue2 ->
-    repr modulus2_int modulus2 ->
+  repr modulus2_int modulus2 ->
   exists output : option (N * N),
-    repr (crt residue1_int modulus1_int residue2_int
-      modulus2_int)
-      output /\
+    repr (crt residue1_int modulus1_int residue2_int modulus2_int) output /\
     crt_spec residue1 modulus1 residue2 modulus2 output.
 
 (** ** Complexity *)
@@ -172,8 +165,7 @@ Complexity crt_cost for crt.
     quantified before the inputs, on every valid input. [@requirement crt_time_spec] *)
 Specification crt_time : exists c1 c2 : nat,
   forall (residue1 modulus1 residue2 modulus2 : N)
-  (residue1_int modulus1_int residue2_int
-  modulus2_int : uint),
+         (residue1_int modulus1_int residue2_int modulus2_int : uint),
   valid_input residue1 modulus1 residue2 modulus2 ->
   repr residue1_int residue1 ->
   repr modulus1_int modulus1 ->

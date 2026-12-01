@@ -73,10 +73,9 @@ Definition cars_between (distances : list N)
     distances between the cars ahead, puts every car at least [deceleration]
     times its rank away. Ranks start at one for the nearest car. *)
 Definition keeps_distance (deceleration : N)
-  (distances : list N) (gap : N)
-    : Prop :=
-  forall car front_car, In car distances
-    -> In front_car distances ->
+  (distances : list N) (gap : N) : Prop :=
+  forall car front_car, In car distances ->
+    In front_car distances ->
     cars_between distances front_car = 0 ->
     deceleration *
       (cars_between distances car + 1) + front_car <= gap +
@@ -103,12 +102,10 @@ Record valid_input (deceleration : N)
     least its rank times [deceleration] away, preserving all distances between
     the cars ahead. Ranks begin at one. *)
 Definition dirtydriving_spec (deceleration : N)
-  (distances : list N)
-    (output : N) : Prop :=
+  (distances : list N) (output : N) : Prop :=
   keeps_distance deceleration distances output /\
-  forall output', keeps_distance deceleration distances
-    output'
-    -> output <= output'.
+  forall output', keeps_distance deceleration distances output' ->
+    output <= output'.
 
 (** ** Complexity *)
 
@@ -140,15 +137,13 @@ Program dirtydriving : uint -> array uint -> uint.
     the program returns a represented output satisfying
     [dirtydriving_spec]. *)
 Specification dirtydriving_correct :
-  forall (deceleration : N) (distances : list N)
-         (deceleration_int : uint)
-           (distances_arr : array uint),
+  forall (deceleration : N) (distances : list N) (deceleration_int : uint)
+         (distances_arr : array uint),
   valid_input deceleration distances ->
-  repr deceleration_int deceleration
-    -> repr distances_arr distances ->
+  repr deceleration_int deceleration ->
+  repr distances_arr distances ->
   exists output : N,
-    repr (dirtydriving deceleration_int distances_arr)
-      output /\
+    repr (dirtydriving deceleration_int distances_arr) output /\
     dirtydriving_spec deceleration distances output.
 
 (** ** Complexity *)
@@ -160,12 +155,11 @@ Complexity dirtydriving_cost for dirtydriving.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) * (log2 n + 1) + c2 steps of the cost model on a valid input, n the number of cars (the merge sort), for two constants
     quantified before the inputs, on every valid input. [@requirement dirtydriving_time_spec] *)
 Specification dirtydriving_time : exists c1 c2 : nat,
-  forall (deceleration : N) (distances : list N)
-  (deceleration_int : uint)
-  (distances_arr : array uint),
+  forall (deceleration : N) (distances : list N) (deceleration_int : uint)
+         (distances_arr : array uint),
   valid_input deceleration distances ->
-  repr deceleration_int deceleration
-  -> repr distances_arr distances ->
+  repr deceleration_int deceleration ->
+  repr distances_arr distances ->
   dirtydriving_time_spec c1 c2 (size distances_arr) (cost2 dirtydriving_cost deceleration_int distances_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

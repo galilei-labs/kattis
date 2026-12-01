@@ -100,9 +100,16 @@ pub fn guard(c: Int63, lo: Int63, hi: Int63) -> bool {
   andb(lo < hi, c < hi - lo)
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
 // Rocq: Intervalcover.intervalcover_implem.merge_step
 // Variant: borrowed, uncurried
-pub fn merge_step(key: &Array<f64>, A: &Array<Int63>, mid: Int63, hi: Int63, k: Int63, st: ((Int63, Int63), Array<Int63>)) -> ((Int63, Int63), Array<Int63>) {
+pub fn merge_step(key: &Array<(f64, f64)>, A: &Array<Int63>, mid: Int63, hi: Int63, k: Int63, st: ((Int63, Int63), Array<Int63>)) -> ((Int63, Int63), Array<Int63>) {
   let mid_1 = mid;
   let hi_1 = hi;
   let k_1 = k;
@@ -117,8 +124,8 @@ pub fn merge_step(key: &Array<f64>, A: &Array<Int63>, mid: Int63, hi: Int63, k: 
             } else {
               let a_1 = A.get_cloned(v16);
               let b_1 = A.get_cloned(v18);
-              let tmp = key.get_cloned(a_1);
-              let tmp_1 = key.get_cloned(b_1);
+              let tmp = fst::<f64, f64>(key.get_cloned(a_1));
+              let tmp_1 = fst::<f64, f64>(key.get_cloned(b_1));
               if rocq_float64::leb(tmp, tmp_1) {
                 ((v16 + int63!(1), v18), v13.set(k_1, a_1))
               } else {
@@ -136,7 +143,7 @@ pub fn merge_step(key: &Array<f64>, A: &Array<Int63>, mid: Int63, hi: Int63, k: 
 
 // Rocq: Intervalcover.intervalcover_implem.merge
 // Variant: uncurried
-pub fn merge(key: Array<f64>, lo: Int63, mid: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>) -> Array<Int63> {
+pub fn merge(key: Array<(f64, f64)>, lo: Int63, mid: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>) -> Array<Int63> {
   let callback: Rc<dyn Fn(Int63, ((Int63, Int63), Array<Int63>)) -> bool> = Rc::new(move |_v8: Int63, v9: ((Int63, Int63), Array<Int63>)| -> bool {
     std::mem::drop(v9);
     true
@@ -178,7 +185,7 @@ pub fn copy_step(k: Int63, st: (Array<Int63>, Array<Int63>)) -> (Array<Int63>, A
 
 // Rocq: Intervalcover.intervalcover_implem.merge_copy
 // Variant: uncurried
-pub fn merge_copy(key: Array<f64>, lo: Int63, mid: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+pub fn merge_copy(key: Array<(f64, f64)>, lo: Int63, mid: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
   let A_clone = Clone::clone(&A);
   let T_1 = merge(key, lo, mid, hi, A_clone, T);
   let callback: Rc<dyn Fn(Int63, (Array<Int63>, Array<Int63>)) -> bool> = Rc::new(move |_v23: Int63, v24: (Array<Int63>, Array<Int63>)| -> bool {
@@ -192,13 +199,13 @@ pub fn merge_copy(key: Array<f64>, lo: Int63, mid: Int63, hi: Int63, A: Array<In
 
 // Rocq: Intervalcover.intervalcover_implem.msort_rec
 // Variant: uncurried
-pub fn msort_rec_1(key: Array<f64>, lo: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
+pub fn msort_rec_1(key: Array<(f64, f64)>, lo: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>) -> (Array<Int63>, Array<Int63>) {
   msort_rec(key, lo, hi, A, T, ())
 }
 
 // Rocq: Intervalcover.intervalcover_implem.msort_rec (local: msort_rec)
 // Variant: uncurried, lifted
-pub fn msort_rec(key: Array<f64>, lo: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn msort_rec(key: Array<(f64, f64)>, lo: Int63, hi: Int63, A: Array<Int63>, T: Array<Int63>, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = guard(int63!(1), lo, hi);
   match bdec(tmp) {
     sumbool::left => {
@@ -231,16 +238,23 @@ pub fn msort_rec(key: Array<f64>, lo: Int63, hi: Int63, A: Array<Int63>, T: Arra
 
 // Rocq: Intervalcover.intervalcover_implem.scan_cont
 // Variant: borrowed, uncurried
-pub fn scan_cont(ls: &Array<f64>, P: &Array<Int63>, cur: f64, p: Int63, st: (((Int63, bool), f64), Int63)) -> bool {
+pub fn scan_cont(ls: &Array<(f64, f64)>, P: &Array<Int63>, cur: f64, p: Int63, st: (((Int63, bool), f64), Int63)) -> bool {
   std::mem::drop(st);
   let cur_1 = cur;
   let p_1 = p;
-  rocq_float64::leb(ls.get_cloned(P.get_cloned(p_1)), cur_1)
+  rocq_float64::leb(fst::<f64, f64>(ls.get_cloned(P.get_cloned(p_1))), cur_1)
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
 }
 
 // Rocq: Intervalcover.intervalcover_implem.scan_step
 // Variant: borrowed, uncurried
-pub fn scan_step(rs: &Array<f64>, P: &Array<Int63>, p: Int63, st: (((Int63, bool), f64), Int63)) -> (((Int63, bool), f64), Int63) {
+pub fn scan_step(ls: &Array<(f64, f64)>, P: &Array<Int63>, p: Int63, st: (((Int63, bool), f64), Int63)) -> (((Int63, bool), f64), Int63) {
   let p_1 = p;
   let st_1 = st;
   match st_1 {
@@ -250,7 +264,7 @@ pub fn scan_step(rs: &Array<f64>, P: &Array<Int63>, p: Int63, st: (((Int63, bool
           match v12 {
             (_v17, v19) => {
               let i = P.get_cloned(p_1);
-              let r = rs.get_cloned(i);
+              let r = snd::<f64, f64>(ls.get_cloned(i));
               if rocq_float64::leb(v14, r) {
                 (((p_1 + int63!(1), true), r), i)
               } else {
@@ -282,60 +296,58 @@ pub fn adv(n: Int63, q: Int63, q_: Int63) -> bool {
 
 // Rocq: Intervalcover.intervalcover_implem.sweep
 // Variant: uncurried
-pub fn sweep_1(ls: Array<f64>, rs: Array<f64>, b_1: f64, P: Array<Int63>, n: Int63, q: Int63, cnt: Int63, cur: f64, W: Array<Int63>) -> Rc<option<(Array<Int63>, Int63)>> {
-  sweep(ls, rs, b_1, P, n, q, cnt, cur, W, ())
+pub fn sweep_1(ls: Array<(f64, f64)>, b_1: f64, P: Array<Int63>, n: Int63, q: Int63, cnt: Int63, cur: f64, W: Array<Int63>) -> Rc<option<(Array<Int63>, Int63)>> {
+  sweep(ls, b_1, P, n, q, cnt, cur, W, ())
 }
 
 // Rocq: Intervalcover.intervalcover_implem.sweep (local: sweep)
 // Variant: uncurried, lifted
-pub fn sweep(ls: Array<f64>, rs: Array<f64>, b_1: f64, P: Array<Int63>, n: Int63, q: Int63, cnt: Int63, cur: f64, W: Array<Int63>, _H: ()) -> Rc<option<(Array<Int63>, Int63)>> {
+pub fn sweep(ls: Array<(f64, f64)>, b_1: f64, P: Array<Int63>, n: Int63, q: Int63, cnt: Int63, cur: f64, W: Array<Int63>, _H: ()) -> Rc<option<(Array<Int63>, Int63)>> {
   let ls_clone = Clone::clone(&ls);
   let P_clone = Clone::clone(&P);
   let callback: Rc<dyn Fn(Int63, (((Int63, bool), f64), Int63)) -> bool> = Rc::new({
-    let __anf_capture_24 = cur;
-    move |v26: Int63, v27: (((Int63, bool), f64), Int63)| -> bool {
+    let __anf_capture_23 = cur;
+    move |v25: Int63, v26: (((Int63, bool), f64), Int63)| -> bool {
       let ls = &ls_clone;
       let P = &P_clone;
-      let tmp = Clone::clone(&__anf_capture_24);
-      scan_cont(ls, P, tmp, v26, v27)
+      let tmp = Clone::clone(&__anf_capture_23);
+      scan_cont(ls, P, tmp, v25, v26)
     }
   });
-  let rs_clone = Clone::clone(&rs);
+  let ls_clone_1 = Clone::clone(&ls);
   let P_clone_1 = Clone::clone(&P);
   let callback_1: Rc<dyn Fn(Int63, (((Int63, bool), f64), Int63)) -> (((Int63, bool), f64), Int63)> = Rc::new({
-    move |v53: Int63, v54: (((Int63, bool), f64), Int63)| -> (((Int63, bool), f64), Int63) {
-      let rs = &rs_clone;
+    move |v52: Int63, v53: (((Int63, bool), f64), Int63)| -> (((Int63, bool), f64), Int63) {
+      let ls = &ls_clone_1;
       let P = &P_clone_1;
-      let tmp_1 = scan_step(rs, P, v53, v54);
+      let tmp_1 = scan_step(ls, P, v52, v53);
       tmp_1
     }
   });
   let tmp_2 = (q, false);
   let tmp_3 = loop_::<(((Int63, bool), f64), Int63)>(n, callback, callback_1, q, ((tmp_2, cur), int63!(0)));
   match tmp_3 {
-    (v101, v103) => {
-      match v101 {
-        (v106, v108) => {
-          match v106 {
-            (v111, v113) => {
-              let tmp_4 = orb(cnt == int63!(0), rocq_float64::ltb(cur, v108));
-              if andb(v113, tmp_4) {
-                let W_1 = W.set(cnt, v103);
-                if rocq_float64::leb(b_1, v108) {
+    (v100, v102) => {
+      match v100 {
+        (v105, v107) => {
+          match v105 {
+            (v110, v112) => {
+              let tmp_4 = orb(cnt == int63!(0), rocq_float64::ltb(cur, v107));
+              if andb(v112, tmp_4) {
+                let W_1 = W.set(cnt, v102);
+                if rocq_float64::leb(b_1, v107) {
                   std::mem::drop(ls);
-                  std::mem::drop(rs);
                   std::mem::drop(P);
                   Rc::new(option::<(Array<Int63>, Int63)>::Some((W_1, cnt + int63!(1))))
                 } else {
-                  let tmp_5 = adv(n, q, v111);
+                  let tmp_5 = adv(n, q, v110);
                   match bdec(tmp_5) {
                     sumbool::left => {
-                      sweep(ls, rs, b_1, P, n, v111, cnt + int63!(1), v108, W_1, ())
+                      sweep(ls, b_1, P, n, v110, cnt + int63!(1), v107, W_1, ())
                     },
                     sumbool::right => {
                       std::mem::drop(W_1);
                       std::mem::drop(ls);
-                      std::mem::drop(rs);
                       std::mem::drop(P);
                       Rc::new(option::<(Array<Int63>, Int63)>::None)
                     },
@@ -343,7 +355,6 @@ pub fn sweep(ls: Array<f64>, rs: Array<f64>, b_1: f64, P: Array<Int63>, n: Int63
                 }
               } else {
                 std::mem::drop(ls);
-                std::mem::drop(rs);
                 std::mem::drop(P);
                 std::mem::drop(W);
                 Rc::new(option::<(Array<Int63>, Int63)>::None)
@@ -366,10 +377,10 @@ pub fn copy_out(W: Array<Int63>, k: Int63, O: Array<Int63>) -> Array<Int63> {
 
 // Rocq: Intervalcover.intervalcover_implem.cover
 // Variant: uncurried
-pub fn cover(x: f64, y: f64, ls: Array<f64>, rs: Array<f64>) -> Rc<option<Array<Int63>>> {
+pub fn cover(x: f64, y: f64, ls: Array<(f64, f64)>) -> Rc<option<Array<Int63>>> {
   let n = ls.length();
-  let callback: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v8: Int63, v9: Array<Int63>| -> bool {
-    std::mem::drop(v9);
+  let callback: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v7: Int63, v8: Array<Int63>| -> bool {
+    std::mem::drop(v8);
     true
   });
   let tmp: fn(Int63, Array<Int63>) -> Array<Int63> = iota_step;
@@ -380,39 +391,39 @@ pub fn cover(x: f64, y: f64, ls: Array<f64>, rs: Array<f64>) -> Rc<option<Array<
   let ls_clone = Clone::clone(&ls);
   let tmp_4 = msort_rec_1(ls_clone, int63!(0), n, P, tmp_3);
   match tmp_4 {
-    (v62, v64) => {
+    (v61, v63) => {
       let tmp_5 = Array::<Int63>::make(n, int63!(0));
-      let tmp_6 = sweep_1(ls, rs, y, v62, n, int63!(0), int63!(0), x, tmp_5);
-      let (v97, v98) = __rocq_reuse::reset(tmp_6, |__payload| Clone::clone(__payload));
-      std::mem::drop(v98);
-      match v97 {
-        option::Some(v103) => {
-          std::mem::drop(v64);
-          let p = &v103;
+      let tmp_6 = sweep_1(ls, y, v61, n, int63!(0), int63!(0), x, tmp_5);
+      let (v94, v95) = __rocq_reuse::reset(tmp_6, |__payload| Clone::clone(__payload));
+      std::mem::drop(v95);
+      match v94 {
+        option::Some(v100) => {
+          std::mem::drop(v63);
+          let p = &v100;
           match p {
             (k, W) => {
-              let callback_1: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v113: Int63, v114: Array<Int63>| -> bool {
-                std::mem::drop(v114);
+              let callback_1: Rc<dyn Fn(Int63, Array<Int63>) -> bool> = Rc::new(move |_v110: Int63, v111: Array<Int63>| -> bool {
+                std::mem::drop(v111);
                 true
               });
               let k_clone = Clone::clone(k);
               let callback_2: Rc<dyn Fn(Int63, Array<Int63>) -> Array<Int63>> = Rc::new({
-                move |v126: Int63, v127: Array<Int63>| -> Array<Int63> {
+                move |v123: Int63, v124: Array<Int63>| -> Array<Int63> {
                   let tmp_7 = Clone::clone(&k_clone);
-                  copy_out(tmp_7, v126, v127)
+                  copy_out(tmp_7, v123, v124)
                 }
               });
               let tmp_8 = int63!(0);
               let tmp_9 = int63!(0);
               let tmp_10 = Array::<Int63>::make(Clone::clone(W), tmp_9);
               let W_clone = Clone::clone(W);
-              std::mem::drop(v103);
+              std::mem::drop(v100);
               Rc::new(option::<Array<Int63>>::Some(loop_::<Array<Int63>>(W_clone, callback_1, callback_2, tmp_8, tmp_10)))
             },
           }
         },
         option::None => {
-          std::mem::drop(v64);
+          std::mem::drop(v63);
           Rc::new(option::<Array<Int63>>::None)
         },
       }

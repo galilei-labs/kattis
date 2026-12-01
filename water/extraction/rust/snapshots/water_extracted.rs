@@ -15,6 +15,8 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
 pub type uint = Int63;
 
+pub type pipe_array = Array<((Int63, Int63), Int63)>;
+
 // Rocq: Water.water_implem.big
 pub fn big() -> Int63 {
   int63!(4611686018427387903)
@@ -45,29 +47,46 @@ pub fn add_pipe(m: Int63, r: Array<Int63>, a_1: Int63, b_1: Int63, c: Int63) -> 
   r1.set(i2, tmp_1 + c)
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Water.water_implem.init_loop
 // Variant: uncurried
-pub fn init_loop_1(pa: Array<Int63>, pb: Array<Int63>, pc: Array<Int63>, m: Int63, p: Int63, j: Int63, r: Array<Int63>) -> Array<Int63> {
-  init_loop(pa, pb, pc, m, p, j, r, ())
+pub fn init_loop_1(pa: Array<((Int63, Int63), Int63)>, m: Int63, p: Int63, j: Int63, r: Array<Int63>) -> Array<Int63> {
+  init_loop(pa, m, p, j, r, ())
 }
 
 // Rocq: Water.water_implem.init_loop (local: init_loop)
 // Variant: uncurried, lifted
-pub fn init_loop(pa: Array<Int63>, pb: Array<Int63>, pc: Array<Int63>, m: Int63, p: Int63, j: Int63, r: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn init_loop(pa: Array<((Int63, Int63), Int63)>, m: Int63, p: Int63, j: Int63, r: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = j < p;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = j + int63!(1);
-      let tmp_2 = pa.get_cloned(j);
-      let tmp_3 = pb.get_cloned(j);
-      let tmp_4 = pc.get_cloned(j);
-      let tmp_5 = add_pipe(m, r, tmp_2, tmp_3, tmp_4);
-      init_loop(pa, pb, pc, m, p, tmp_1, tmp_5, ())
+      let pa_ref = &pa;
+      let tmp_2 = pa_ref.get_cloned(j);
+      let tmp_3 = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_2));
+      let pa_ref_1 = &pa;
+      let tmp_4 = pa_ref_1.get_cloned(j);
+      let tmp_5 = snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_4));
+      let pa_ref_2 = &pa;
+      let tmp_6 = pa_ref_2.get_cloned(j);
+      let tmp_7 = add_pipe(m, r, tmp_3, tmp_5, snd::<(Int63, Int63), Int63>(tmp_6));
+      init_loop(pa, m, p, tmp_1, tmp_7, ())
     },
     sumbool::right => {
       std::mem::drop(pa);
-      std::mem::drop(pb);
-      std::mem::drop(pc);
       r
     },
   }
@@ -170,7 +189,7 @@ pub fn bfs_loop(r: Array<Int63>, m: Int63, head: Int63, par: Array<Int63>, bott:
 // Variant: uncurried
 pub fn bfs(r: Array<Int63>, m: Int63) -> (Array<Int63>, Array<Int63>) {
   let tmp = Array::<Int63>::make(m, int63!(0)).set(int63!(1), int63!(1));
-  let tmp_1 = Array::<Int63>::make(m, int63!(0)).set(int63!(1), __rocq_global_376);
+  let tmp_1 = Array::<Int63>::make(m, int63!(0)).set(int63!(1), __rocq_global_380);
   let tmp_2 = Array::<Int63>::make(m, int63!(0));
   bfs_loop_1(r, m, int63!(0), tmp, tmp_1, tmp_2.set(int63!(0), int63!(1)), int63!(1))
 }
@@ -248,33 +267,36 @@ pub fn augment(m: Int63, B: Int63, r: Array<Int63>, val: Int63, i: Int63, _H: ()
 
 // Rocq: Water.water_implem.imp_loop
 // Variant: uncurried
-pub fn imp_loop_1(ia: Array<Int63>, ib: Array<Int63>, ic: Array<Int63>, m: Int63, k: Int63, t: Int63, r: Array<Int63>, val: Int63, out: Array<Int63>) -> Array<Int63> {
-  imp_loop(ia, ib, ic, m, k, t, r, val, out, ())
+pub fn imp_loop_1(ia: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63, t: Int63, r: Array<Int63>, val: Int63, out: Array<Int63>) -> Array<Int63> {
+  imp_loop(ia, m, k, t, r, val, out, ())
 }
 
 // Rocq: Water.water_implem.imp_loop (local: imp_loop)
 // Variant: uncurried, lifted
-pub fn imp_loop(ia: Array<Int63>, ib: Array<Int63>, ic: Array<Int63>, m: Int63, k: Int63, t: Int63, r: Array<Int63>, val: Int63, out: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn imp_loop(ia: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63, t: Int63, r: Array<Int63>, val: Int63, out: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = t < k;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = ia.get_cloned(t);
-      let tmp_2 = ib.get_cloned(t);
-      let tmp_3 = ic.get_cloned(t);
-      let r1 = add_pipe(m, r, tmp_1, tmp_2, tmp_3);
-      let tmp_4 = augment_1(m, __rocq_global_569, r1, val, int63!(0));
-      match tmp_4 {
-        (v61, v63) => {
-          let tmp_5 = t + int63!(1);
-          let tmp_6 = out.set(t + int63!(1), v63);
-          imp_loop(ia, ib, ic, m, k, tmp_5, v61, v63, tmp_6, ())
+      let ia_ref = &ia;
+      let tmp_1 = ia_ref.get_cloned(t);
+      let tmp_2 = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_1));
+      let ia_ref_1 = &ia;
+      let tmp_3 = ia_ref_1.get_cloned(t);
+      let tmp_4 = snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_3));
+      let ia_ref_2 = &ia;
+      let tmp_5 = ia_ref_2.get_cloned(t);
+      let r1 = add_pipe(m, r, tmp_2, tmp_4, snd::<(Int63, Int63), Int63>(tmp_5));
+      let tmp_6 = augment_1(m, __rocq_global_573, r1, val, int63!(0));
+      match tmp_6 {
+        (v79, v81) => {
+          let tmp_7 = t + int63!(1);
+          let tmp_8 = out.set(t + int63!(1), v81);
+          imp_loop(ia, m, k, tmp_7, v79, v81, tmp_8, ())
         },
       }
     },
     sumbool::right => {
       std::mem::drop(ia);
-      std::mem::drop(ib);
-      std::mem::drop(ic);
       std::mem::drop(r);
       out
     },
@@ -283,19 +305,19 @@ pub fn imp_loop(ia: Array<Int63>, ib: Array<Int63>, ic: Array<Int63>, m: Int63, 
 
 // Rocq: Water.water_implem.water_impl
 // Variant: uncurried
-pub fn water_impl(n: Int63, pa: Array<Int63>, pb: Array<Int63>, pc: Array<Int63>, ia: Array<Int63>, ib: Array<Int63>, ic: Array<Int63>) -> Array<Int63> {
+pub fn water_impl(n: Int63, pa: Array<((Int63, Int63), Int63)>, ia: Array<((Int63, Int63), Int63)>) -> Array<Int63> {
   let m = n + int63!(1);
   let p = pa.length();
   let tmp = m * m;
-  let r = init_loop_1(pa, pb, pc, m, p, int63!(0), Array::<Int63>::make(tmp, int63!(0)));
-  let tmp_1 = augment_1(m, __rocq_global_569, r, int63!(0), int63!(0));
+  let r = init_loop_1(pa, m, p, int63!(0), Array::<Int63>::make(tmp, int63!(0)));
+  let tmp_1 = augment_1(m, __rocq_global_573, r, int63!(0), int63!(0));
   match tmp_1 {
-    (v66, v68) => {
+    (v58, v60) => {
       let k = ia.length();
-      let tmp_2 = Array::<Int63>::make(k + int63!(1), int63!(0)).set(int63!(0), v68);
-      imp_loop_1(ia, ib, ic, m, k, int63!(0), v66, v68, tmp_2)
+      let tmp_2 = Array::<Int63>::make(k + int63!(1), int63!(0)).set(int63!(0), v60);
+      imp_loop_1(ia, m, k, int63!(0), v58, v60, tmp_2)
     },
   }
 }
-const __rocq_global_376: Int63 = int63!(4611686018427387903);
-const __rocq_global_569: Int63 = int63!(1099511627776);
+const __rocq_global_380: Int63 = int63!(4611686018427387903);
+const __rocq_global_573: Int63 = int63!(1099511627776);

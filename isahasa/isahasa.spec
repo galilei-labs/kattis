@@ -49,29 +49,24 @@ Query 5: true
 
 (** ** [@hide] Environment *)
 (* @function        isahasa
-   @signature       array PrimString.string -> array relkind ->
-                    array PrimString.string -> array PrimString.string ->
-                    array relkind -> array PrimString.string -> array bool
-   @math_signature  list String.string -> list relkind -> list String.string ->
-                    list String.string -> list relkind -> list String.string ->
-                    list bool
-   @summary         Given relationship i reads "given_sources_i
-                    given_kinds_i given_targets_i" and query j reads
-                    "query_sources_j query_kinds_j query_targets_j", the
-                    kind being is-a or has-a.  Answer j is true exactly
-                    when query j follows from the given relationships: x
-                    is-a y iff a chain of zero or more given is-a steps
-                    leads from x to y; x has-a y iff a chain of given
+   @signature       relation_array -> relation_array -> array bool
+   @math_signature  list (relationship String.string) ->
+                    list (relationship String.string) -> list bool
+   @summary         Given facts and queries contain records with a subject,
+                    relationship kind, and object. Answer $j$ is [true] exactly
+                    when query $j$ follows from the given relationships: $x$
+                    is-a $y$ iff a chain of zero or more given is-a steps
+                    leads from $x$ to $y$; $x$ has-a $y$ iff a chain of given
                     steps of either kind, at least one of them has-a,
                     does.
-                    It runs in at most c1 * ((n + m + 1) * (n + 1)^2 + L) +
-                    c2 steps of the cost model on a valid input, n the
-                    number of given lines, m of queries and L the total
-                    length of the names ([sizes]): the worst case of the
+                    It runs in at most $c_1 ((n + m + 1) (n + 1)^2 + L) + c_2$
+                    steps on a valid input, with $n$ the number of given lines,
+                    $m$ the number of queries and $L$ the total
+                    length of the names ([name_sizes]): the worst case of the
                     chained name table (a chain may hold every name) and the
-                    bit-packed transitive closure over the k <= 2n names,
-                    k^3 / 63 word operations; the expected time of the
-                    hashing is not stated, for two constants c1, c2.
+                    bit-packed transitive closure over the $k \le 2n$ names,
+                    $k^3/63$ word operations; the expected time of the
+                    hashing is not stated, for two constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
@@ -97,9 +92,67 @@ Instance repr_relkind : Repr relkind relkind :=
 Elpi complexity relkind.
 Instance witness_relkind : Witness relkind (fun CM r => relkind_cost CM r) :=
   fun r => match r with IsA => IsA_cost stepsCM | HasA => HasA_cost stepsCM end.
-Instance witness_array_relkind :
-  Witness (array relkind) (fun CM t => array_cost CM relkind (relkind_cost CM) t) :=
-  @witness_array relkind (fun CM => relkind_cost CM) witness_relkind.
+
+(** A directed fact or query from [subject] to [object]. *)
+Record relationship (A : Type) := Relationship {
+  subject : A;
+  relationship_kind : relkind;
+  object : A;
+}.
+
+(** [@hide] Constructor and projection argument declarations. *)
+Arguments Relationship {A}.
+Arguments subject {A}.
+Arguments relationship_kind {A}.
+Arguments object {A}.
+
+(** [@hide] Machine relationships represent each mathematical field. *)
+Instance repr_relationship : Repr (relationship PrimString.string) (relationship String.string) :=
+  fun row_int row =>
+    repr (subject row_int) (subject row) /\
+    repr (relationship_kind row_int) (relationship_kind row) /\
+    repr (object row_int) (object row).
+
+(** [@hide] Record cost translations and witnesses. *)
+Elpi complexity relationship.
+Elpi complexity subject.
+Elpi complexity relationship_kind.
+Elpi complexity object.
+Instance witness_relationship : Witness (relationship PrimString.string)
+  (fun CM row => relationship_cost CM PrimString.string (string_cost CM) row) :=
+  fun row => match row with
+  | Relationship src kind dst => Relationship_cost stepsCM PrimString.string (string_cost stepsCM)
+      src (witness src) kind (witness kind) dst (witness dst)
+  end.
+
+(** [@hide] Mathematical relationship records. *)
+Definition relation_record := relationship String.string.
+
+(** The machine representation of a relationship record, using primitive
+    strings for the two class names. *)
+Definition relation_cell := relationship PrimString.string.
+
+(** Facts or queries stored in input order, with one relationship per cell. *)
+Definition relation_array := array relation_cell.
+Instance witness_relation_array : Witness relation_array _ :=
+  @witness_array relation_cell _
+    witness_relationship.
+
+(** Sum the lengths of the names in [count] rows starting at [index].
+    If [source] is [true], count the source names; otherwise count the targets. *)
+Fixpoint name_sizes_from (a : relation_array) (source : bool) (index count : nat) : nat :=
+  match count with
+  | O => O
+  | S rest =>
+      let row := a.[Uint63.of_Z (Z.of_nat index)] in
+      let name := if source then subject row else object row in
+      (Cost.size name + name_sizes_from a source (S index) rest)%nat
+  end.
+
+(** The total length of one endpoint column, counting repeated names in
+    every row where they occur. *)
+Definition name_sizes (a : relation_array) (source : bool) : nat :=
+  name_sizes_from a source 0 (Cost.size a).
 
 (** The number of elements of [l]. *)
 Definition len {A} (l : list A) : N :=
@@ -110,124 +163,75 @@ Definition len {A} (l : list A) : N :=
 Definition single_word (name : string) : Prop :=
   name <> EmptyString /\
   forall k character, String.get k name = Some character ->
-    ~ (N_of_ascii character = 32 \/ (9 <= N_of_ascii
-      character <= 13)).
+    ~ (N_of_ascii character = 32 \/ (9 <= N_of_ascii character <= 13)).
 
-(** An input line states the relationship of kind [kind] from [from_class] to
-    [to_class]. *)
-Definition given (given_sources : list string)
-  (given_kinds : list relkind)
-    (given_targets : list string) (kind : relkind)
-    (from_class to_class : string) : Prop :=
-  exists i, nth_error given_sources i = Some from_class /\
-            nth_error given_kinds i = Some kind /\
-            nth_error given_targets i = Some to_class.
+(** A relationship explicitly stated in the input. *)
+Definition given (facts : list relation_record) (kind : relkind)
+  (from_class to_class : string) : Prop :=
+  In (Relationship from_class kind to_class) facts.
 
 (** An input relationship of either kind goes from [from_class] to [to_class]. *)
-Definition any_given given_sources given_kinds given_targets
+Definition any_given facts
     (from_class to_class : string) : Prop :=
-  given given_sources given_kinds given_targets IsA
-    from_class to_class \/
-  given given_sources given_kinds given_targets HasA
-    from_class to_class.
+  given facts IsA from_class to_class \/
+  given facts HasA from_class to_class.
 
 (** A chain of zero or more given is-a relationships leads from [from_class] to
     [to_class]. *)
-Definition is_a given_sources given_kinds given_targets :
+Definition is_a facts :
   relation string :=
-  clos_refl_trans string (given given_sources given_kinds
-    given_targets IsA).
+  clos_refl_trans string (given facts IsA).
 
 (** A chain of given relationships leads from [from_class] to [to_class] and
     contains at least one has-a step. *)
-Definition has_a given_sources given_kinds given_targets
+Definition has_a facts
     (from_class to_class : string) : Prop :=
   exists has_owner has_part,
     clos_refl_trans string
-      (any_given given_sources given_kinds given_targets)
+      (any_given facts)
       from_class has_owner /\
-    given given_sources given_kinds given_targets HasA
-      has_owner has_part /\
+    given facts HasA has_owner has_part /\
     clos_refl_trans string
-      (any_given given_sources given_kinds given_targets)
+      (any_given facts)
       has_part to_class.
 
 (** The relationship of kind [kind] from [from_class] to [to_class] follows from the
     given relationships. *)
-Definition follows given_sources given_kinds given_targets
-  (kind : relkind)
-    (from_class to_class : string) : Prop :=
+Definition follows facts
+  (kind : relkind) (from_class to_class : string) : Prop :=
   match kind with
-  | IsA => is_a given_sources given_kinds given_targets
+  | IsA => is_a facts
     from_class to_class
-  | HasA => has_a given_sources given_kinds given_targets
+  | HasA => has_a facts
     from_class to_class
   end.
 
-(** [@inside isahasa_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (given_sources : list string)
-    (given_kinds : list relkind) (given_targets : list
-      string)
-    (query_sources : list string) (query_kinds : list
-      relkind)
-    (query_targets : list string) : Prop := {
-  (* 1 <= n <= 10^4, n the number of given
-     relationships, one per line "c1 r c2" *)
-  vi_n : 1 <= len given_sources <= 10000;
-  vi_rs_len : len given_kinds = len given_sources;
-  vi_dst_len : len given_targets = len given_sources;
-  (* 1 <= m <= 10^4, m the number of queries, one per
-     line, same format *)
-  vi_m : 1 <= len query_sources <= 10000;
-  vi_qrs_len : len query_kinds = len query_sources;
-  vi_qdst_len : len query_targets = len query_sources;
-  (* c1 and c2 are single-word class names *)
-  vi_words : Forall single_word
-    (given_sources ++ given_targets ++ query_sources ++
-      query_targets);
-  (* there will be at most 500 distinct class names in
-     the n + m lines *)
-  vi_distinct : exists names : list string, len names <= 500
-    /\
-    forall name,
-      In name (given_sources ++ given_targets ++
-        query_sources ++
-               query_targets) ->
-      In name names;
-  (* all class names in the last m lines will appear at
-     least once in the initial n lines *)
-  vi_query_names : forall name,
-    In name (query_sources ++ query_targets) ->
-    In name (given_sources ++ given_targets);
-  (* is-a relationships can not be circular (apart from
-     the trivial identity "x is-a x") *)
-  vi_acyclic : forall from_class to_class,
-    is_a given_sources given_kinds given_targets from_class
-      to_class ->
-    is_a given_sources given_kinds given_targets to_class
-      from_class ->
-    from_class = to_class;
+(** All class names occurring as endpoints. *)
+Definition class_names (rows : list relation_record) : list string :=
+  flat_map (fun row => [subject row; object row]) rows.
+
+(** [@inside isahasa_correct] Bounds on the facts, queries, and class names. *)
+Record valid_input (facts queries : list relation_record) : Prop := {
+  vi_n : 1 <= len facts <= 10000;
+  vi_m : 1 <= len queries <= 10000;
+  vi_words : Forall single_word (class_names facts ++ class_names queries);
+  (* The limit is on the distinct class names across facts and queries together. *)
+  vi_distinct : exists names : list string, len names <= 500 /\
+    forall name, In name (class_names facts ++ class_names queries) -> In name names;
+  (* A query cannot introduce a class name absent from the facts. *)
+  vi_query_names : forall name, In name (class_names queries) -> In name (class_names facts);
+  (* Distinct classes cannot be is-a ancestors of each other. Reflexive is-a is allowed. *)
+  vi_acyclic : forall a b, is_a facts a b -> is_a facts b a -> a = b;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    Each output entry is true exactly when the corresponding relationship follows from
-    the given is-a and has-a facts. *)
-Definition isahasa_spec (given_sources : list string)
-    (given_kinds : list relkind) (given_targets : list
-      string)
-    (query_sources : list string) (query_kinds : list
-      relkind)
-    (query_targets : list string) (output : list bool) :
-      Prop :=
-  len output = len query_sources /\
-  forall j : nat, (j < List.length query_sources)%nat ->
-    (nth j output false = true <->
-     follows given_sources given_kinds given_targets (nth j
-       query_kinds IsA)
-             (nth j query_sources EmptyString)
-             (nth j query_targets EmptyString)).
+(** [@requirement] Each result says whether its queried relationship follows from the facts. *)
+Definition isahasa_spec (facts queries : list relation_record) (output : list bool) : Prop :=
+  len output = len queries /\
+  forall j query, nth_error queries j = Some query ->
+    nth j output false = true <->
+      follows facts (relationship_kind query) (subject query) (object query).
 
 (** ** Complexity *)
 
@@ -241,28 +245,15 @@ Definition isahasa_time_spec (c1 c2 n_given_sources n_query_sources total_given_
     follow from the given class facts. An is-a relationship follows along
     zero or more is-a links; a has-a relationship follows along a chain of
     either kind containing at least one has-a link.
-    - Input [given_sources]: Source class of each given relationship.
-    - Input [given_kinds]: Kind of each given relationship: is-a or has-a.
-    - Input [given_targets]: Target class of each given relationship.
-    - Input [query_sources]: Source class of each query.
-    - Input [query_kinds]: Relationship kind asked about in each query.
-    - Input [query_targets]: Target class of each query.
-    - Output [output]: Each output entry is true exactly when the corresponding relationship follows from the given is-a and has-a facts. *)
-Program isahasa :
-  array PrimString.string -> array relkind ->
-    array PrimString.string ->
-  array PrimString.string -> array relkind ->
-    array PrimString.string ->
-  array bool.
+    - Input [facts]: Given relationships with named subject, kind, and object fields.
+    - Input [queries]: Queried relationships with the same fields.
+    - Output [output]: Each output entry is [true] exactly when the corresponding relationship follows from the given is-a and has-a facts. *)
+Program isahasa : relation_array -> relation_array -> array bool.
 
 (** [@example isahasa]
     - Sample: 1
-    - Input [given_sources]: ["Day"; "Appointment"; "Appointment"; "Appointment"; "Datebook"]%string
-    - Input [given_kinds]: [IsA; IsA; IsA; HasA; HasA]
-    - Input [given_targets]: ["Time"; "Datebook"; "Reminder"; "Day"; "Year"]%string
-    - Input [query_sources]: ["Day"; "Time"; "Appointment"; "Appointment"; "Day"]%string
-    - Input [query_kinds]: [IsA; IsA; HasA; HasA; IsA]
-    - Input [query_targets]: ["Time"; "Day"; "Time"; "Year"; "Day"]%string
+    - Input [facts]: [Relationship "Day" IsA "Time"; Relationship "Appointment" IsA "Datebook"; Relationship "Appointment" IsA "Reminder"; Relationship "Appointment" HasA "Day"; Relationship "Datebook" HasA "Year"]%string
+    - Input [queries]: [Relationship "Day" IsA "Time"; Relationship "Time" IsA "Day"; Relationship "Appointment" HasA "Time"; Relationship "Appointment" HasA "Year"; Relationship "Day" IsA "Day"]%string
     - Output [output]: [true; false; true; true; true]
 *)
 
@@ -272,35 +263,10 @@ Program isahasa :
     valid represented inputs, [isahasa] returns a represented output
     satisfying [isahasa_spec]. *)
 Specification isahasa_correct :
-  forall (given_sources : list string) (given_kinds : list
-    relkind)
-         (given_targets : list string) (query_sources : list
-           string)
-         (query_kinds : list relkind) (query_targets : list
-           string)
-         (given_sources_arr : array PrimString.string)
-         (given_kinds_arr : array relkind)
-         (given_targets_arr : array PrimString.string)
-         (query_sources_arr : array PrimString.string)
-         (query_kinds_arr : array relkind)
-         (query_targets_arr : array PrimString.string),
-  valid_input given_sources given_kinds given_targets
-    query_sources
-    query_kinds query_targets ->
-  repr given_sources_arr given_sources ->
-    repr given_kinds_arr given_kinds ->
-  repr given_targets_arr given_targets ->
-  repr query_sources_arr query_sources ->
-    repr query_kinds_arr query_kinds ->
-  repr query_targets_arr query_targets ->
-  exists output : list bool,
-    repr (isahasa given_sources_arr given_kinds_arr
-      given_targets_arr
-            query_sources_arr query_kinds_arr
-              query_targets_arr) output /\
-    isahasa_spec given_sources given_kinds given_targets
-      query_sources
-      query_kinds query_targets output.
+  forall (facts queries : list relation_record) (xf xq : relation_array),
+  valid_input facts queries -> repr xf facts ->
+  repr xq queries ->
+  exists output : list bool, repr (isahasa xf xq) output /\ isahasa_spec facts queries output.
 
 (** ** Complexity *)
 
@@ -308,31 +274,14 @@ Specification isahasa_correct :
     recomputes it and compares) ... *)
 Complexity isahasa_cost for isahasa.
 
-(** [@fold complexity bound] ... and runs in at most c1 * ((n + m + 1) * (n + 1)^2 + L) + c2 steps of the cost model on a valid input, n the number of given lines, m of queries and L the total length of the names ([sizes]): the worst case of the chained name table (a chain may hold every name) and the bit-packed transitive closure over the k <= 2n names, k^3 / 63 word operations; the expected time of the hashing is not stated, for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 ((n + m + 1) (n + 1)^2 + L) + c_2$ steps of the cost model on a valid input, $n$ the number of given lines, $m$ of queries and $L$ the total length of the names ([name_sizes]): the worst case of the chained name table (a chain may hold every name) and the bit-packed transitive closure over the $k \le 2n$ names, $k^3/63$ word operations; the expected time of the hashing is not stated, for two constants
     quantified before the inputs, on every valid input. [@requirement isahasa_time_spec] *)
 Specification isahasa_time : exists c1 c2 : nat,
-  forall (given_sources : list string) (given_kinds : list
-  relkind)
-  (given_targets : list string) (query_sources : list
-  string)
-  (query_kinds : list relkind) (query_targets : list
-  string)
-  (given_sources_arr : array PrimString.string)
-  (given_kinds_arr : array relkind)
-  (given_targets_arr : array PrimString.string)
-  (query_sources_arr : array PrimString.string)
-  (query_kinds_arr : array relkind)
-  (query_targets_arr : array PrimString.string),
-  valid_input given_sources given_kinds given_targets
-  query_sources
-  query_kinds query_targets ->
-  repr given_sources_arr given_sources ->
-  repr given_kinds_arr given_kinds ->
-  repr given_targets_arr given_targets ->
-  repr query_sources_arr query_sources ->
-  repr query_kinds_arr query_kinds ->
-  repr query_targets_arr query_targets ->
-  isahasa_time_spec c1 c2 (size given_sources_arr) (size query_sources_arr) (sizes given_sources_arr) (sizes given_targets_arr) (sizes query_sources_arr) (sizes query_targets_arr) (cost6 isahasa_cost given_sources_arr given_kinds_arr given_targets_arr query_sources_arr query_kinds_arr query_targets_arr).
+  forall (facts queries : list relation_record) (xf xq : relation_array),
+  valid_input facts queries -> repr xf facts -> repr xq queries ->
+  isahasa_time_spec c1 c2 (size xf) (size xq)
+    (name_sizes xf true) (name_sizes xf false) (name_sizes xq true) (name_sizes xq false)
+    (cost2 isahasa_cost xf xq).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

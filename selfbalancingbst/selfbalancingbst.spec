@@ -129,7 +129,7 @@ Definition present (contents : key_map) (key : Z) : Prop :=
 (** The finite set of keys satisfying [predicate] has [count] elements.
     The witnessing enumeration has no prescribed order. *)
 Definition cardinality (contents : key_map) (predicate : Z -> Prop)
-    (count : Z) : Prop :=
+  (count : Z) : Prop :=
   exists keys : list Z,
     NoDup keys /\
     (forall key, In key keys <-> present contents key /\ predicate key) /\
@@ -158,13 +158,13 @@ Definition init : state := fun _ => MapInstance (fun _ => None) None.
 
 (** Replace one instance, leaving every other instance unchanged. *)
 Definition replace_instance (instances : state) (id : N)
-    (current : instance) : state :=
+  (current : instance) : state :=
   fun other => if N.eqb other id then current else instances other.
 
 (** [selected] is the least eligible existing key, or is unset exactly when
     there is no eligible key. This specifies a minimum, not a search procedure. *)
 Definition least_key (contents : key_map) (eligible : Z -> Prop)
-    (selected : option Z) : Prop :=
+  (selected : option Z) : Prop :=
   match selected with
   | Some key => present contents key /\ eligible key /\
       forall other, present contents other -> eligible other -> key <= other
@@ -173,7 +173,7 @@ Definition least_key (contents : key_map) (eligible : Z -> Prop)
 
 (** The greatest eligible existing key, or an unset result if none exists. *)
 Definition greatest_key (contents : key_map) (eligible : Z -> Prop)
-    (selected : option Z) : Prop :=
+  (selected : option Z) : Prop :=
   match selected with
   | Some key => present contents key /\ eligible key /\
       forall other, present contents other -> eligible other -> other <= key
@@ -313,7 +313,7 @@ Definition valid_input (commands : list command) : Prop :=
     admit an execution whose query answers are exactly [output], in order.
     Only [GetRank], [GetValue], and [GetSize] emit answers. *)
 Definition run_commands_spec (commands : list command)
-    (output : list (option Z)) : Prop :=
+  (output : list (option Z)) : Prop :=
   exists final, executes init commands final output.
 
 (** ** Complexity *)

@@ -32,6 +32,8 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
 pub type uint = Int63;
 
+pub type trail_array = Array<((Int63, Int63), Int63)>;
+
 // Rocq: Joggers.joggers_implem.bdec
 pub fn bdec(b_1: bool) -> sumbool {
   if b_1 {
@@ -64,44 +66,68 @@ pub fn lamp_loop(xl: Array<Int63>, L: Int63, i: Int63, inl: Array<bool>, _H: ())
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Joggers.joggers_implem.start_at
+// Variant: uncurried
+pub fn start_at(xe: Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let xe_ref = &xe;
+  let tmp = xe_ref.get_cloned(i);
+  std::mem::drop(xe);
+  fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp))
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
+// Rocq: Joggers.joggers_implem.end_at
+// Variant: uncurried
+pub fn end_at(xe: Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let xe_ref = &xe;
+  let tmp = xe_ref.get_cloned(i);
+  std::mem::drop(xe);
+  snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp))
+}
+
 // Rocq: Joggers.joggers_implem.ep
 // Variant: uncurried
-pub fn ep(xa: Array<Int63>, xb: Array<Int63>, m: Int63, k: Int63) -> Int63 {
+pub fn ep(xe: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63) -> Int63 {
   if k < m {
-    std::mem::drop(xb);
-    let tmp = xa.get_cloned(k);
-    std::mem::drop(xa);
-    tmp
+    start_at(xe, k)
   } else {
-    std::mem::drop(xa);
-    let tmp_1 = xb.get_cloned(k - m);
-    std::mem::drop(xb);
-    tmp_1
+    end_at(xe, k - m)
   }
 }
 
 // Rocq: Joggers.joggers_implem.cnt_loop
 // Variant: uncurried
-pub fn cnt_loop_1(xa: Array<Int63>, xb: Array<Int63>, m: Int63, K: Int63, i: Int63, cnt: Array<Int63>) -> Array<Int63> {
-  cnt_loop(xa, xb, m, K, i, cnt, ())
+pub fn cnt_loop_1(xe: Array<((Int63, Int63), Int63)>, m: Int63, K: Int63, i: Int63, cnt: Array<Int63>) -> Array<Int63> {
+  cnt_loop(xe, m, K, i, cnt, ())
 }
 
 // Rocq: Joggers.joggers_implem.cnt_loop (local: cnt_loop)
 // Variant: uncurried, lifted
-pub fn cnt_loop(xa: Array<Int63>, xb: Array<Int63>, m: Int63, K: Int63, i: Int63, cnt: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn cnt_loop(xe: Array<((Int63, Int63), Int63)>, m: Int63, K: Int63, i: Int63, cnt: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = i < K;
   match bdec(tmp) {
     sumbool::left => {
-      let xa_clone = Clone::clone(&xa);
-      let xb_clone = Clone::clone(&xb);
-      let w = ep(xa_clone, xb_clone, m, i);
+      let xe_clone = Clone::clone(&xe);
+      let w = ep(xe_clone, m, i);
       let tmp_1 = i + int63!(1);
       let tmp_2 = cnt.get_cloned(w);
-      cnt_loop(xa, xb, m, K, tmp_1, cnt.set(w, tmp_2 + int63!(1)), ())
+      cnt_loop(xe, m, K, tmp_1, cnt.set(w, tmp_2 + int63!(1)), ())
     },
     sumbool::right => {
-      std::mem::drop(xa);
-      std::mem::drop(xb);
+      std::mem::drop(xe);
       cnt
     },
   }
@@ -134,36 +160,27 @@ pub fn off_loop(cnt: Array<Int63>, V: Int63, v: Int63, off: Array<Int63>, cur: A
 
 // Rocq: Joggers.joggers_implem.fill_loop
 // Variant: uncurried
-pub fn fill_loop_1(xa: Array<Int63>, xb: Array<Int63>, m: Int63, K: Int63, i: Int63, cur: Array<Int63>, adj: Array<Int63>) -> Array<Int63> {
-  fill_loop(xa, xb, m, K, i, cur, adj, ())
+pub fn fill_loop_1(xe: Array<((Int63, Int63), Int63)>, m: Int63, K: Int63, i: Int63, cur: Array<Int63>, adj: Array<Int63>) -> Array<Int63> {
+  fill_loop(xe, m, K, i, cur, adj, ())
 }
 
 // Rocq: Joggers.joggers_implem.fill_loop (local: fill_loop)
 // Variant: uncurried, lifted
-pub fn fill_loop(xa: Array<Int63>, xb: Array<Int63>, m: Int63, K: Int63, i: Int63, cur: Array<Int63>, adj: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn fill_loop(xe: Array<((Int63, Int63), Int63)>, m: Int63, K: Int63, i: Int63, cur: Array<Int63>, adj: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = i < K;
   match bdec(tmp) {
     sumbool::left => {
-      let xa_clone = Clone::clone(&xa);
-      let xb_clone = Clone::clone(&xb);
-      let w = ep(xa_clone, xb_clone, m, i);
+      let xe_clone = Clone::clone(&xe);
+      let w = ep(xe_clone, m, i);
       let c = cur.get_cloned(w);
-      fill_loop(xa, xb, m, K, i + int63!(1), cur.set(w, c + int63!(1)), adj.set(c, i), ())
+      fill_loop(xe, m, K, i + int63!(1), cur.set(w, c + int63!(1)), adj.set(c, i), ())
     },
     sumbool::right => {
-      std::mem::drop(xa);
-      std::mem::drop(xb);
+      std::mem::drop(xe);
       std::mem::drop(cur);
       adj
     },
   }
-}
-
-// Rocq: Corelib.Init.Datatypes.snd
-pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
-  let p_1_clone = Clone::clone(&p.1);
-  std::mem::drop(p);
-  p_1_clone
 }
 
 // Rocq: Joggers.joggers_implem.tl
@@ -189,17 +206,11 @@ pub fn ord(b_1: Rc<bst>) -> Array<Int63> {
 
 // Rocq: Joggers.joggers_implem.oth
 // Variant: uncurried
-pub fn oth(xa: Array<Int63>, xb: Array<Int63>, m: Int63, k: Int63) -> Int63 {
+pub fn oth(xe: Array<((Int63, Int63), Int63)>, m: Int63, k: Int63) -> Int63 {
   if k < m {
-    std::mem::drop(xa);
-    let tmp = xb.get_cloned(k);
-    std::mem::drop(xb);
-    tmp
+    end_at(xe, k)
   } else {
-    std::mem::drop(xb);
-    let tmp_1 = xa.get_cloned(k - m);
-    std::mem::drop(xa);
-    tmp_1
+    start_at(xe, k - m)
   }
 }
 
@@ -227,6 +238,15 @@ pub fn dst(b_1: Rc<bst>) -> Array<Int63> {
   b_dst_clone
 }
 
+// Rocq: Joggers.joggers_implem.length_at
+// Variant: uncurried
+pub fn length_at(xe: Array<((Int63, Int63), Int63)>, i: Int63) -> Int63 {
+  let xe_ref = &xe;
+  let tmp = xe_ref.get_cloned(i);
+  std::mem::drop(xe);
+  snd::<(Int63, Int63), Int63>(tmp)
+}
+
 // Rocq: Joggers.joggers_implem.par
 pub fn par(b_1: Rc<bst>) -> Array<Int63> {
   let b_par_clone = Clone::clone(&b_1.par);
@@ -243,20 +263,19 @@ pub fn pe(b_1: Rc<bst>) -> Array<Int63> {
 
 // Rocq: Joggers.joggers_implem.scan_loop
 // Variant: uncurried
-pub fn scan_loop_1(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63, adj: Array<Int63>, u: Int63, du: Int63, hi: Int63, i: Int63, st: Rc<bst>) -> Rc<bst> {
-  scan_loop(xa, xb, xd, m, adj, u, du, hi, i, st, ())
+pub fn scan_loop_1(xe: Array<((Int63, Int63), Int63)>, m: Int63, adj: Array<Int63>, u: Int63, du: Int63, hi: Int63, i: Int63, st: Rc<bst>) -> Rc<bst> {
+  scan_loop(xe, m, adj, u, du, hi, i, st, ())
 }
 
 // Rocq: Joggers.joggers_implem.scan_loop (local: scan_loop)
 // Variant: uncurried, lifted
-pub fn scan_loop(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63, adj: Array<Int63>, u: Int63, du: Int63, hi: Int63, i: Int63, st: Rc<bst>, _H: ()) -> Rc<bst> {
+pub fn scan_loop(xe: Array<((Int63, Int63), Int63)>, m: Int63, adj: Array<Int63>, u: Int63, du: Int63, hi: Int63, i: Int63, st: Rc<bst>, _H: ()) -> Rc<bst> {
   let tmp = i < hi;
   match bdec(tmp) {
     sumbool::left => {
       let k = adj.get_cloned(i);
-      let xa_clone = Clone::clone(&xa);
-      let xb_clone = Clone::clone(&xb);
-      let w = oth(xa_clone, xb_clone, m, k);
+      let xe_clone = Clone::clone(&xe);
+      let w = oth(xe_clone, m, k);
       let st_clone = Rc::clone(&st);
       let tmp_1 = vis(st_clone);
       let tmp_2 = tmp_1.get_cloned(w);
@@ -270,23 +289,21 @@ pub fn scan_loop(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63,
         let tmp_3 = vis(st_clone_1).set(w, true);
         let st_clone_2 = Rc::clone(&st);
         let tmp_4 = dst(st_clone_2);
-        let tmp_5 = xd.get_cloned(e);
-        let tmp_6 = tmp_4.set(w, du + tmp_5);
+        let xe_clone_1 = Clone::clone(&xe);
+        let tmp_5 = tmp_4.set(w, du + length_at(xe_clone_1, e));
         let st_clone_3 = Rc::clone(&st);
-        let tmp_7 = par(st_clone_3).set(w, u);
+        let tmp_6 = par(st_clone_3).set(w, u);
         let st_clone_4 = Rc::clone(&st);
-        let tmp_8 = pe(st_clone_4).set(w, e);
+        let tmp_7 = pe(st_clone_4).set(w, e);
         let st_clone_5 = Rc::clone(&st);
-        let tmp_9 = ord(st_clone_5);
-        let tmp_10 = tl(&st);
-        Rc::new(bst { vis: tmp_3, dst: tmp_6, par: tmp_7, pe: tmp_8, ord: tmp_9.set(tmp_10, w), tl: tl_owned(st) + int63!(1) })
+        let tmp_8 = ord(st_clone_5);
+        let tmp_9 = tl(&st);
+        Rc::new(bst { vis: tmp_3, dst: tmp_5, par: tmp_6, pe: tmp_7, ord: tmp_8.set(tmp_9, w), tl: tl_owned(st) + int63!(1) })
       };
-      scan_loop(xa, xb, xd, m, adj, u, du, hi, i + int63!(1), st_, ())
+      scan_loop(xe, m, adj, u, du, hi, i + int63!(1), st_, ())
     },
     sumbool::right => {
-      std::mem::drop(xa);
-      std::mem::drop(xb);
-      std::mem::drop(xd);
+      std::mem::drop(xe);
       std::mem::drop(adj);
       st
     },
@@ -295,13 +312,13 @@ pub fn scan_loop(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63,
 
 // Rocq: Joggers.joggers_implem.bfs_loop
 // Variant: uncurried
-pub fn bfs_loop_1(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63, adj: Array<Int63>, off: Array<Int63>, h: Int63, st: Rc<bst>) -> Rc<bst> {
-  bfs_loop(xa, xb, xd, m, adj, off, h, st, ())
+pub fn bfs_loop_1(xe: Array<((Int63, Int63), Int63)>, m: Int63, adj: Array<Int63>, off: Array<Int63>, h: Int63, st: Rc<bst>) -> Rc<bst> {
+  bfs_loop(xe, m, adj, off, h, st, ())
 }
 
 // Rocq: Joggers.joggers_implem.bfs_loop (local: bfs_loop)
 // Variant: uncurried, lifted
-pub fn bfs_loop(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63, adj: Array<Int63>, off: Array<Int63>, h: Int63, st: Rc<bst>, _H: ()) -> Rc<bst> {
+pub fn bfs_loop(xe: Array<((Int63, Int63), Int63)>, m: Int63, adj: Array<Int63>, off: Array<Int63>, h: Int63, st: Rc<bst>, _H: ()) -> Rc<bst> {
   let tmp = h < tl(&st);
   match bdec(tmp) {
     sumbool::left => {
@@ -315,29 +332,18 @@ pub fn bfs_loop(xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, m: Int63, 
       std::mem::drop(tmp_2);
       let tmp_4 = off.get_cloned(u + int63!(1));
       let tmp_5 = off.get_cloned(u);
-      let xa_clone = Clone::clone(&xa);
-      let xb_clone = Clone::clone(&xb);
-      let xd_clone = Clone::clone(&xd);
+      let xe_clone = Clone::clone(&xe);
       let adj_clone = Clone::clone(&adj);
-      let st_ = scan_loop_1(xa_clone, xb_clone, xd_clone, m, adj_clone, u, tmp_3, tmp_4, tmp_5, st);
-      bfs_loop(xa, xb, xd, m, adj, off, h + int63!(1), st_, ())
+      let st_ = scan_loop_1(xe_clone, m, adj_clone, u, tmp_3, tmp_4, tmp_5, st);
+      bfs_loop(xe, m, adj, off, h + int63!(1), st_, ())
     },
     sumbool::right => {
-      std::mem::drop(xa);
-      std::mem::drop(xb);
-      std::mem::drop(xd);
+      std::mem::drop(xe);
       std::mem::drop(adj);
       std::mem::drop(off);
       st
     },
   }
-}
-
-// Rocq: Corelib.Init.Datatypes.fst
-pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
-  let p_0_clone = Clone::clone(&p.0);
-  std::mem::drop(p);
-  p_0_clone
 }
 
 // Rocq: Corelib.Init.Datatypes.andb
@@ -410,27 +416,25 @@ pub fn sweep_loop(s: Int63, inl: Array<bool>, ord_1: Array<Int63>, par_1: Array<
 
 // Rocq: Joggers.joggers_implem.joggers_impl
 // Variant: uncurried
-pub fn joggers_impl(n: Int63, s: Int63, xa: Array<Int63>, xb: Array<Int63>, xd: Array<Int63>, xl: Array<Int63>) -> Int63 {
-  let m = xa.length();
+pub fn joggers_impl(n: Int63, s: Int63, xe: Array<((Int63, Int63), Int63)>, xl: Array<Int63>) -> Int63 {
+  let m = xe.length();
   let K = m + m;
   let V = n + int63!(1);
   let tmp = xl.length();
   let inl = lamp_loop_1(xl, tmp, int63!(0), Array::<bool>::make(V, false));
   let tmp_1 = Array::<Int63>::make(V, int63!(0));
-  let xa_clone = Clone::clone(&xa);
-  let xb_clone = Clone::clone(&xb);
-  let cnt = cnt_loop_1(xa_clone, xb_clone, m, K, int63!(0), tmp_1);
+  let xe_clone = Clone::clone(&xe);
+  let cnt = cnt_loop_1(xe_clone, m, K, int63!(0), tmp_1);
   let tmp_2 = Array::<Int63>::make(V + int63!(1), int63!(0));
   let tmp_3 = Array::<Int63>::make(V, int63!(0));
   let oc = off_loop_1(cnt, V, int63!(0), tmp_2, tmp_3);
   let oc_clone = Clone::clone(&oc);
   let tmp_4 = snd::<Array<Int63>, Array<Int63>>(oc_clone);
   let tmp_5 = Array::<Int63>::make(K, int63!(0));
-  let xa_clone_1 = Clone::clone(&xa);
-  let xb_clone_1 = Clone::clone(&xb);
-  let adj = fill_loop_1(xa_clone_1, xb_clone_1, m, K, int63!(0), tmp_4, tmp_5);
+  let xe_clone_1 = Clone::clone(&xe);
+  let adj = fill_loop_1(xe_clone_1, m, K, int63!(0), tmp_4, tmp_5);
   let st0 = Rc::new(bst { vis: Array::<bool>::make(V, false).set(int63!(1), true), dst: Array::<Int63>::make(V, int63!(0)), par: Array::<Int63>::make(V, int63!(0)), pe: Array::<Int63>::make(V, int63!(0)), ord: Array::<Int63>::make(n, int63!(0)).set(int63!(0), int63!(1)), tl: int63!(1) });
-  let st = bfs_loop_1(xa, xb, xd, m, adj, fst::<Array<Int63>, Array<Int63>>(oc), int63!(0), st0);
+  let st = bfs_loop_1(xe, m, adj, fst::<Array<Int63>, Array<Int63>>(oc), int63!(0), st0);
   let st_clone = Rc::clone(&st);
   let tmp_6 = ord(st_clone);
   let st_clone_1 = Rc::clone(&st);

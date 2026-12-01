@@ -113,13 +113,11 @@ Record valid_input (section_count : N)
     The output is the maximum bitwise AND of section ORs over all partitions into the
     requested number of nonempty circular sections. *)
 Definition best_and_spec (section_count : N)
-  (integers : list N)
-  (output : N) : Prop :=
+  (integers : list N) (output : N) : Prop :=
   (exists sections, division integers section_count sections
     /\
      and_powers sections = output) /\
-  forall sections, division integers section_count sections
-    ->
+  forall sections, division integers section_count sections ->
     and_powers sections <= output.
 
 (** ** Complexity *)
@@ -151,12 +149,11 @@ Program best_and : uint -> array uint -> uint.
     returns a represented output satisfying
     [best_and_spec]. *)
 Specification best_and_correct :
-  forall (section_count : N) (integers : list N)
-         (section_count_int : uint)
-           (integers_arr : array uint),
+  forall (section_count : N) (integers : list N) (section_count_int : uint)
+         (integers_arr : array uint),
   valid_input section_count integers ->
-  repr section_count_int section_count
-    -> repr integers_arr integers ->
+  repr section_count_int section_count ->
+  repr integers_arr integers ->
   exists output : N,
     repr (best_and section_count_int integers_arr) output /\
     best_and_spec section_count integers output.
@@ -170,12 +167,11 @@ Complexity best_and_cost for best_and.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1) + c2 steps of the cost model on a valid input, n the number of integers (a fixed number of candidate bits, each tested by a constant number of passes over the unrolled circle), for two constants
     quantified before the inputs, on every valid input. [@requirement best_and_time_spec] *)
 Specification best_and_time : exists c1 c2 : nat,
-  forall (section_count : N) (integers : list N)
-  (section_count_int : uint)
-  (integers_arr : array uint),
+  forall (section_count : N) (integers : list N) (section_count_int : uint)
+         (integers_arr : array uint),
   valid_input section_count integers ->
-  repr section_count_int section_count
-  -> repr integers_arr integers ->
+  repr section_count_int section_count ->
+  repr integers_arr integers ->
   best_and_time_spec c1 c2 (size integers_arr) (cost2 best_and_cost section_count_int integers_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

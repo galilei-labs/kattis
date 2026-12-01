@@ -65,6 +65,20 @@ pub fn diag_loop(n: Int63, i: Int63, T: Array<Int63>, _H: ()) -> Array<Int63> {
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Slowleak.slowleak_implem.setmin
 // Variant: uncurried
 pub fn setmin(T: Array<Int63>, p: Int63, s: Int63) -> Array<Int63> {
@@ -78,30 +92,30 @@ pub fn setmin(T: Array<Int63>, p: Int63, s: Int63) -> Array<Int63> {
 
 // Rocq: Slowleak.slowleak_implem.edge_loop
 // Variant: uncurried
-pub fn edge_loop_1(n: Int63, xi: Array<Int63>, xj: Array<Int63>, xk: Array<Int63>, m: Int63, e: Int63, T: Array<Int63>) -> Array<Int63> {
-  edge_loop(n, xi, xj, xk, m, e, T, ())
+pub fn edge_loop_1(n: Int63, roads: Array<((Int63, Int63), Int63)>, m: Int63, e: Int63, T: Array<Int63>) -> Array<Int63> {
+  edge_loop(n, roads, m, e, T, ())
 }
 
 // Rocq: Slowleak.slowleak_implem.edge_loop (local: edge_loop)
 // Variant: uncurried, lifted
-pub fn edge_loop(n: Int63, xi: Array<Int63>, xj: Array<Int63>, xk: Array<Int63>, m: Int63, e: Int63, T: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn edge_loop(n: Int63, roads: Array<((Int63, Int63), Int63)>, m: Int63, e: Int63, T: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = e < m;
   match bdec(tmp) {
     sumbool::left => {
-      let tmp_1 = xi.get_cloned(e);
-      let u = tmp_1 - int63!(1);
-      let tmp_2 = xj.get_cloned(e);
-      let v = tmp_2 - int63!(1);
-      let k = xk.get_cloned(e);
-      let tmp_3 = e + int63!(1);
-      let tmp_4 = setmin(T, u * n + v, k);
-      let tmp_5 = v * n;
-      edge_loop(n, xi, xj, xk, m, tmp_3, setmin(tmp_4, tmp_5 + u, k), ())
+      let roads_ref = &roads;
+      let r = roads_ref.get_cloned(e);
+      let r_clone = Clone::clone(&r);
+      let u = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(r_clone)) - int63!(1);
+      let r_clone_1 = Clone::clone(&r);
+      let v = snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(r_clone_1)) - int63!(1);
+      let k = snd::<(Int63, Int63), Int63>(r);
+      let tmp_1 = e + int63!(1);
+      let tmp_2 = setmin(T, u * n + v, k);
+      let tmp_3 = v * n;
+      edge_loop(n, roads, m, tmp_1, setmin(tmp_2, tmp_3 + u, k), ())
     },
     sumbool::right => {
-      std::mem::drop(xi);
-      std::mem::drop(xj);
-      std::mem::drop(xk);
+      std::mem::drop(roads);
       T
     },
   }
@@ -323,11 +337,11 @@ pub fn dij_loop(n: Int63, M: Int63, tgt: Int63, V: Array<Int63>, T: Array<Int63>
 
 // Rocq: Slowleak.slowleak_implem.slowleak_impl
 // Variant: uncurried
-pub fn slowleak_impl(x: Int63, y: Int63, xs: Array<Int63>, xi: Array<Int63>, xj: Array<Int63>, xk: Array<Int63>) -> Rc<option<Int63>> {
+pub fn slowleak_impl(x: Int63, y: Int63, xs: Array<Int63>, roads: Array<((Int63, Int63), Int63)>) -> Rc<option<Int63>> {
   let tmp = x * x;
   let T0 = diag_loop_1(x, int63!(0), Array::<Int63>::make(tmp, __rocq_global_110));
-  let m = xi.length();
-  let T1 = edge_loop_1(x, xi, xj, xk, m, int63!(0), T0);
+  let m = roads.length();
+  let T1 = edge_loop_1(x, roads, m, int63!(0), T0);
   let T = fw_k_1(x, int63!(0), T1);
   let t = xs.length();
   let M = t + int63!(2);

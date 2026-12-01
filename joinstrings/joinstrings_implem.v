@@ -120,30 +120,35 @@ Proof. intros. destruct H. reflexivity. Qed.
 
 (* Operations k .. m-1: splice the list of y = b-1 after the list of
    x = a-1. *)
-Fixpoint ops_loop (xa xb : array int) (m k : int) (nx tl : array int)
+Elpi complexity fst.
+Elpi complexity snd.
+
+Fixpoint ops_loop (xa : array (uint * uint)) (m k : int) (nx tl : array int)
     (H : Acc (Zwf 0) (gap m k)) {struct H} : array int * array int :=
   match bdec (k <? m) with
   | left Hk =>
-      let x := xa.[k] - 1 in
-      let y := xb.[k] - 1 in
+      let op := xa.[k] in
+      let x := fst op - 1 in
+      let y := snd op - 1 in
       let ty := tl.[y] in
       let tx := tl.[x] in
-      ops_loop xa xb m (k + 1) nx.[tx <- y] tl.[x <- ty]
+      ops_loop xa m (k + 1) nx.[tx <- y] tl.[x <- ty]
         (Acc_inv H (dec_step m k Hk))
   | right _ => (nx, tl)
   end.
 Elpi complexity ops_loop.
 Arguments ops_loop_cost : simpl never.
 
-Lemma ops_loop_eq : forall xa xb m k nx tl H,
-  ops_loop xa xb m k nx tl H =
+Lemma ops_loop_eq : forall xa m k nx tl H,
+  ops_loop xa m k nx tl H =
   match bdec (k <? m) with
   | left Hk =>
-      let x := xa.[k] - 1 in
-      let y := xb.[k] - 1 in
+      let op := xa.[k] in
+      let x := fst op - 1 in
+      let y := snd op - 1 in
       let ty := tl.[y] in
       let tx := tl.[x] in
-      ops_loop xa xb m (k + 1) nx.[tx <- y] tl.[x <- ty]
+      ops_loop xa m (k + 1) nx.[tx <- y] tl.[x <- ty]
         (Acc_inv H (dec_step m k Hk))
   | right _ => (nx, tl)
   end.
@@ -198,20 +203,18 @@ Lemma build_eq : forall xs ord lo hi H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Elpi complexity fst.
-Elpi complexity snd.
 
-Definition root_of (xa : array int) (m : int) : int :=
-  if m =? 0 then 0 else xa.[m - 1] - 1.
+Definition root_of (xa : array (uint * uint)) (m : int) : int :=
+  if m =? 0 then 0 else fst xa.[m - 1] - 1.
 Elpi complexity root_of.
 Arguments root_of_cost : simpl never.
 
-Definition joinstrings_impl (xs : array PrimString.string) (xa xb : array uint)
+Definition joinstrings_impl (xs : array PrimString.string) (xa : array (uint * uint))
     : PrimString.string :=
   let n := PArray.length xs in
   let m := PArray.length xa in
   let tl0 := init_loop n 0 (PArray.make n 0) (Zwf_well_founded 0 (gap n 0)) in
-  let nt := ops_loop xa xb m 0 (PArray.make n 0) tl0
+  let nt := ops_loop xa m 0 (PArray.make n 0) tl0
               (Zwf_well_founded 0 (gap m 0)) in
   let nx := fst nt in
   let tl := snd nt in
@@ -492,6 +495,45 @@ Proof.
 Qed.
 
 (* The state after the first k operations. *)
+(** The strings after all the operations, executed in the order given. *)
+Local Fixpoint column_run (strings : list string)
+  (targets sources : list N)
+    : list string :=
+  match targets, sources with
+  | target :: targets', source :: sources' =>
+      column_run (join strings target source) targets' sources'
+  | _, _ => strings
+  end.
+
+Lemma operations_distinct s ops : valid_input s ops ->
+  (forall i, (i < List.length (map fst ops))%nat -> nth i (map fst ops) 0%N <> nth i (map snd ops) 0%N).
+Proof.
+  intros [_ _ _ _ _ Bounds _].
+  intros k Hk. rewrite length_map in Hk.
+    rewrite (map_nth fst ops (0%N, 0%N)), (map_nth snd ops (0%N, 0%N)).
+    rewrite Forall_forall in Bounds. specialize (Bounds _ (nth_In ops (0%N, 0%N) Hk)).
+    destruct (nth k ops (0%N, 0%N)). cbn in *. tauto.
+Qed.
+
+Lemma operations_future s ops : valid_input s ops ->
+  (forall i j, (i < j)%nat -> (j < List.length (map fst ops))%nat ->
+    nth j (map fst ops) 0%N <> nth i (map snd ops) 0%N /\ nth j (map snd ops) 0%N <> nth i (map snd ops) 0%N).
+Proof.
+  intros [_ _ _ _ _ _ Future].
+  intros j k Hjk Hk. rewrite length_map in Hk.
+    rewrite !(map_nth fst ops (0%N, 0%N)), !(map_nth snd ops (0%N, 0%N)).
+    pose proof (nth_error_nth' ops (0%N, 0%N) Hk) as Ek.
+    pose proof (nth_error_nth' ops (0%N, 0%N) (n := j) ltac:(lia)) as Ej.
+    destruct (nth j ops (0%N, 0%N)) as [a b].
+    destruct (nth k ops (0%N, 0%N)) as [a' b'].
+    exact (Future j k a b a' b' Hjk Ej Ek).
+Qed.
+
+Lemma run_rows s ops : column_run s (map fst ops) (map snd ops) = run s ops.
+Proof. revert s. induction ops as [|[a b] rest IH]; intros s; [reflexivity|].
+  cbn [column_run map run fold_left fst snd]. apply IH.
+Qed.
+
 Definition run_k (s : list string) (a b : list N) (k : nat) : list string :=
   fold_left (fun st op => join st (fst op) (snd op)) (firstn k (combine a b)) s.
 
@@ -507,15 +549,15 @@ Proof.
 Qed.
 
 Lemma run_fold : forall s a b,
-  run s a b = fold_left (fun st op => join st (fst op) (snd op)) (combine a b) s.
+  column_run s a b = fold_left (fun st op => join st (fst op) (snd op)) (combine a b) s.
 Proof.
   intros s a. revert s. induction a as [|x a IH]; intros s [|y b];
-    cbn [run combine fold_left fst snd]; try reflexivity.
+    cbn [column_run combine fold_left fst snd]; try reflexivity.
   apply IH.
 Qed.
 
 Lemma run_k_all : forall s a b,
-  List.length a = List.length b -> run_k s a b (List.length a) = run s a b.
+  List.length a = List.length b -> run_k s a b (List.length a) = column_run s a b.
 Proof.
   intros s a b Hab. unfold run_k. rewrite run_fold.
   rewrite firstn_all2; [reflexivity|]. rewrite length_combine. lia.
@@ -533,25 +575,24 @@ Proof.
 Qed.
 
 (* Neither index of operation k has been emptied by an earlier one. *)
-Lemma alive_ops : forall s a b k, valid_input s a b ->
+Lemma alive_ops : forall (a b : list N) k, List.length a = List.length b -> (forall i j, (i < j)%nat -> (j < List.length a)%nat ->
+    nth j a 0%N <> nth i b 0%N /\ nth j b 0%N <> nth i b 0%N) ->
   (k < List.length a)%nat ->
   ~ In (nth k a 0%N) (firstn k b) /\ ~ In (nth k b 0%N) (firstn k b).
 Proof.
-  intros s a b k Hv Hk.
-  destruct Hv as [_ _ _ _ Hla Hlb _ _ _ Hfut].
-  assert (Lab : List.length a = List.length b) by (unfold len in *; lia).
+  intros a b k Lab Hfut Hk.
   split; intro H; destruct (In_firstn_nth _ _ _ H) as (i & Hik & Hil & Hn);
     destruct (Hfut i k Hik Hk) as [H1 H2]; congruence.
 Qed.
 
-Lemma run_k_len_tot : forall s a b, valid_input s a b ->
+Lemma run_k_len_tot : forall s a b, List.length a = List.length b ->
+  Forall (fun i => (1 <= i <= len s)%N) a ->
+  Forall (fun i => (1 <= i <= len s)%N) b ->
+  (forall i, (i < List.length a)%nat -> nth i a 0%N <> nth i b 0%N) ->
   forall k, (k <= List.length a)%nat ->
   List.length (run_k s a b k) = List.length s /\ tot (run_k s a b k) = tot s.
 Proof.
-  intros s a b Hv k. induction k as [| k IH]; intros Hk; [split; reflexivity|].
-  pose proof Hv as Hv'.
-  destruct Hv' as [_ _ _ _ Hla Hlb Hva Hvb Hneq _].
-  assert (Lab : List.length a = List.length b) by (unfold len in *; lia).
+  intros s a b Lab Hva Hvb Hneq k. induction k as [| k IH]; intros Hk; [split; reflexivity|].
   destruct (IH ltac:(lia)) as [IL IT].
   rewrite run_k_succ by (exact Hk || exact Lab).
   destruct (valid_node s a k Hva ltac:(lia)) as (x & Hx & Ex).
@@ -712,16 +753,20 @@ Proof.
   rewrite !ofn_spec in E by lia. lia.
 Qed.
 
-Lemma get_uint : forall (xa : array uint) (a : list N), repr xa a ->
-  forall k, (k < List.length a)%nat ->
-  (φ (xa.[of_Z (Z.of_nat k)])) = Z.of_N (nth k a 0%N).
+Lemma operation_field (xa : array (uint * uint)) (ops : list (N * N))
+    (p : uint * uint -> uint) (f : N * N -> N) :
+  repr xa ops -> (forall c r, repr c r -> repr (p c) (f r)) ->
+  forall k, (k < List.length (map f ops))%nat ->
+  φ (p xa.[of_Z (Z.of_nat k)]) = Z.of_N (nth k (map f ops) 0%N).
 Proof.
-  intros xa a [Hl Hc] k Hk.
-  destruct (Hc k Hk) as (m & Hm & Hr).
-  unfold repr, repr_uint in Hr.
-  erewrite nth_error_nth by exact Hm. rewrite <- Hr.
-  rewrite Z2N.id by (pose proof (to_Z_bounded (xa.[of_Z (Z.of_nat k)])); lia).
-  reflexivity.
+  intros [_ H] F k K. rewrite length_map in K.
+  destruct (H _ K) as (r & E & R).
+  pose proof (eq_trans (nth_error_map f _ ops) (f_equal (option_map f) E)) as G.
+  pose proof (F _ _ R) as V. unfold repr, repr_uint in V.
+  rewrite (nth_error_nth _ _ 0%N G).
+  transitivity (Z.of_N (Z.to_N (φ (p xa.[of_Z (Z.of_nat k)])))).
+  - symmetry. apply Z2N.id, to_Z_bounded.
+  - exact (f_equal Z.of_N V).
 Qed.
 
 Lemma repr_len : forall {A M} `{Repr A M} (x : array A) (l : list M), repr x l ->
@@ -758,51 +803,60 @@ Proof.
     split; [exact Hlen|]. intros j Hj. apply Hinv. lia.
 Qed.
 
-Lemma ops_loop_spec : forall s a b (xa xb : array uint) (NN M : int),
-  valid_input s a b -> repr xa a -> repr xb b ->
+Lemma ops_loop_spec : forall s a b (xa : array (uint * uint)) (NN M : int),
+  (1 <= len s <= 10 ^ 5)%N ->
+  List.length a = List.length b ->
+  Forall (fun i => (1 <= i <= len s)%N) a ->
+  Forall (fun i => (1 <= i <= len s)%N) b ->
+  (forall i, (i < List.length a)%nat -> nth i a 0%N <> nth i b 0%N) ->
+  (forall i j, (i < j)%nat -> (j < List.length a)%nat ->
+    nth j a 0%N <> nth i b 0%N /\ nth j b 0%N <> nth i b 0%N) -> (forall k, (k < List.length a)%nat -> φ (fst xa.[of_Z (Z.of_nat k)]) = Z.of_N (nth k a 0%N)) -> (forall k, (k < List.length b)%nat -> φ (snd xa.[of_Z (Z.of_nat k)]) = Z.of_N (nth k b 0%N)) ->
   (φ NN) = Z.of_nat (List.length s) -> (φ M) = Z.of_nat (List.length a) ->
   forall z k nx tl H, gap M k = z -> ((φ k) <= (φ M))%Z ->
   PArray.length nx = NN -> PArray.length tl = NN ->
   inv (List.length s) s b (Z.to_nat (φ k)) (run_k s a b (Z.to_nat (φ k))) (rd nx) (rd tl) ->
-  let R := ops_loop xa xb M k nx tl H in
+  let R := ops_loop xa M k nx tl H in
   PArray.length (fst R) = NN /\ PArray.length (snd R) = NN /\
   inv (List.length s) s b (List.length a) (run_k s a b (List.length a))
     (rd (fst R)) (rd (snd R)).
 Proof.
-  intros s a b xa xb NN M Hv Ha Hb HN HM z.
+  intros s a b xa NN M Hvn Lab Hva Hvb Hneq Hfut Ha Hb HN HM z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros k nx tl H Hz Hkm Hnx Htl Hinv R. unfold R. clear R.
   rewrite ops_loop_eq. destruct (bdec (k <? M)) as [Hk | Hk].
   - pose proof Hk as Hk'. rewrite ltb_spec in Hk'.
     pose proof (to_Z_bounded k) as Bk.
-    pose proof Hv as Hv'.
-    destruct Hv' as [Hvn _ _ _ Hla Hlb Hva Hvb Hneq _].
-    unfold len in Hvn, Hla, Hlb.
-    assert (Lab : List.length a = List.length b) by lia.
+    unfold len in Hvn.
     set (kn := Z.to_nat (φ k)) in *.
     assert (Ekn : (φ k) = Z.of_nat kn) by (unfold kn; lia).
     assert (Hkn : (kn < List.length a)%nat) by lia.
     destruct (valid_node s a kn Hva Hkn) as (x & Hx & Ex).
     destruct (valid_node s b kn Hvb ltac:(lia)) as (y & Hy & Ey).
     assert (Ek : k = of_Z (Z.of_nat kn)) by (apply int_ofn; exact Ekn).
-    assert (Hxa : (φ (xa.[k])) = (Z.of_nat x + 1)%Z)
-      by (rewrite Ek, (get_uint xa a Ha kn Hkn), Ex; lia).
-    assert (Hyb : (φ (xb.[k])) = (Z.of_nat y + 1)%Z)
-      by (rewrite Ek, (get_uint xb b Hb kn ltac:(lia)), Ey; lia).
-    assert (Exi : xa.[k] - 1 = of_Z (Z.of_nat x))
-      by (apply int_ofn; sia).
-    assert (Eyi : xb.[k] - 1 = of_Z (Z.of_nat y))
-      by (apply int_ofn; sia).
+    assert (Hxa : (φ (fst xa.[k])) = (Z.of_nat x + 1)%Z)
+      by (rewrite Ek, (Ha kn Hkn), Ex; lia).
+    assert (Hyb : (φ (snd xa.[k])) = (Z.of_nat y + 1)%Z)
+      by (rewrite Ek, (Hb kn ltac:(lia)), Ey; lia).
+    assert (Exi : fst xa.[k] - 1 = of_Z (Z.of_nat x)).
+    { apply int_ofn. rewrite sub_spec, Hxa. change (φ 1) with 1%Z.
+      replace (Z.of_nat x + 1 - 1)%Z with (Z.of_nat x) by lia.
+      apply Z.mod_small. pose proof (to_Z_bounded (fst xa.[k])) as B.
+      clear - B Hxa. lia. }
+    assert (Eyi : snd xa.[k] - 1 = of_Z (Z.of_nat y)).
+    { apply int_ofn. rewrite sub_spec, Hyb. change (φ 1) with 1%Z.
+      replace (Z.of_nat y + 1 - 1)%Z with (Z.of_nat y) by lia.
+      apply Z.mod_small. pose proof (to_Z_bounded (snd xa.[k])) as B.
+      clear - B Hyb. lia. }
     cbv zeta.
     lazymatch goal with
-    |- context [ops_loop _ _ _ _ (?nx0.[?tl0.[?X] <- ?Y]) (?tl1.[?X' <- ?tl2.[?Y']]) _] =>
+    |- context [ops_loop _ _ _ (?nx0.[?tl0.[?X] <- ?Y]) (?tl1.[?X' <- ?tl2.[?Y']]) _] =>
       assert (Exi' : X = of_Z (Z.of_nat x)) by exact Exi;
       assert (Eyi' : Y = of_Z (Z.of_nat y)) by exact Eyi;
       assert (Exi'' : X' = of_Z (Z.of_nat x)) by exact Exi;
       assert (Eyi'' : Y' = of_Z (Z.of_nat y)) by exact Eyi;
       rewrite ?Exi', ?Eyi', ?Exi'', ?Eyi''
     end.
-    destruct (alive_ops s a b kn Hv Hkn) as [Ax Ay].
+    destruct (alive_ops a b kn Lab Hfut Hkn) as [Ax Ay].
     rewrite Ex in Ax. rewrite Ey in Ay.
     assert (Hxy : x <> y).
     { intro E. apply (Hneq kn Hkn). rewrite Ex, Ey, E. reflexivity. }
@@ -813,22 +867,25 @@ Proof.
     assert (Etx : tl.[of_Z (Z.of_nat x)] = of_Z (Z.of_nat (rd tl x)))
       by (apply int_ofn; apply rd_phi).
     rewrite Etx.
-    assert (Hk1 : (φ (k + 1)) = ((φ k) + 1)%Z) by sia.
-    eapply IH; [ | reflexivity | lia | | | ].
+    assert (Hk1 : (φ (k + 1)) = ((φ k) + 1)%Z) by (clear - Hk; sia).
+    eapply IH; [ | reflexivity | clear - Hk1 Hk; sia | | | ].
     + rewrite <- Hz. apply dec_step. exact Hk.
     + rewrite alength_set. exact Hnx.
     + rewrite alength_set. exact Htl.
-    + replace (Z.to_nat (φ (k + 1))) with (S kn) by lia.
+    + replace (Z.to_nat (φ (k + 1))) with (S kn) by (clear - Hk1 Ekn; lia).
       rewrite run_k_succ by (exact Hkn || exact Lab).
       rewrite Ex, Ey.
-      destruct (run_k_len_tot s a b Hv kn ltac:(lia)) as [Lst _].
+      destruct (run_k_len_tot s a b Lab Hva Hvb Hneq kn ltac:(clear - Hkn; lia)) as [Lst _].
       apply inv_step with (rd nx) (rd tl); auto.
-      * rewrite (firstn_S_snoc b kn 0%N) by lia. rewrite Ey. reflexivity.
-      * rewrite rd_set_same by lia.
-        rewrite ofn_spec by lia. lia.
-      * intros v Hv1 Hv2. apply rd_set_other; lia.
-      * rewrite rd_set_same by lia. reflexivity.
-      * intros u Hu1 Hu2. apply rd_set_other; lia.
+      * rewrite (firstn_S_snoc b kn 0%N) by (clear - Hkn Lab; lia). rewrite Ey. reflexivity.
+      * rewrite rd_set_same by (rewrite Hnx, HN; clear - Tx; lia).
+        rewrite ofn_spec by (pose proof (to_Z_bounded NN) as B; clear - Hy HN B; lia).
+        clear. lia.
+      * intros v Hv1 Hv2. pose proof (to_Z_bounded NN) as B.
+        apply rd_set_other; rewrite ?Hnx, ?HN; clear - Hv1 Hv2 Tx HN B; lia.
+      * rewrite rd_set_same by (rewrite Htl, HN; clear - Hx; lia). reflexivity.
+      * intros u Hu1 Hu2. pose proof (to_Z_bounded NN) as B.
+        apply rd_set_other; rewrite ?Htl, ?HN; clear - Hu1 Hu2 Hx HN B; lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hk.
     replace (Z.to_nat (φ k)) with (List.length a) in Hinv by lia.
     split; [exact Hnx|]. split; [exact Htl | exact Hinv].
@@ -1012,13 +1069,16 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 (* The remaining node: r = a_(N-1) - 1, or 0 when N = 1. *)
-Lemma root_spec : forall s a b (xa : array uint), valid_input s a b -> repr xa a ->
+Lemma root_spec : forall (s : list string) (a b : list N) (xa : array (uint * uint)), (1 <= len s <= 10 ^ 5)%N ->
+  Forall (fun i => (1 <= i <= len s)%N) a ->
+  (forall i, (i < List.length a)%nat -> nth i a 0%N <> nth i b 0%N) ->
+  (forall i j, (i < j)%nat -> (j < List.length a)%nat ->
+    nth j a 0%N <> nth i b 0%N /\ nth j b 0%N <> nth i b 0%N) ->
+  φ (PArray.length xa) = Z.of_nat (List.length a) -> (forall k, (k < List.length a)%nat -> φ (fst xa.[of_Z (Z.of_nat k)]) = Z.of_N (nth k a 0%N)) ->
   exists rn, (φ (root_of xa (PArray.length xa))) = Z.of_nat rn /\
              (rn < List.length s)%nat /\ alive b (List.length a) rn.
 Proof.
-  intros s a b xa Hv Ha. pose proof Hv as Hv'.
-  destruct Hv' as [Hvn _ _ _ Hla Hlb Hva _ Hneq Hfut]. unfold len in *.
-  pose proof (repr_len xa a Ha) as HM.
+  intros s a b xa Hvn Hva Hneq Hfut HM Ha. unfold len in *.
   unfold root_of. destruct (PArray.length xa =? 0) eqn:E0.
   - rewrite Uint63.eqb_spec in E0. rewrite E0 in HM. change (φ 0) with 0%Z in HM.
     exists 0%nat. split; [reflexivity|]. split; [lia|].
@@ -1032,8 +1092,8 @@ Proof.
     assert (EM : PArray.length xa - 1 = of_Z (Z.of_nat m1)).
     { apply int_ofn. rewrite sub_spec, HM. change (φ 1) with 1%Z.
       rewrite Z.mod_small; [unfold m1; lia | rewrite wB_val; lia]. }
-    assert (Hxa : (φ (xa.[PArray.length xa - 1])) = (Z.of_nat x + 1)%Z).
-    { rewrite EM, (get_uint xa a Ha m1 ltac:(unfold m1; lia)), Ex. lia. }
+    assert (Hxa : (φ (fst xa.[PArray.length xa - 1])) = (Z.of_nat x + 1)%Z).
+    { rewrite EM, (Ha m1 ltac:(unfold m1; lia)), Ex. lia. }
     exists x.
     lazymatch goal with
     |- ((φ (?X - 1)) = _) /\ _ => assert (HX : (φ X) = (Z.of_nat x + 1)%Z) by exact Hxa
@@ -1050,18 +1110,28 @@ Proof.
 Qed.
 
 Lemma joinstrings_impl_correct :
-  forall (s : list string) (a b : list N)
-         (xs : array PrimString.string) (xa xb : array uint),
-  valid_input s a b -> repr xs s -> repr xa a -> repr xb b ->
-  exists o : string, repr (joinstrings_impl xs xa xb) o /\
-                     joinstrings_spec s a b o.
+  forall (s : list string) (ops : list (N * N))
+         (xs : array PrimString.string) (xa : array (uint * uint)),
+  valid_input s ops -> repr xs s -> repr xa ops ->
+  exists o : string, repr (joinstrings_impl xs xa) o /\ joinstrings_spec s ops o.
 Proof.
-  intros s a b xs xa xb Hv Hs Ha Hb.
-  pose proof Hv as Hv'.
-  destruct Hv' as [Hvn _ _ Hvt Hla Hlb _ _ _ _]. unfold len in *.
-  assert (Lab : List.length a = List.length b) by lia.
+  intros s ops xs xa Hv Hs Hrows. pose proof (operations_distinct s ops Hv) as Hneq.
+  pose proof (operations_future s ops Hv) as Hfut.
+  destruct Hv as [Hvn _ _ Hvt Hcount Bounds _].
+  set (a := map fst ops) in *. set (b := map snd ops) in *.
+  pose proof (operation_field xa ops fst fst Hrows (fun _ _ H => proj1 H)) as Ha.
+  pose proof (operation_field xa ops snd snd Hrows (fun _ _ H => proj2 H)) as Hb.
+  fold a in Ha. fold b in Hb.
+  assert (HM : φ (PArray.length xa) = Z.of_nat (List.length a))
+    by (unfold a; rewrite length_map; exact (repr_len xa ops Hrows)).
+  assert (Lab : List.length a = List.length b) by (unfold a, b; now rewrite !length_map).
+  assert (Hva : Forall (fun i => (1 <= i <= len s)%N) a).
+  { unfold a. rewrite Forall_map. eapply Forall_impl; [|exact Bounds]. intros [u v] H. exact (proj1 H). }
+  assert (Hvb : Forall (fun i => (1 <= i <= len s)%N) b).
+  { unfold b. rewrite Forall_map. eapply Forall_impl; [|exact Bounds]. intros [u v] H. exact (proj1 (proj2 H)). }
+  assert (Hla : len a = (len s - 1)%N) by (unfold a, len in *; now rewrite length_map).
+  unfold len in Hvn, Hla.
   pose proof (repr_len xs s Hs) as HN.
-  pose proof (repr_len xa a Ha) as HM.
   unfold joinstrings_impl.
   set (NN := PArray.length xs) in *.
   set (M := PArray.length xa) in *.
@@ -1080,16 +1150,16 @@ Proof.
     rewrite Ctl0 by (rewrite ofn_spec by lia; lia).
     rewrite ofn_spec by lia. lia. }
   (* the splices *)
-  pose proof (ops_loop_spec s a b xa xb NN M Hv Ha Hb HN HM _ 0
+  pose proof (ops_loop_spec s a b xa NN M Hvn Lab Hva Hvb Hneq Hfut Ha Hb HN HM _ 0
                 (PArray.make NN 0) tl0 (Zwf_well_founded 0 (gap M 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; lia) Hmk Ltl0 Hinv0) as Hops.
   cbv zeta in Hops.
-  set (nt := ops_loop xa xb M 0 (PArray.make NN 0) tl0 (Zwf_well_founded 0 (gap M 0)))
+  set (nt := ops_loop xa M 0 (PArray.make NN 0) tl0 (Zwf_well_founded 0 (gap M 0)))
     in *.
   destruct Hops as (Lnx & Ltl & Hinv).
   rewrite run_k_all in Hinv by exact Lab.
   (* the remaining list *)
-  destruct (root_spec s a b xa Hv Ha) as (rn & Hr & Hrn & Ar).
+  destruct (root_spec s a b xa Hvn Hva Hneq Hfut HM Ha) as (rn & Hr & Hrn & Ar).
   fold M in Hr.
   set (r := root_of xa M) in *.
   destruct Hinv as [L [HL _]].
@@ -1114,9 +1184,9 @@ Proof.
                (Zwf_well_founded 0 (gap NN 0))) in *.
   destruct Hw as (Lord & Hc & Cord).
   (* the output *)
-  destruct (run_k_len_tot s a b Hv (List.length a) ltac:(lia)) as [_ Tot].
+  destruct (run_k_len_tot s a b Lab Hva Hvb Hneq (List.length a) ltac:(lia)) as [_ Tot].
   rewrite run_k_all in Tot by exact Lab.
-  pose proof (nth_le_tot (run s a b) rn) as Tr.
+  pose proof (nth_le_tot (column_run s a b) rn) as Tr.
   rewrite total_tot in Hvt.
   pose proof (build_spec s xs (L rn) (fst oc) Hs Br Cord
                 ltac:(rewrite <- Sr; lia) ltac:(lia)
@@ -1125,29 +1195,22 @@ Proof.
                 ltac:(lia)) as Hbuild.
   change (φ 0) with 0%Z in Hbuild. change (Z.to_nat 0) with 0%nat in Hbuild.
   rewrite Hc, Z.sub_0_r, Nat2Z.id, skipn_O, firstn_all in Hbuild.
-  exists (str (run s a b) (N.of_nat rn + 1)).
+  exists (str (column_run s a b) (N.of_nat rn + 1)).
   split.
   - rewrite str_node, Sr. exact Hbuild.
-  - exists (N.of_nat rn + 1)%N. split; [unfold len; lia|]. split; [|reflexivity].
-    unfold alive in Ar. rewrite firstn_all2 in Ar by lia. exact Ar.
+  - exists (N.of_nat rn + 1)%N. split; [unfold len; lia|]. split.
+    + intros target Hin. unfold alive in Ar. rewrite firstn_all2 in Ar by lia.
+      apply Ar. unfold b. apply in_map_iff. exists (target, (N.of_nat rn + 1)%N). auto.
+    + unfold a, b. rewrite run_rows. reflexivity.
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition joinstrings :
-  array PrimString.string -> array uint -> array uint -> PrimString.string
-  := joinstrings_impl.
+Definition joinstrings : array PrimString.string -> array (uint * uint) -> PrimString.string := joinstrings_impl.
 Elpi complexity joinstrings.
-
-Definition joinstrings_correct :
-  forall (s : list string) (a b : list N)
-         (xs : array PrimString.string) (xa xb : array uint),
-  valid_input s a b -> repr xs s -> repr xa a -> repr xb b ->
-  exists o : string, repr (joinstrings xs xa xb) o /\
-                     joinstrings_spec s a b o
-  := joinstrings_impl_correct.
+Definition joinstrings_correct := joinstrings_impl_correct.
 
 (* ------------------------------------------------------------------ *)
 (* Cost                                                                *)
@@ -1219,14 +1282,22 @@ Proof.
     exact (HG _ k kC tl tlC H HC (le_n _) : (@cost T (G n nC k kC tl tlC H HC) <= _)%nat) end.
 Qed.
 
-Lemma ops_loop_time xa xaC xb xbC m mC k kC nx nxC tl tlC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (ops_loop_cost stepsCM xa xaC) xb xbC) m mC) k kC) nx nxC) tl tlC) H HC)
+Ltac unpack_operation xs xsC i :=
+  let w := fresh "opC" in let row := fresh "op" in
+  set (w := array_elems xsC i) in *; clearbody w;
+  set (row := @PArray.get (uint * uint) xs i) in *;
+  change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) row) in w;
+  clearbody row; destruct w;
+  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+
+Lemma ops_loop_time xa xaC m mC k kC nx nxC tl tlC H HC :
+  (cost (extract (extract (extract (extract (extract (ops_loop_cost stepsCM xa xaC) m mC) k kC) nx nxC) tl tlC) H HC)
    <= 100 * Z.to_nat (gap m k) + 10)%nat.
 Proof.
   unfold ops_loop_cost. cbn.
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC m mC k kC nx nxC tl tlC H HC)] =>
+  match goal with |- context [@cost ?T (?G xa xaC m mC k kC nx nxC tl tlC H HC)] =>
     assert (HG : forall mm k kC nx nxC tl tlC H HC, (Z.to_nat (gap m k) <= mm)%nat ->
-       (cost (G xa xaC xb xbC m mC k kC nx nxC tl tlC H HC) <= 100 * Z.to_nat (gap m k) + 10)%nat) end.
+       (cost (G xa xaC m mC k kC nx nxC tl tlC H HC) <= 100 * Z.to_nat (gap m k) + 10)%nat) end.
   { induction mm as [|mm IH]; intros k' kC' nx' nxC' tl' tlC' [g] HC' Hm;
       cost_simpl;
       pose proof (bdec_time (k' <? m)%uint63 (bool_w (k' <? m)%uint63)) as HB;
@@ -1236,12 +1307,13 @@ Proof.
     - pose proof (gap_succ m k' e) as Hs.
       assert (Hm' : (Z.to_nat (gap m (k' + 1)) <= mm)%nat) by lia.
       set_simpl. zall ops_loop_cost.
-      match goal with |- context [@cost ?T (?G' xa xaC xb xbC m mC (k' + 1)%uint63 ?w ?d ?dC ?d2 ?dC2 ?a ?e)] =>
-        have HI := (IH (k' + 1)%uint63 w d dC d2 dC2 a e Hm' : (@cost T (G' xa xaC xb xbC m mC (k' + 1)%uint63 w d dC d2 dC2 a e) <= _)%nat) end.
+      match goal with |- context [@cost ?T (?G' xa xaC m mC (k' + 1)%uint63 ?w ?d ?dC ?d2 ?dC2 ?a ?e)] =>
+        have HI := (IH (k' + 1)%uint63 w d dC d2 dC2 a e Hm' : (@cost T (G' xa xaC m mC (k' + 1)%uint63 w d dC d2 dC2 a e) <= _)%nat) end.
+      unpack_operation xa xaC k'.
       lia.
     - lia. }
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC m mC k kC nx nxC tl tlC H HC)] =>
-    exact (HG _ k kC nx nxC tl tlC H HC (le_n _) : (@cost T (G xa xaC xb xbC m mC k kC nx nxC tl tlC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G xa xaC m mC k kC nx nxC tl tlC H HC)] =>
+    exact (HG _ k kC nx nxC tl tlC H HC (le_n _) : (@cost T (G xa xaC m mC k kC nx nxC tl tlC H HC) <= _)%nat) end.
 Qed.
 
 Lemma walk_time nx nxC t tC n nC cur curC i iC ord ordC H HC :
@@ -1335,7 +1407,8 @@ Qed.
 Lemma root_of_time xa xaC m mC :
   (cost (extract (root_of_cost stepsCM xa xaC) m mC) <= 20)%nat.
 Proof.
-  unfold root_of_cost. cost_simpl. destruct (m =? 0)%uint63; cbn; lia.
+  unfold root_of_cost. cost_simpl. destruct (m =? 0)%uint63; cost_simpl; try lia.
+  unpack_operation xa xaC (m - 1)%uint63. lia.
 Qed.
 
 Ltac gen_init := repeat match goal with |- context [@cost ?T ?X] =>
@@ -1344,9 +1417,9 @@ Ltac gen_init := repeat match goal with |- context [@cost ?T ?X] =>
     have Hc := (init_loop_time a aC b bC c cC H HC : (@cost T X <= _)%nat);
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 Ltac gen_ops := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (ops_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?H ?HC =>
+  lazymatch X with extract (extract (extract (extract (extract (ops_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?H ?HC =>
     let Hc := fresh "Hops" in
-    have Hc := (ops_loop_time a aC b bC c cC d dC e eC f fC H HC : (@cost T X <= _)%nat);
+    have Hc := (ops_loop_time a aC b bC c cC d dC e eC H HC : (@cost T X <= _)%nat);
     revert Hc; generalize (@cost T X); intros ? Hc end end.
 Ltac gen_walk := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (extract (walk_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?H ?HC =>
@@ -1380,13 +1453,13 @@ Proof.
   - cbn [snd]. exact Hi.
 Qed.
 
-Lemma joinstrings_impl_time xs xa xb :
+Lemma joinstrings_impl_time xs xa :
   (φ (PArray.length xa) <= φ (PArray.length xs))%Z ->
-  (cost3 joinstrings_impl_cost xs xa xb <= Z.to_nat (φ (PArray.length xs)) * 500 + 500)%nat.
+  (cost2 joinstrings_impl_cost xs xa <= Z.to_nat (φ (PArray.length xs)) * 500 + 500)%nat.
 Proof.
   intros Hm.
   remember (Z.to_nat (φ (PArray.length xs)) * 500 + 500)%nat as R eqn:ER.
-  unfold cost3, joinstrings_impl_cost. cost_simpl.
+  unfold cost2, joinstrings_impl_cost. cost_simpl.
   zall make_cost. make_simpl. zall init_loop_cost. zall ops_loop_cost.
   gen_init. gen_ops.
   zall walk_cost. zall build_cost. zall root_of_cost.
@@ -1396,7 +1469,7 @@ Proof.
     assert (Hb2 : (n2 + 100 <= Nat.max (Z.to_nat (φ (PArray.length xs))) 1 * 200)%nat)
       by (revert Hbuild Hh; unfold gap; change (φ 0) with 0%Z; rewrite Z.sub_0_r; pose proof (to_Z_bounded h); intros; lia);
     clear Hbuild Hh end.
-  cost_destruct_witness (ops_loop xa xb (PrimArray.length xa) 0 (make (PrimArray.length xs) 0%uint63)
+  cost_destruct_witness (ops_loop xa (PrimArray.length xa) 0 (make (PrimArray.length xs) 0%uint63)
      (init_loop (PrimArray.length xs) 0 (make (PrimArray.length xs) 0%uint63) (Zwf_well_founded 0 (gap (PrimArray.length xs) 0)))
      (Zwf_well_founded 0 (gap (PrimArray.length xa) 0))) as [nx nxC tl tlC] eqn:EO.
   cost_simpl.
@@ -1406,23 +1479,22 @@ Proof.
 Qed.
 
 Theorem joinstrings_time : exists c1 c2 : nat,
-  forall (strings : list string) (targets sources : list N)
-  (strings_arr : array PrimString.string)
-  (targets_arr sources_arr : array uint),
-  valid_input strings targets sources ->
-  repr strings_arr strings -> repr targets_arr targets ->
-  repr sources_arr sources ->
-  (cost3 joinstrings_cost strings_arr targets_arr sources_arr <= c1 * (size strings_arr + 1) + c2)%nat.
+  forall (s : list string) (ops : list (N * N))
+         (xs : array PrimString.string) (xa : array (uint * uint)),
+  valid_input s ops -> repr xs s -> repr xa ops ->
+  joinstrings_time_spec c1 c2 (size xs) (cost2 joinstrings_cost xs xa).
 Proof.
   exists 500%nat, 500%nat.
-  intros s a b xs xa xb Hv Hs Ha Hb.
+  intros s ops xs xa Hv Hs Ha. unfold joinstrings_time_spec.
   remember (500 * (size xs + 1) + 500)%nat as RHS eqn:ERHS.
   assert (Hm : (φ (PArray.length xa) <= φ (PArray.length xs))%Z).
-  { destruct Hv as [Hvn _ _ _ Hla _ _ _ _ _]. unfold len in *.
-    rewrite (repr_len xs s Hs) (repr_len xa a Ha). lia. }
-  pose proof (joinstrings_impl_time xs xa xb Hm) as H.
-  unfold cost3 in *. unfold joinstrings_cost. cost_simpl.
-  unfold call_cost3, call_cost2 in H.
+  { destruct Hv as [Hvn _ _ _ Hla _ _]. unfold len in *.
+    pose proof (repr_len xs s Hs) as Hxs.
+    pose proof (repr_len xa ops Ha) as Hxa.
+    rewrite Hxs. rewrite Hxa. clear - Hla Hvn. lia. }
+  pose proof (joinstrings_impl_time xs xa Hm) as H.
+  unfold cost2 in *. unfold joinstrings_cost. cost_simpl.
+  unfold call_cost2 in H.
   assert (E : size xs = Z.to_nat (φ (PArray.length xs))) by reflexivity.
   rewrite E in ERHS. subst RHS.
   refine (Nat.le_trans _ _ _ H _).

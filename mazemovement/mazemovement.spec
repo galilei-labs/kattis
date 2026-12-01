@@ -96,42 +96,35 @@ Definition exit (rooms : list N)
     pairs have capacity zero. *)
 Definition cap (rooms : list N) (i j : N) : N :=
   let common := N.gcd (room rooms i) (room rooms j) in
-  if N.eqb i j then 0 else if 1 <? common then common else
-    0.
+  if N.eqb i j then 0 else if 1 <? common then common else 0.
 
 (** The total number of people leaving [position] per minute under [pattern]. *)
 Definition outflow (rooms : list N)
-  (pattern : N -> N -> N) (position : N)
-    : N :=
-  sum_below (fun j => pattern position j) (List.length
-    rooms).
+  (pattern : N -> N -> N) (position : N) : N :=
+  sum_below (fun j => pattern position j) (List.length rooms).
 (** The total number of people arriving at [position] per minute under [pattern]. *)
 Definition inflow (rooms : list N)
-  (pattern : N -> N -> N) (position : N)
-    : N :=
-  sum_below (fun j => pattern j position) (List.length
-    rooms).
+  (pattern : N -> N -> N) (position : N) : N :=
+  sum_below (fun j => pattern j position) (List.length rooms).
 
 (** A walking pattern from [entry_position] to [exit_position]: every
     passage is used within its limit in each direction, and nobody
     waits in a room other than [entry_position] and [exit_position]. *)
 Definition is_walk (rooms : list N)
-  (entry_position exit_position : N)
-    (pattern : N -> N -> N) : Prop :=
+  (entry_position exit_position : N) (pattern : N -> N -> N) : Prop :=
   (forall i j, i < len rooms -> j < len rooms ->
      pattern i j <= cap rooms i j) /\
   (forall position, position < len rooms ->
      position <> entry_position ->
        position <> exit_position ->
-     outflow rooms pattern position = inflow rooms pattern
-       position).
+     outflow rooms pattern position = inflow rooms pattern position).
 
 (** The number of people per minute entering the maze at
     [entry_position]. *)
 Definition entering (rooms : list N) (entry_position : N)
-    (pattern : N -> N -> N) : Z :=
-  (Z.of_N (outflow rooms pattern entry_position)
-   - Z.of_N (inflow rooms pattern entry_position))%Z.
+  (pattern : N -> N -> N) : Z :=
+  (Z.of_N (outflow rooms pattern entry_position) - Z.of_N (inflow rooms pattern
+    entry_position))%Z.
 
 (** [@inside mazemovement_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (rooms : list N) : Prop := {
@@ -139,8 +132,7 @@ Record valid_input (rooms : list N) : Prop := {
      rooms *)
   vi_n : 2 <= len rooms <= 1000;
   (* each room number x satisfies 2 <= x <= 2 * 10^9 *)
-  vi_range : Forall (fun number => 2 <= number <= 2 * 10 ^
-    9) rooms;
+  vi_range : Forall (fun number => 2 <= number <= 2 * 10 ^ 9) rooms;
   (* n unique integers *)
   vi_unique : NoDup rooms;
   (* no maze supports more than 10^9 people entering per
@@ -163,14 +155,10 @@ Definition mazemovement_spec (rooms : list N)
   forall entry_position exit_position,
     entrance rooms entry_position ->
       exit rooms exit_position ->
-    (exists pattern, is_walk rooms entry_position
-      exit_position pattern /\
-       entering rooms entry_position pattern = Z.of_N
-         output) /\
-    (forall pattern, is_walk rooms entry_position
-      exit_position pattern ->
-       (entering rooms entry_position pattern <= Z.of_N
-         output)%Z).
+    (exists pattern, is_walk rooms entry_position exit_position pattern /\
+       entering rooms entry_position pattern = Z.of_N output) /\
+    (forall pattern, is_walk rooms entry_position exit_position pattern ->
+       (entering rooms entry_position pattern <= Z.of_N output)%Z).
 
 (** ** Complexity *)
 
@@ -200,7 +188,8 @@ Program mazemovement : array uint -> uint.
     represented output satisfying [mazemovement_spec]. *)
 Specification mazemovement_correct :
   forall (rooms : list N) (rooms_arr : array uint),
-  valid_input rooms -> repr rooms_arr rooms ->
+  valid_input rooms ->
+  repr rooms_arr rooms ->
   exists output : N,
     repr (mazemovement rooms_arr) output /\
     mazemovement_spec rooms output.
@@ -215,7 +204,8 @@ Complexity mazemovement_cost for mazemovement.
     quantified before the inputs, on every valid input. [@requirement mazemovement_time_spec] *)
 Specification mazemovement_time : exists c1 c2 : nat,
   forall (rooms : list N) (rooms_arr : array uint),
-  valid_input rooms -> repr rooms_arr rooms ->
+  valid_input rooms ->
+  repr rooms_arr rooms ->
   mazemovement_time_spec c1 c2 (size rooms_arr) (cost1 mazemovement_cost rooms_arr).
 
 (** [@hide] The kernel primitives (int, array, float, string) and their

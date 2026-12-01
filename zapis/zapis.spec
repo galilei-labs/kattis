@@ -102,8 +102,7 @@ Record valid_input (sequence : string) : Prop := {
      characters are illegible, represented by the '?'
      character *)
   vi_chars : forall k character,
-    String.get k sequence = Some character -> input_char
-      character;
+    String.get k sequence = Some character -> input_char character;
 }.
 
 (** ** Correctness *)
@@ -112,9 +111,7 @@ Record valid_input (sequence : string) : Prop := {
     The output gives the number of balanced-bracket completions modulo $10^{5}$ and a
     flag indicating whether the full count is at least $10^{5}$. *)
 Definition zapis_spec
-  (sequence : string)
-  (output : N * bool)
-  : Prop :=
+  (sequence : string) (output : N * bool) : Prop :=
   exists completions : list string,
     NoDup completions /\
     (forall candidate, In candidate completions <->
@@ -122,10 +119,8 @@ Definition zapis_spec
          /\
     match output with
     | (residue, wrapped) =>
-        residue = N.of_nat (List.length completions) mod
-          100000 /\
-        wrapped = (100000 <=? N.of_nat (List.length
-          completions))
+        residue = N.of_nat (List.length completions) mod 100000 /\
+        wrapped = (100000 <=? N.of_nat (List.length completions))
     end.
 
 (** ** Complexity *)
@@ -156,12 +151,11 @@ Program zapis : PrimString.string -> uint * bool.
     returns a represented [output] satisfying
     [zapis_spec]. *)
 Specification zapis_correct :
-  forall (sequence : string) (sequence_str :
-    PrimString.string),
-  valid_input sequence -> repr sequence_str sequence ->
+  forall (sequence : string) (sequence_str : PrimString.string),
+  valid_input sequence ->
+  repr sequence_str sequence ->
   exists output : N * bool,
-    repr (zapis sequence_str) output /\ zapis_spec sequence
-      output.
+    repr (zapis sequence_str) output /\ zapis_spec sequence output.
 
 (** ** Complexity *)
 
@@ -172,9 +166,9 @@ Complexity zapis_cost for zapis.
 (** [@fold complexity bound] ... and runs in at most c1 * (n + 1)^3 + c2 steps of the cost model on a valid input, n the length of the sequence (the interval table, a split loop per entry), for two constants
     quantified before the inputs, on every valid input. [@requirement zapis_time_spec] *)
 Specification zapis_time : exists c1 c2 : nat,
-  forall (sequence : string) (sequence_str :
-  PrimString.string),
-  valid_input sequence -> repr sequence_str sequence ->
+  forall (sequence : string) (sequence_str : PrimString.string),
+  valid_input sequence ->
+  repr sequence_str sequence ->
   zapis_time_spec c1 c2 (size sequence_str) (cost1 zapis_cost sequence_str).
 
 (** [@hide] The permitted kernel primitives and their

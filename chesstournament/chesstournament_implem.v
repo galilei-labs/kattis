@@ -629,42 +629,52 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 (* Phase 1: union-find over the draws. *)
-Fixpoint uf_loop (ks : array int) (wins : array bool) (ls : array int) (m j : int)
+(* Private column views let the forest and graph proofs share report semantics. *)
+Definition first_player {A} (game : match_result A) : A :=
+  match game with Win a _ | Draw a _ => a end.
+Definition second_player {A} (game : match_result A) : A :=
+  match game with Win _ b | Draw _ b => b end.
+Definition is_win {A} (game : match_result A) : bool :=
+  match game with Win _ _ => true | Draw _ _ => false end.
+
+Definition match_array := array (match_result uint).
+
+Fixpoint uf_loop (rows : match_array) (m j : int)
     (p rk : array int) (Hp : forest_ok p) (H : Acc (Zwf 0) (meas j)) {struct H}
     : array int :=
   match bdec (j <? m) with
   | left Hj =>
-      if wins.[j] then
-        uf_loop ks wins ls m (j + 1) p rk Hp (Acc_inv H (dec_step j m Hj))
+      if is_win rows.[j] then
+        uf_loop rows m (j + 1) p rk Hp (Acc_inv H (dec_step j m Hj))
       else
-        let u := unite p rk ks.[j] ls.[j] Hp in
-        uf_loop ks wins ls m (j + 1) (fst u) (snd u)
-          (unite_ok p rk ks.[j] ls.[j] Hp) (Acc_inv H (dec_step j m Hj))
+        let u := unite p rk (first_player rows.[j]) (second_player rows.[j]) Hp in
+        uf_loop rows m (j + 1) (fst u) (snd u)
+          (unite_ok p rk (first_player rows.[j]) (second_player rows.[j]) Hp) (Acc_inv H (dec_step j m Hj))
   | right _ => p
   end.
 
-Lemma uf_loop_eq : forall ks wins ls m j p rk Hp H,
-  uf_loop ks wins ls m j p rk Hp H =
+Lemma uf_loop_eq : forall rows m j p rk Hp H,
+  uf_loop rows m j p rk Hp H =
   match bdec (j <? m) with
   | left Hj =>
-      if wins.[j] then
-        uf_loop ks wins ls m (j + 1) p rk Hp (Acc_inv H (dec_step j m Hj))
+      if is_win rows.[j] then
+        uf_loop rows m (j + 1) p rk Hp (Acc_inv H (dec_step j m Hj))
       else
-        let u := unite p rk ks.[j] ls.[j] Hp in
-        uf_loop ks wins ls m (j + 1) (fst u) (snd u)
-          (unite_ok p rk ks.[j] ls.[j] Hp) (Acc_inv H (dec_step j m Hj))
+        let u := unite p rk (first_player rows.[j]) (second_player rows.[j]) Hp in
+        uf_loop rows m (j + 1) (fst u) (snd u)
+          (unite_ok p rk (first_player rows.[j]) (second_player rows.[j]) Hp) (Acc_inv H (dec_step j m Hj))
   | right _ => p
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma uf_loop_ok : forall ks wins ls m z j p rk Hp H, meas j = z ->
-  forest_ok (uf_loop ks wins ls m j p rk Hp H).
+Lemma uf_loop_ok : forall rows m z j p rk Hp H, meas j = z ->
+  forest_ok (uf_loop rows m j p rk Hp H).
 Proof.
-  intros ks wins ls m z.
+  intros rows m z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros j p rk Hp H Hz. rewrite uf_loop_eq.
   destruct (bdec (j <? m)) as [Hj | Hj]; [|exact Hp].
-  destruct (wins.[j]); (eapply IH; [rewrite <- Hz; apply (dec_step j m Hj) | reflexivity]).
+  destruct (is_win rows.[j]); (eapply IH; [rewrite <- Hz; apply (dec_step j m Hj) | reflexivity]).
 Qed.
 
 (* Phase 2: the representative of every player (finds, compressing). *)
@@ -690,30 +700,30 @@ Lemma rep_loop_eq : forall n x p rep Hp H,
 Proof. intros. destruct H. reflexivity. Qed.
 
 (* Phase 3: out- and in-degrees of the contracted win graph. *)
-Fixpoint deg_loop (rep ks : array int) (wins : array bool) (ls : array int)
+Fixpoint deg_loop (rep : array int) (rows : match_array)
     (m j : int) (od id : array int) (H : Acc (Zwf 0) (meas j)) {struct H}
     : array int * array int :=
   match bdec (j <? m) with
   | left Hj =>
-      if wins.[j] then
-        let a := rep.[ks.[j]] in
-        let b := rep.[ls.[j]] in
-        deg_loop rep ks wins ls m (j + 1) od.[a <- od.[a] + 1] id.[b <- id.[b] + 1]
+      if is_win rows.[j] then
+        let a := rep.[first_player rows.[j]] in
+        let b := rep.[second_player rows.[j]] in
+        deg_loop rep rows m (j + 1) od.[a <- od.[a] + 1] id.[b <- id.[b] + 1]
           (Acc_inv H (dec_step j m Hj))
-      else deg_loop rep ks wins ls m (j + 1) od id (Acc_inv H (dec_step j m Hj))
+      else deg_loop rep rows m (j + 1) od id (Acc_inv H (dec_step j m Hj))
   | right _ => (od, id)
   end.
 
-Lemma deg_loop_eq : forall rep ks wins ls m j od id H,
-  deg_loop rep ks wins ls m j od id H =
+Lemma deg_loop_eq : forall rep rows m j od id H,
+  deg_loop rep rows m j od id H =
   match bdec (j <? m) with
   | left Hj =>
-      if wins.[j] then
-        let a := rep.[ks.[j]] in
-        let b := rep.[ls.[j]] in
-        deg_loop rep ks wins ls m (j + 1) od.[a <- od.[a] + 1] id.[b <- id.[b] + 1]
+      if is_win rows.[j] then
+        let a := rep.[first_player rows.[j]] in
+        let b := rep.[second_player rows.[j]] in
+        deg_loop rep rows m (j + 1) od.[a <- od.[a] + 1] id.[b <- id.[b] + 1]
           (Acc_inv H (dec_step j m Hj))
-      else deg_loop rep ks wins ls m (j + 1) od id (Acc_inv H (dec_step j m Hj))
+      else deg_loop rep rows m (j + 1) od id (Acc_inv H (dec_step j m Hj))
   | right _ => (od, id)
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -741,30 +751,30 @@ Lemma pre_loop_eq : forall od n u s st pos H,
 Proof. intros. destruct H. reflexivity. Qed.
 
 (* Phase 5: the CSR targets. *)
-Fixpoint fill_loop (rep ks : array int) (wins : array bool) (ls : array int)
+Fixpoint fill_loop (rep : array int) (rows : match_array)
     (m j : int) (pos adj : array int) (H : Acc (Zwf 0) (meas j)) {struct H}
     : array int :=
   match bdec (j <? m) with
   | left Hj =>
-      if wins.[j] then
-        let a := rep.[ks.[j]] in
+      if is_win rows.[j] then
+        let a := rep.[first_player rows.[j]] in
         let pa := pos.[a] in
-        fill_loop rep ks wins ls m (j + 1) pos.[a <- pa + 1] adj.[pa <- rep.[ls.[j]]]
+        fill_loop rep rows m (j + 1) pos.[a <- pa + 1] adj.[pa <- rep.[second_player rows.[j]]]
           (Acc_inv H (dec_step j m Hj))
-      else fill_loop rep ks wins ls m (j + 1) pos adj (Acc_inv H (dec_step j m Hj))
+      else fill_loop rep rows m (j + 1) pos adj (Acc_inv H (dec_step j m Hj))
   | right _ => adj
   end.
 
-Lemma fill_loop_eq : forall rep ks wins ls m j pos adj H,
-  fill_loop rep ks wins ls m j pos adj H =
+Lemma fill_loop_eq : forall rep rows m j pos adj H,
+  fill_loop rep rows m j pos adj H =
   match bdec (j <? m) with
   | left Hj =>
-      if wins.[j] then
-        let a := rep.[ks.[j]] in
+      if is_win rows.[j] then
+        let a := rep.[first_player rows.[j]] in
         let pa := pos.[a] in
-        fill_loop rep ks wins ls m (j + 1) pos.[a <- pa + 1] adj.[pa <- rep.[ls.[j]]]
+        fill_loop rep rows m (j + 1) pos.[a <- pa + 1] adj.[pa <- rep.[second_player rows.[j]]]
           (Acc_inv H (dec_step j m Hj))
-      else fill_loop rep ks wins ls m (j + 1) pos adj (Acc_inv H (dec_step j m Hj))
+      else fill_loop rep rows m (j + 1) pos adj (Acc_inv H (dec_step j m Hj))
   | right _ => adj
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -837,20 +847,19 @@ Lemma kahn_eq : forall adj st h d q t H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Definition chess_impl (n : uint) (ks : array uint) (wins : array bool)
-    (ls : array uint) : bool :=
-  let m := PArray.length ks in
+Definition chess_impl (n : uint) (rows : match_array) : bool :=
+  let m := PArray.length rows in
   let p0 := iota n in
-  let p1 := uf_loop ks wins ls m 0 p0 (PArray.make n 0) (iota_ok n)
+  let p1 := uf_loop rows m 0 p0 (PArray.make n 0) (iota_ok n)
               (Zwf_well_founded 0 (meas 0)) in
-  let Hp1 := uf_loop_ok ks wins ls m _ 0 p0 (PArray.make n 0) (iota_ok n)
+  let Hp1 := uf_loop_ok rows m _ 0 p0 (PArray.make n 0) (iota_ok n)
               (Zwf_well_founded 0 (meas 0)) eq_refl in
   let rep := rep_loop n 0 p1 (PArray.make n 0) Hp1 (Zwf_well_founded 0 (meas 0)) in
-  let dg := deg_loop rep ks wins ls m 0 (PArray.make n 0) (PArray.make n 0)
+  let dg := deg_loop rep rows m 0 (PArray.make n 0) (PArray.make n 0)
               (Zwf_well_founded 0 (meas 0)) in
   let sp := pre_loop (fst dg) n 0 0 (PArray.make (n + 1) 0) (PArray.make n 0)
               (Zwf_well_founded 0 (meas 0)) in
-  let adj := fill_loop rep ks wins ls m 0 (snd sp) (PArray.make m 0)
+  let adj := fill_loop rep rows m 0 (snd sp) (PArray.make m 0)
               (Zwf_well_founded 0 (meas 0)) in
   let qi := init_loop (snd dg) n 0 (PArray.make n 0) 0 (Zwf_well_founded 0 (meas 0)) in
   let t := kahn adj (fst sp) 0 (snd dg) (fst qi) (snd qi) (Zwf_well_founded 0 (meas 0)) in
@@ -1166,16 +1175,16 @@ Qed.
 
 Section Graph.
 
-Variables (n m : int) (ks ls rep : array int) (wins : array bool).
+Variables (n m : int) (rows : match_array) (rep : array int).
 Hypothesis Hn : ((φ n) <= 50000)%Z.
 Hypothesis Hm : ((φ m) <= 250000)%Z.
-Hypothesis Hks : forall j, ((φ j) < (φ m))%Z -> ((φ (ks.[j])) < (φ n))%Z.
-Hypothesis Hls : forall j, ((φ j) < (φ m))%Z -> ((φ (ls.[j])) < (φ n))%Z.
+Hypothesis Hks : forall j, ((φ j) < (φ m))%Z -> ((φ (first_player rows.[j])) < (φ n))%Z.
+Hypothesis Hls : forall j, ((φ j) < (φ m))%Z -> ((φ (second_player rows.[j])) < (φ n))%Z.
 Hypothesis Hrep : forall x, ((φ x) < (φ n))%Z -> ((φ (rep.[x])) < (φ n))%Z.
 
 Definition edge_of (j : nat) : list (int * int) :=
   let j' := of_Z (Z.of_nat j) in
-  if wins.[j'] then [(rep.[ks.[j']], rep.[ls.[j']])] else [].
+  if is_win rows.[j'] then [(rep.[first_player rows.[j']], rep.[second_player rows.[j']])] else [].
 
 Definition E (k : nat) : list (int * int) := flat_map edge_of (seq 0 k).
 
@@ -1187,7 +1196,7 @@ Proof.
 Qed.
 
 Lemma edge_of_len : forall j, (List.length (edge_of j) <= 1)%nat.
-Proof. intros j. unfold edge_of. destruct (wins.[_]); simpl; lia. Qed.
+Proof. intros j. unfold edge_of. destruct (is_win rows.[_]); simpl; lia. Qed.
 
 Lemma E_len : forall k, (List.length (E k) <= k)%nat.
 Proof.
@@ -1210,7 +1219,7 @@ Proof.
 Qed.
 
 Lemma edge_of_int : forall j, ((φ j) < (φ m))%Z ->
-  edge_of (Z.to_nat (φ j)) = if wins.[j] then [(rep.[ks.[j]], rep.[ls.[j]])] else [].
+  edge_of (Z.to_nat (φ j)) = if is_win rows.[j] then [(rep.[first_player rows.[j]], rep.[second_player rows.[j]])] else [].
 Proof.
   intros j Hj. unfold edge_of. pose proof (to_Z_bounded j).
   rewrite Z2Nat.id by lia. rewrite of_to_Z. reflexivity.
@@ -1218,7 +1227,7 @@ Qed.
 
 Lemma E_int_S : forall j, ((φ j) < (φ m))%Z ->
   E (Z.to_nat (φ (j + 1))) = E (Z.to_nat (φ j)) ++
-    (if wins.[j] then [(rep.[ks.[j]], rep.[ls.[j]])] else []).
+    (if is_win rows.[j] then [(rep.[first_player rows.[j]], rep.[second_player rows.[j]])] else []).
 Proof.
   intros j Hj. rewrite (succ_spec j m Hj). pose proof (to_Z_bounded j).
   replace (Z.to_nat ((φ j) + 1)) with (S (Z.to_nat (φ j))) by lia.
@@ -1226,12 +1235,12 @@ Proof.
 Qed.
 
 Lemma In_edge_of : forall j u v, (j < Z.to_nat (φ m))%nat -> In (u, v) (edge_of j) ->
-  exists j', ((φ j') < (φ m))%Z /\ wins.[j'] = true /\ u = rep.[ks.[j']] /\ v = rep.[ls.[j']].
+  exists j', ((φ j') < (φ m))%Z /\ is_win rows.[j'] = true /\ u = rep.[first_player rows.[j']] /\ v = rep.[second_player rows.[j']].
 Proof.
   intros j u v Hj H. unfold edge_of in H.
   exists (of_Z (Z.of_nat j)). rewrite of_Z_nat by (rewrite wB_val; lia).
   split; [lia|].
-  destruct (wins.[of_Z (Z.of_nat j)]); [|destruct H].
+  destruct (is_win rows.[of_Z (Z.of_nat j)]); [|destruct H].
   destruct H as [H | []]. injection H as H1 H2. subst.
   split; [reflexivity | split; reflexivity].
 Qed.
@@ -1245,7 +1254,7 @@ Proof.
 Qed.
 
 Lemma In_EM : forall u v, In (u, v) EM <->
-  exists j, ((φ j) < (φ m))%Z /\ wins.[j] = true /\ u = rep.[ks.[j]] /\ v = rep.[ls.[j]].
+  exists j, ((φ j) < (φ m))%Z /\ is_win rows.[j] = true /\ u = rep.[first_player rows.[j]] /\ v = rep.[second_player rows.[j]].
 Proof.
   intros u v. split.
   - intros H. apply In_E in H. destruct H as [j [Hj H]].
@@ -1268,7 +1277,7 @@ Lemma deg_loop_spec : forall z j od id H, meas j = z ->
   (forall u, ((φ u) < (φ n))%Z ->
      (φ (od.[u])) = Z.of_nat (outc (Z.to_nat (φ j)) u) /\
      (φ (id.[u])) = Z.of_nat (inc (Z.to_nat (φ j)) u)) ->
-  let r := deg_loop rep ks wins ls m j od id H in
+  let r := deg_loop rep rows m j od id H in
   PArray.length (fst r) = n /\ PArray.length (snd r) = n /\
   forall u, ((φ u) < (φ n))%Z ->
      (φ ((fst r).[u])) = Z.of_nat (outc (Z.to_nat (φ m)) u) /\
@@ -1283,7 +1292,7 @@ Proof.
     assert (Bk : forall f, (Z.of_nat (cnt f (E (Z.to_nat (φ j)))) <= 250000)%Z).
     { intros f. pose proof (cnt_le_len f (E (Z.to_nat (φ j)))).
       pose proof (E_len (Z.to_nat (φ j))). pose proof (to_Z_bounded j). lia. }
-    destruct (wins.[j]) eqn:W; cbv zeta.
+    destruct (is_win rows.[j]) eqn:W; cbv zeta.
     + pose proof (Hrep _ (Hks j Hjm')) as Ba. pose proof (Hrep _ (Hls j Hjm')) as Bb.
       eapply IH; [rewrite <- Hz; apply (dec_step j m Hjm) | reflexivity | lia
                  | rewrite alength_set; exact Lo | rewrite alength_set; exact Li | ].
@@ -1291,9 +1300,9 @@ Proof.
       destruct (Inv u Hu) as [I1 I2].
       destruct (Inv _ Ba) as [J1 _]. destruct (Inv _ Bb) as [_ J2].
       unfold outc, inc in I1, I2, J1, J2.
-      rewrite (incr_get od _ u n Lo Ba) by (rewrite J1; specialize (Bk (fun e => fst e =? rep.[ks.[j]])); lia).
-      rewrite (incr_get id _ u n Li Bb) by (rewrite J2; specialize (Bk (fun e => snd e =? rep.[ls.[j]])); lia).
-      rewrite I1, I2. split; [destruct (rep.[ks.[j]] =? u) | destruct (rep.[ls.[j]] =? u)]; lia.
+      rewrite (incr_get od _ u n Lo Ba) by (rewrite J1; specialize (Bk (fun e => fst e =? rep.[first_player rows.[j]])); lia).
+      rewrite (incr_get id _ u n Li Bb) by (rewrite J2; specialize (Bk (fun e => snd e =? rep.[second_player rows.[j]])); lia).
+      rewrite I1, I2. split; [destruct (rep.[first_player rows.[j]] =? u) | destruct (rep.[second_player rows.[j]] =? u)]; lia.
     + eapply IH; [rewrite <- Hz; apply (dec_step j m Hjm) | reflexivity | lia | exact Lo | exact Li | ].
       intros u Hu. unfold outc, inc. rewrite EK, app_nil_r. exact (Inv u Hu).
   - apply ltb_false in Hjm. replace (Z.to_nat (φ m)) with (Z.to_nat (φ j)) by lia.
@@ -1406,7 +1415,7 @@ Lemma fill_loop_spec : forall st,
   (forall u e, ((φ u) < (φ n))%Z ->
      (Z.of_nat (start u) <= (φ e) < Z.of_nat (start u) + Z.of_nat (outc (Z.to_nat (φ j)) u))%Z ->
      adj.[e] = nth (Z.to_nat ((φ e) - Z.of_nat (start u))) (sg (Z.to_nat (φ j)) u) 0) ->
-  let r := fill_loop rep ks wins ls m j pos adj H in
+  let r := fill_loop rep rows m j pos adj H in
   PArray.length r = m /\
   (forall u e, ((φ u) < (φ n))%Z ->
      (Z.of_nat (start u) <= (φ e) < Z.of_nat (start (u + 1)))%Z ->
@@ -1419,8 +1428,8 @@ Proof.
     pose proof (succ_spec j m Hjm') as Hs.
     pose proof (E_int_S j Hjm') as EK.
     pose proof (to_Z_bounded j) as Bj.
-    destruct (wins.[j]) eqn:W; cbv zeta.
-    + set (a := rep.[ks.[j]]). set (b := rep.[ls.[j]]).
+    destruct (is_win rows.[j]) eqn:W; cbv zeta.
+    + set (a := rep.[first_player rows.[j]]). set (b := rep.[second_player rows.[j]]).
       pose proof (Hrep _ (Hks j Hjm')) as Ba. fold a in Ba.
       assert (OS : forall u, outc (Z.to_nat (φ (j + 1))) u =
                    (outc (Z.to_nat (φ j)) u + if Uint63.eqb a u then 1 else 0)%nat).
@@ -1428,7 +1437,7 @@ Proof.
       assert (SG : forall u, sg (Z.to_nat (φ (j + 1))) u =
                    sg (Z.to_nat (φ j)) u ++ (if a =? u then [b] else [])).
       { intros u. unfold sg. rewrite EK, filter_app, map_app. simpl.
-        unfold a, b. destruct (rep.[ks.[j]] =? u); reflexivity. }
+        unfold a, b. destruct (rep.[first_player rows.[j]] =? u); reflexivity. }
       assert (Ca : (outc (Z.to_nat (φ j)) a < outc (Z.to_nat (φ m)) a)%nat).
       { pose proof (outc_le (Z.to_nat (φ (j + 1))) a ltac:(lia)) as K.
         rewrite OS, eqb_refl in K. lia. }
@@ -1905,11 +1914,11 @@ Proof.
 Qed.
 
 Lemma graph_ok :
-  let dg := deg_loop rep ks wins ls m 0 (PArray.make n 0) (PArray.make n 0)
+  let dg := deg_loop rep rows m 0 (PArray.make n 0) (PArray.make n 0)
               (Zwf_well_founded 0 (meas 0)) in
   let sp := pre_loop (fst dg) n 0 0 (PArray.make (n + 1) 0) (PArray.make n 0)
               (Zwf_well_founded 0 (meas 0)) in
-  let adj := fill_loop rep ks wins ls m 0 (snd sp) (PArray.make m 0)
+  let adj := fill_loop rep rows m 0 (snd sp) (PArray.make m 0)
               (Zwf_well_founded 0 (meas 0)) in
   let qi := init_loop (snd dg) n 0 (PArray.make n 0) 0 (Zwf_well_founded 0 (meas 0)) in
   let t := kahn adj (fst sp) 0 (snd dg) (fst qi) (snd qi) (Zwf_well_founded 0 (meas 0)) in
@@ -1975,18 +1984,18 @@ End Graph.
 
 Section UF.
 
-Variables (n m : int) (ks ls : array int) (wins : array bool).
-Hypothesis Hks : forall j, ((φ j) < (φ m))%Z -> ((φ (ks.[j])) < (φ n))%Z.
-Hypothesis Hls : forall j, ((φ j) < (φ m))%Z -> ((φ (ls.[j])) < (φ n))%Z.
+Variables (n m : int) (rows : match_array).
+Hypothesis Hks : forall j, ((φ j) < (φ m))%Z -> ((φ (first_player rows.[j])) < (φ n))%Z.
+Hypothesis Hls : forall j, ((φ j) < (φ m))%Z -> ((φ (second_player rows.[j])) < (φ n))%Z.
 
 (* the two players of a draw *)
 Definition dstep (a b : int) : Prop :=
-  exists j, ((φ j) < (φ m))%Z /\ wins.[j] = false /\ a = ks.[j] /\ b = ls.[j].
+  exists j, ((φ j) < (φ m))%Z /\ is_win rows.[j] = false /\ a = first_player rows.[j] /\ b = second_player rows.[j].
 
 Definition deq : int -> int -> Prop := clos_refl_sym_trans int dstep.
 
 Lemma deq_S : forall S : int -> Z,
-  (forall j, ((φ j) < (φ m))%Z -> wins.[j] = false -> S ks.[j] = S ls.[j]) ->
+  (forall j, ((φ j) < (φ m))%Z -> is_win rows.[j] = false -> S (first_player rows.[j]) = S (second_player rows.[j])) ->
   forall a b, deq a b -> S a = S b.
 Proof.
   intros S HS a b H. induction H as [a b Hs | a | a b _ IH | a b c _ IH1 _ IH2].
@@ -2000,12 +2009,12 @@ Record UF (j0 : int) (p : array int) : Prop := {
   uf_len : PArray.length p = n;
   uf_b : bounded n p;
   uf_deq : forall y r, ((φ y) < (φ n))%Z -> root_of p y r -> deq y r;
-  uf_draw : forall j, ((φ j) < (φ j0))%Z -> wins.[j] = false ->
-            forall r1 r2, root_of p ks.[j] r1 -> root_of p ls.[j] r2 -> r1 = r2
+  uf_draw : forall j, ((φ j) < (φ j0))%Z -> is_win rows.[j] = false ->
+            forall r1 r2, root_of p (first_player rows.[j]) r1 -> root_of p (second_player rows.[j]) r2 -> r1 = r2
 }.
 
 Lemma uf_loop_spec : forall z j p rk Hp H, meas j = z -> ((φ j) <= (φ m))%Z -> UF j p ->
-  UF m (uf_loop ks wins ls m j p rk Hp H).
+  UF m (uf_loop rows m j p rk Hp H).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros j p rk Hp H Hz Hj Inv. rewrite uf_loop_eq.
@@ -2013,7 +2022,7 @@ Proof.
   - pose proof (proj1 (ltb_true _ _) Hjm) as Hjm'.
     pose proof (succ_spec j m Hjm') as Hs.
     destruct Inv as [Lp Bp Dp Rp].
-    destruct (wins.[j]) eqn:W.
+    destruct (is_win rows.[j]) eqn:W.
     + eapply IH; [rewrite <- Hz; apply (dec_step j m Hjm) | reflexivity | lia | ].
       constructor; try assumption.
       intros j' Hj' W'. destruct (Z.eq_dec (φ j') (φ j)) as [E | E].
@@ -2021,10 +2030,10 @@ Proof.
       * apply Rp; [lia | exact W'].
     + cbv zeta.
       pose proof (Hks j Hjm') as Bk. pose proof (Hls j Hjm') as Bl.
-      destruct (unite_spec n p rk ks.[j] ls.[j] Hp Bp Lp Bk Bl)
+      destruct (unite_spec n p rk (first_player rows.[j]) (second_player rows.[j]) Hp Bp Lp Bk Bl)
         as [Bp' [Lp' [a [b [c [Ra [Rb [Hc Hg]]]]]]]].
-      pose proof (unite_ok p rk ks.[j] ls.[j] Hp) as Hp'.
-      set (p' := fst (unite p rk ks.[j] ls.[j] Hp)) in *.
+      pose proof (unite_ok p rk (first_player rows.[j]) (second_player rows.[j]) Hp) as Hp'.
+      set (p' := fst (unite p rk (first_player rows.[j]) (second_player rows.[j]) Hp)) in *.
       set (g := fun r => if orb (r =? a) (r =? b) then c else r).
       assert (NR : forall y r', root_of p' y r' -> exists r0, root_of p y r0 /\ r' = g r0).
       { intros y r' H'. destruct (root_exists p y (Hp y)) as [r0 H0].
@@ -2087,23 +2096,23 @@ End UF.
 (* The whole function, on machine values                               *)
 (* ------------------------------------------------------------------ *)
 
-Lemma chess_impl_correct : forall (n : int) (ks ls : array int) (wins : array bool),
-  ((φ n) <= 50000)%Z -> ((φ (PArray.length ks)) <= 250000)%Z ->
-  (forall j, ((φ j) < (φ (PArray.length ks)))%Z -> ((φ (ks.[j])) < (φ n))%Z) ->
-  (forall j, ((φ j) < (φ (PArray.length ks)))%Z -> ((φ (ls.[j])) < (φ n))%Z) ->
-  chess_impl n ks wins ls = true <->
-  exists S : int -> Z, forall j, ((φ j) < (φ (PArray.length ks)))%Z ->
-    if wins.[j] then (S ls.[j] < S ks.[j])%Z else S ks.[j] = S ls.[j].
+Lemma chess_impl_correct : forall (n : int) (rows : match_array),
+  ((φ n) <= 50000)%Z -> ((φ (PArray.length rows)) <= 250000)%Z ->
+  (forall j, ((φ j) < (φ (PArray.length rows)))%Z -> ((φ (first_player rows.[j])) < (φ n))%Z) ->
+  (forall j, ((φ j) < (φ (PArray.length rows)))%Z -> ((φ (second_player rows.[j])) < (φ n))%Z) ->
+  chess_impl n rows = true <->
+  exists S : int -> Z, forall j, ((φ j) < (φ (PArray.length rows)))%Z ->
+    if is_win rows.[j] then (S (second_player rows.[j]) < S (first_player rows.[j]))%Z else S (first_player rows.[j]) = S (second_player rows.[j]).
 Proof.
-  intros n ks ls wins Hn Hm Hks Hls.
+  intros n rows Hn Hm Hks Hls.
   unfold chess_impl. cbv zeta.
-  set (m := PArray.length ks) in *.
+  set (m := PArray.length rows) in *.
   pose proof (to_Z_bounded n) as Bn.
   (* the initial forest *)
   destruct (iota_spec n) as [Li [_ Fi]].
   assert (Ln : PArray.length (PArray.make n 0) = n) by (apply alength_make_ok; lia).
   rewrite Ln in Li.
-  assert (U0 : UF n m ks ls wins 0 (iota n)).
+  assert (U0 : UF n m rows 0 (iota n)).
   { constructor.
     - exact Li.
     - intros y Hy. rewrite Fi by (rewrite Li; exact Hy). exact Hy.
@@ -2111,13 +2120,13 @@ Proof.
       assert (Fy : (iota n).[y] = y) by (apply Fi; rewrite Li; exact Hy).
       rewrite (anc_root_eq _ y r Fy Ha). apply rst_refl.
     - intros j Hj. change (φ 0) with 0%Z in Hj. pose proof (to_Z_bounded j). lia. }
-  pose proof (uf_loop_spec n m ks ls wins Hks Hls _ 0 (iota n) (PArray.make n 0) (iota_ok n)
+  pose proof (uf_loop_spec n m rows Hks Hls _ 0 (iota n) (PArray.make n 0) (iota_ok n)
                 (Zwf_well_founded 0 (meas 0)) eq_refl ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded m); lia) U0)
     as U1.
-  set (p1 := uf_loop ks wins ls m 0 (iota n) (PArray.make n 0) (iota_ok n)
+  set (p1 := uf_loop rows m 0 (iota n) (PArray.make n 0) (iota_ok n)
                (Zwf_well_founded 0 (meas 0))) in *.
   destruct U1 as [Lp1 Bp1 Dp1 Rp1].
-  set (Hp1 := uf_loop_ok ks wins ls m (meas 0) 0 (iota n) (PArray.make n 0) (iota_ok n)
+  set (Hp1 := uf_loop_ok rows m (meas 0) 0 (iota n) (PArray.make n 0) (iota_ok n)
                 (Zwf_well_founded 0 (meas 0)) eq_refl).
   destruct (rep_loop_spec n p1 Bp1 _ 0 p1 (PArray.make n 0) Hp1 (Zwf_well_founded 0 (meas 0))
               eq_refl Ln ltac:(intros; reflexivity)
@@ -2126,19 +2135,19 @@ Proof.
   set (rep := rep_loop n 0 p1 (PArray.make n 0) Hp1 (Zwf_well_founded 0 (meas 0))) in *.
   assert (Hrep : forall x, ((φ x) < (φ n))%Z -> ((φ (rep.[x])) < (φ n))%Z)
     by (intros x Hx; exact (anc_bounded n p1 x _ Bp1 (proj1 (Rrep x Hx)) Hx)).
-  pose proof (graph_ok n m ks ls rep wins Hn Hm Hks Hls Hrep) as G.
+  pose proof (graph_ok n m rows rep Hn Hm Hks Hls Hrep) as G.
   cbv zeta in G.
   rewrite eqb_spec. refine (iff_trans G _). clear G.
   split.
   - intros [T HT]. exists (fun x => T rep.[x]). intros j Hj.
-    destruct (wins.[j]) eqn:W.
-    + apply HT. apply (In_EM n m ks ls rep wins Hm).
+    destruct (is_win rows.[j]) eqn:W.
+    + apply HT. apply (In_EM n m rows rep Hm).
       exists j. split; [exact Hj|]. split; [exact W|]. split; reflexivity.
     + f_equal. apply (Rp1 j Hj W); apply Rrep; auto.
   - intros [S HS]. exists S. intros w v Hwv.
-    apply (In_EM n m ks ls rep wins Hm) in Hwv.
+    apply (In_EM n m rows rep Hm) in Hwv.
     destruct Hwv as [j [Hj [W [Hw Hv]]]]. subst w v.
-    assert (SD : forall a b, deq m ks ls wins a b -> S a = S b).
+    assert (SD : forall a b, deq m rows a b -> S a = S b).
     { apply deq_S. intros j' Hj' W'. specialize (HS j' Hj'). rewrite W' in HS. exact HS. }
     rewrite <- (SD _ _ (Dp1 _ _ (Hks j Hj) (Rrep _ (Hks j Hj)))).
     rewrite <- (SD _ _ (Dp1 _ _ (Hls j Hj) (Rrep _ (Hls j Hj)))).
@@ -2149,50 +2158,41 @@ Qed.
 (* From machine values to the math side of the spec                    *)
 (* ------------------------------------------------------------------ *)
 
-Lemma read_uint : forall (x : array uint) (l : list N), repr x l ->
-  forall j : int, ((φ j) < Z.of_N (len l))%Z ->
-  (φ (x.[j])) = Z.of_N (at_ 0%N l (Z.to_N (φ j))).
+(** The entry at zero-based index [j] in [l], or [default] beyond the end. *)
+Local Definition at_ {A} (default : A) (l : list A) (j : N) : A :=
+  nth (N.to_nat j) l default.
+
+Definition first_players (ms : list (match_result N)) := map first_player ms.
+Definition match_wins (ms : list (match_result N)) := map is_win ms.
+Definition second_players (ms : list (match_result N)) := map second_player ms.
+Lemma explains_fields skills ms j :
+  explains skills (at_ (Draw 0%N 0%N) ms j) <->
+    if at_ false (match_wins ms) j then
+      (skills (at_ 0%N (first_players ms) j) > skills (at_ 0%N (second_players ms) j))%Z
+    else skills (at_ 0%N (first_players ms) j) = skills (at_ 0%N (second_players ms) j).
 Proof.
-  intros x l [Hl Hc] j Hj.
-  assert (Hl' : Z.of_nat (List.length l) = (φ (PArray.length x))) by exact Hl.
-  pose proof (to_Z_bounded j) as Bj. unfold len in Hj.
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as [v [Hv Hr]].
-  assert (Hr' : Z.to_N (φ (x.[j])) = v).
-  { unfold repr, repr_uint in Hr. rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-    exact Hr. }
-  unfold at_. rewrite Z_N_nat. rewrite (nth_error_nth l (Z.to_nat (φ j)) 0%N Hv).
-  rewrite <- Hr'. pose proof (to_Z_bounded (x.[j])). lia.
+  unfold at_, match_wins, first_players, second_players.
+  rewrite (map_nth is_win ms (Draw 0%N 0%N)),
+          (map_nth first_player ms (Draw 0%N 0%N)),
+          (map_nth second_player ms (Draw 0%N 0%N)).
+  destruct (nth (N.to_nat j) ms (Draw 0%N 0%N)); reflexivity.
 Qed.
 
-Lemma read_bool : forall (x : array bool) (l : list bool), repr x l ->
-  forall j : int, ((φ j) < Z.of_N (len l))%Z ->
-  x.[j] = at_ false l (Z.to_N (φ j)).
+Lemma read_match (rows : match_array) (ms : list (match_result N))
+    {A B} `{RAB : Repr A B} (f : match_result uint -> A) (g : match_result N -> B) (d : B) :
+  repr rows ms -> (forall x r, repr x r -> repr (f x) (g r)) ->
+  forall j, (φ j < Z.of_N (len (map g ms)))%Z ->
+  repr (f rows.[j]) (at_ d (map g ms) (Z.to_N (φ j))).
 Proof.
-  intros x l [Hl Hc] j Hj.
-  assert (Hl' : Z.of_nat (List.length l) = (φ (PArray.length x))) by exact Hl.
-  pose proof (to_Z_bounded j) as Bj. unfold len in Hj.
-  destruct (Hc (Z.to_nat (φ j)) ltac:(lia)) as [v [Hv Hr]].
-  assert (Hr' : x.[j] = v).
-  { unfold repr, repr_bool in Hr. rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
-    exact Hr. }
-  unfold at_. rewrite Z_N_nat. rewrite (nth_error_nth l (Z.to_nat (φ j)) false Hv).
-  exact Hr'.
-Qed.
-
-Lemma repr_len_uint : forall (x : array uint) (l : list N), repr x l ->
-  (φ (PArray.length x)) = Z.of_N (len l).
-Proof.
-  intros x l [Hl _].
-  assert (Hl' : Z.of_nat (List.length l) = (φ (PArray.length x))) by exact Hl.
-  unfold len. lia.
-Qed.
-
-Lemma repr_len_bool : forall (x : array bool) (l : list bool), repr x l ->
-  (φ (PArray.length x)) = Z.of_N (len l).
-Proof.
-  intros x l [Hl _].
-  assert (Hl' : Z.of_nat (List.length l) = (φ (PArray.length x))) by exact Hl.
-  unfold len. lia.
+  intros [_ H] F j Hj. unfold len in Hj. rewrite length_map, nat_N_Z in Hj.
+  pose proof (to_Z_bounded j) as Bj.
+  assert (K : (Z.to_nat (φ j) < List.length ms)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by lia; exact Hj).
+  destruct (H _ K) as (v & E & R).
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  unfold at_. rewrite Z_N_nat.
+  pose proof (eq_trans (nth_error_map g _ ms) (f_equal (option_map g) E)) as G.
+  rewrite (nth_error_nth _ _ d G). exact (F _ _ R).
 Qed.
 
 Lemma bool_match_of_iff : forall (b : bool) (P : Prop),
@@ -2202,72 +2202,107 @@ Proof.
 Qed.
 
 Lemma chess_impl_spec :
-  forall (n : N) (ks : list N) (wins : list bool) (ls : list N)
-         (xn : uint) (xks : array uint) (xwins : array bool) (xls : array uint),
-  valid_input n ks wins ls ->
-  repr xn n -> repr xks ks -> repr xwins wins -> repr xls ls ->
-  exists b : bool, repr (chess_impl xn xks xwins xls) b /\
-                   chess_consistent_spec n ks wins ls b.
+  forall (n : N) (ms : list (match_result N)) (xn : uint) (rows : match_array),
+  valid_input n ms -> repr xn n -> repr rows ms ->
+  exists b : bool, repr (chess_impl xn rows) b /\ chess_consistent_spec n ms b.
 Proof.
-  intros n ks wins ls xn xks xwins xls Hv Rn Rks Rwins Rls.
-  exists (chess_impl xn xks xwins xls). split; [reflexivity|].
-  destruct Hv as [Vn Vm Vw Vl Vks Vls _ _].
+  intros n ms xn rows Hv Rn Hr.
+  exists (chess_impl xn rows). split; [reflexivity|].
+  unfold chess_consistent_spec, consistent.
+  set (ks := first_players ms) in *. set (wins := match_wins ms) in *. set (ls := second_players ms) in *.
+  destruct Hv as [Vn Vm Vplayers _ _].
+  assert (Lms : len ks = len ms) by (unfold len, ks, first_players; now rewrite length_map).
+  assert (Lls : len ls = len ks)
+    by (unfold len, ls, ks, first_players, second_players; now rewrite !length_map).
+  assert (Vks : Forall (fun player => (player < n)%N) ks).
+  { unfold ks, first_players. rewrite Forall_map.
+    eapply Forall_impl; [|exact Vplayers]. intros [a b|a b]; cbn; tauto. }
+  assert (Vls : Forall (fun player => (player < n)%N) ls).
+  { unfold ls, second_players. rewrite Forall_map.
+    eapply Forall_impl; [|exact Vplayers]. intros [a b|a b]; cbn; tauto. }
   assert (Hxn : (φ xn) = Z.of_N n).
   { unfold repr, repr_uint in Rn. pose proof (to_Z_bounded xn). lia. }
-  pose proof (repr_len_uint xks ks Rks) as Lks.
-  pose proof (repr_len_bool xwins wins Rwins) as Lw.
-  pose proof (repr_len_uint xls ls Rls) as Ll.
+  assert (Lks : φ (PArray.length rows) = Z.of_N (len ks)).
+  { unfold len, ks, first_players. rewrite length_map, nat_N_Z. symmetry. exact (proj1 Hr). }
+  pose proof (read_match rows ms first_player first_player 0%N Hr
+    ltac:(intros [a b|a b] [c d|c d] H; cbn in H |- *; try contradiction; exact (proj1 H))) as K.
+  pose proof (read_match rows ms is_win is_win false Hr
+    ltac:(intros [a b|a b] [c d|c d] H; cbn in H |- *; try contradiction; reflexivity)) as W.
+  pose proof (read_match rows ms second_player second_player 0%N Hr
+    ltac:(intros [a b|a b] [c d|c d] H; cbn in H |- *; try contradiction; exact (proj2 H))) as L.
+  fold (first_players ms) in K. fold ks in K.
+  fold (match_wins ms) in W. fold wins in W.
+  fold (second_players ms) in L. fold ls in L.
   assert (Bnth : forall (l : list N) j, Forall (fun k => (k < n)%N) l ->
             (j < len l)%N -> (at_ 0%N l j < n)%N).
   { intros l j Hf Hj. rewrite Forall_forall in Hf. apply Hf. unfold at_.
     apply nth_In. unfold len in Hj. lia. }
   assert (RW : forall j : int, ((φ j) < Z.of_N (len ks))%Z ->
-            PArray.get@{Set} xwins j = at_ false wins (Z.to_N (φ j)))
-    by (intros j Hj; exact (read_bool xwins wins Rwins j ltac:(lia))).
+            is_win rows.[j] = at_ false wins (Z.to_N (φ j)))
+    by (intros j Hj; apply W; unfold len, wins, match_wins; rewrite !length_map, nat_N_Z;
+        unfold len, ks, first_players in Hj; rewrite length_map, nat_N_Z in Hj; exact Hj).
   assert (RK : forall j : int, ((φ j) < Z.of_N (len ks))%Z ->
-            (φ (@PArray.get@{Set} int xks j)) = Z.of_N (at_ 0%N ks (Z.to_N (φ j))))
-    by (intros j Hj; exact (read_uint xks ks Rks j Hj)).
+            φ (first_player rows.[j]) = Z.of_N (at_ 0%N ks (Z.to_N (φ j)))).
+  { intros j Hj. specialize (K j Hj). unfold repr, repr_uint in K.
+    transitivity (Z.of_N (Z.to_N (φ (first_player rows.[j]))));
+      [symmetry; apply Z2N.id, to_Z_bounded | exact (f_equal Z.of_N K)]. }
   assert (RL : forall j : int, ((φ j) < Z.of_N (len ks))%Z ->
-            (φ (@PArray.get@{Set} int xls j)) = Z.of_N (at_ 0%N ls (Z.to_N (φ j))))
-    by (intros j Hj; exact (read_uint xls ls Rls j ltac:(lia))).
-  assert (LS : (φ (PArray.length@{Set} xks)) = Z.of_N (len ks)) by exact Lks.
-  assert (LS2 : (φ (@PArray.length@{Set} int xks)) = Z.of_N (len ks)) by exact Lks.
-  assert (Hks : forall j, ((φ j) < (φ (@PArray.length@{Set} int xks)))%Z ->
-            ((φ (@PArray.get@{Set} int xks j)) < (φ xn))%Z).
+            φ (second_player rows.[j]) = Z.of_N (at_ 0%N ls (Z.to_N (φ j)))).
+  { intros j Hj. specialize (L j ltac:(unfold len, ls, second_players; rewrite !length_map, nat_N_Z;
+      unfold len, ks, first_players in Hj; rewrite length_map, nat_N_Z in Hj; exact Hj)).
+    unfold repr, repr_uint in L.
+    transitivity (Z.of_N (Z.to_N (φ (second_player rows.[j]))));
+      [symmetry; apply Z2N.id, to_Z_bounded | exact (f_equal Z.of_N L)]. }
+  assert (Hks : forall j, ((φ j) < (φ (PArray.length rows)))%Z ->
+            ((φ (first_player rows.[j])) < (φ xn))%Z).
   { intros j Hj. rewrite (RK j ltac:(lia)), Hxn.
     pose proof (Bnth ks (Z.to_N (φ j)) Vks ltac:(lia)). lia. }
-  assert (Hls : forall j, ((φ j) < (φ (@PArray.length@{Set} int xks)))%Z ->
-            ((φ (@PArray.get@{Set} int xls j)) < (φ xn))%Z).
+  assert (Hls : forall j, ((φ j) < (φ (PArray.length rows)))%Z ->
+            ((φ (second_player rows.[j])) < (φ xn))%Z).
   { intros j Hj. rewrite (RL j ltac:(lia)), Hxn.
     pose proof (Bnth ls (Z.to_N (φ j)) Vls ltac:(lia)). lia. }
-  unfold chess_consistent_spec.
   assert (B1 : ((φ xn) <= 50000)%Z) by lia.
-  assert (B2 : ((φ (@PArray.length@{Set} int xks)) <= 250000)%Z) by lia.
-  rewrite (chess_impl_correct xn xks xls xwins B1 B2 Hks Hls).
-  unfold consistent, explains.
+  assert (B2 : ((φ (PArray.length rows)) <= 250000)%Z) by lia.
+  rewrite (chess_impl_correct xn rows B1 B2 Hks Hls).
   split.
-  - intros [S HS]. exists (fun x => S (of_Z (Z.of_N x))). intros j Hj.
+  - intros [S HS]. exists (fun x => S (of_Z (Z.of_N x))).
+    apply Forall_forall. intros game Hin.
+    apply In_nth with (d := Draw 0%N 0%N) in Hin as (k & Hk & <-).
+    set (j := N.of_nat k).
+    assert (E : at_ (Draw 0%N 0%N) ms j = nth k ms (Draw 0%N 0%N))
+      by (unfold at_, j; now rewrite Nat2N.id).
+    rewrite <- E.
+    rewrite explains_fields. fold wins ks ls.
+    assert (Hj : (j < len ks)%N) by (rewrite Lms; unfold len, j; lia).
     set (jj := of_Z (Z.of_N j)).
     assert (Hjj : (φ jj) = Z.of_N j) by (unfold jj; rewrite of_Z_spec; apply Z.mod_small; rewrite wB_val; lia).
     assert (Ej : Z.to_N (φ jj) = j) by lia.
-    assert (Hjm : ((φ jj) < (φ (PArray.length@{Set} xks)))%Z) by lia.
+    assert (Hjm : ((φ jj) < (φ (PArray.length rows)))%Z) by lia.
     specialize (HS jj Hjm).
     rewrite (RW jj ltac:(lia)), Ej in HS.
-    assert (Ek : @PArray.get@{Set} int xks jj = of_Z (Z.of_N (at_ 0%N ks j))).
+    assert (Ek : first_player rows.[jj] = of_Z (Z.of_N (at_ 0%N ks j))).
     { rewrite <- Ej. rewrite <- (RK jj ltac:(lia)). symmetry. apply of_to_Z. }
-    assert (El : @PArray.get@{Set} int xls jj = of_Z (Z.of_N (at_ 0%N ls j))).
+    assert (El : second_player rows.[jj] = of_Z (Z.of_N (at_ 0%N ls j))).
     { rewrite <- Ej. rewrite <- (RL jj ltac:(lia)). symmetry. apply of_to_Z. }
     rewrite Ek, El in HS.
     destruct (at_ false wins j); lia.
   - intros [s Hs]. exists (fun x => s (Z.to_N (φ x))). intros jj Hjj.
     pose proof (to_Z_bounded jj).
-    assert (Hjn : (Z.to_N (φ jj) < len ks)%N) by lia.
-    specialize (Hs (Z.to_N (φ jj)) Hjn).
-    rewrite (RW jj ltac:(lia)).
-    assert (Ek : Z.to_N (φ (@PArray.get@{Set} int xks jj)) = at_ 0%N ks (Z.to_N (φ jj)))
-      by (rewrite (RK jj ltac:(lia)); lia).
-    assert (El : Z.to_N (φ (@PArray.get@{Set} int xls jj)) = at_ 0%N ls (Z.to_N (φ jj)))
-      by (rewrite (RL jj ltac:(lia)); lia).
+    assert (J : (φ jj < Z.of_N (len ks))%Z).
+    { exact (eq_ind _ (fun z => (φ jj < z)%Z) Hjj _ Lks). }
+    assert (Hjn : (Z.to_N (φ jj) < len ks)%N).
+    { apply N2Z.inj_lt. rewrite Z2N.id by exact (proj1 (to_Z_bounded jj)). exact J. }
+    rewrite Forall_forall in Hs.
+    assert (Hin : In (at_ (Draw 0%N 0%N) ms (Z.to_N (φ jj))) ms).
+    { unfold at_. apply nth_In. rewrite Lms in Hjn. unfold len in Hjn.
+      apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id.
+      now apply N2Z.inj_lt. }
+    specialize (Hs _ Hin). apply explains_fields in Hs. fold wins ks ls in Hs.
+    rewrite (RW jj J).
+    assert (Ek : Z.to_N (φ (first_player rows.[jj])) = at_ 0%N ks (Z.to_N (φ jj)))
+      by (exact (eq_trans (f_equal Z.to_N (RK jj J)) (N2Z.id _))).
+    assert (El : Z.to_N (φ (second_player rows.[jj])) = at_ 0%N ls (Z.to_N (φ jj)))
+      by (exact (eq_trans (f_equal Z.to_N (RL jj J)) (N2Z.id _))).
     rewrite Ek, El.
     destruct (at_ false wins (Z.to_N (φ jj))); lia.
 Qed.
@@ -2276,15 +2311,5 @@ Qed.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition chess_consistent :
-  uint -> array uint -> array bool -> array uint -> bool := chess_impl.
-
-Definition chess_consistent_correct :
-  forall (n : N) (ks : list N) (wins : list bool) (ls : list N)
-         (xn : uint) (xks : array uint) (xwins : array bool)
-         (xls : array uint),
-  valid_input n ks wins ls ->
-  repr xn n -> repr xks ks -> repr xwins wins -> repr xls ls ->
-  exists b : bool, repr (chess_consistent xn xks xwins xls) b /\
-                   chess_consistent_spec n ks wins ls b
-  := chess_impl_spec.
+Definition chess_consistent : uint -> match_array -> bool := chess_impl.
+Definition chess_consistent_correct := chess_impl_spec.

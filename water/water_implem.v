@@ -9,6 +9,55 @@ Import ListNotations.
 Open Scope uint63_scope.
 Open Scope array_scope.
 
+Local Open Scope N_scope.
+Local Notation get := Prelude.get.
+Definition starts (rows : list pipe_record) := map (fun e => fst (fst e)) rows.
+Definition ends (rows : list pipe_record) := map (fun e => snd (fst e)) rows.
+Definition amounts (rows : list pipe_record) := map snd rows.
+(** The column_capacity between [node] and [other] after the first [applied_count]
+    improvements. *)
+(** The combined undirected capacity between [node] and [other] from the first
+    [prefix_count] listed pipes. Parallel pipes contribute additively. *)
+Definition column_cap_upto (starts ends amounts : list N)
+  (prefix_count : N)
+    (node other : N) : N :=
+  sum_below (fun j => if (get starts j =? node) && (get ends
+    j =? other)
+                         || (get starts j =? other) &&
+            (get ends j =? node)
+                      then get amounts j else 0)
+            (N.to_nat prefix_count).
+
+Definition column_capacity
+  (pipe_starts pipe_ends pipe_capacities : list N)
+    (improvement_starts improvement_ends improvement_amounts
+      : list N)
+    (applied_count node other : N) : N :=
+  column_cap_upto pipe_starts pipe_ends pipe_capacities
+    (len pipe_starts) node other
+  + column_cap_upto improvement_starts improvement_ends
+    improvement_amounts
+      applied_count node other.
+
+(** ** Correctness *)
+
+Definition water_columns_spec
+  (station_count : N)
+  (pipe_starts pipe_ends pipe_capacities : list N)
+  (improvement_starts improvement_ends improvement_amounts :
+    list N )
+  (output : list N)
+  : Prop :=
+  len output = len improvement_starts + 1 /\
+  forall t, t < len output ->
+    max_flow station_count
+      (column_capacity pipe_starts pipe_ends pipe_capacities
+         improvement_starts improvement_ends
+           improvement_amounts t)
+      (get output t).
+
+Local Close Scope N_scope.
+
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
@@ -46,7 +95,7 @@ Qed.
    flat (n+1)*(n+1) array r, cell u*m+v (m = n+1), row and column 0
    unused.  r.[u*m+v] = cap(u,v) - f(u,v). *)
 
-(* Adds capacity c between a and b (both directions). *)
+(* Adds column_capacity c between a and b (both directions). *)
 Definition add_pipe (m : int) (r : array int) (a b c : int) : array int :=
   let i1 := a * m + b in
   let r1 := r.[i1 <- r.[i1] + c] in
@@ -55,11 +104,15 @@ Definition add_pipe (m : int) (r : array int) (a b c : int) : array int :=
 Elpi complexity add_pipe.
 Arguments add_pipe_cost : simpl never.
 
-Fixpoint init_loop (pa pb pc : array int) (m p j : int) (r : array int)
+Definition pipe_array := array (uint * uint * uint).
+Elpi complexity fst.
+Elpi complexity snd.
+
+Fixpoint init_loop (pa : pipe_array) (m p j : int) (r : array int)
     (H : Acc (Zwf 0) (gap p j)) {struct H} : array int :=
   match bdec (j <? p) with
   | left Hj =>
-      init_loop pa pb pc m p (j + 1) (add_pipe m r pa.[j] pb.[j] pc.[j])
+      init_loop pa m p (j + 1) (add_pipe m r (fst (fst pa.[j])) (snd (fst pa.[j])) (snd pa.[j]))
         (Acc_inv H (dec_step p j Hj))
   | right _ => r
   end.
@@ -153,15 +206,15 @@ Arguments augment_cost : simpl never.
 Definition budget : int := 1099511627776.
 Elpi complexity budget.
 
-Fixpoint imp_loop (ia ib ic : array int) (m k t : int) (r : array int)
+Fixpoint imp_loop (ia : pipe_array) (m k t : int) (r : array int)
     (val : int) (out : array int) (H : Acc (Zwf 0) (gap k t)) {struct H}
     : array int :=
   match bdec (t <? k) with
   | left Ht =>
-      let r1 := add_pipe m r ia.[t] ib.[t] ic.[t] in
+      let r1 := add_pipe m r (fst (fst ia.[t])) (snd (fst ia.[t])) (snd ia.[t]) in
       match augment m budget r1 val 0 (Zwf_well_founded 0 (gap budget 0)) with
       | (r2, val2) =>
-          imp_loop ia ib ic m k (t + 1) r2 val2 out.[t + 1 <- val2]
+          imp_loop ia m k (t + 1) r2 val2 out.[t + 1 <- val2]
             (Acc_inv H (dec_step k t Ht))
       end
   | right _ => out
@@ -169,15 +222,15 @@ Fixpoint imp_loop (ia ib ic : array int) (m k t : int) (r : array int)
 Elpi complexity imp_loop.
 Arguments imp_loop_cost : simpl never.
 
-Definition water_impl (n : int) (pa pb pc ia ib ic : array int) : array int :=
+Definition water_impl (n : int) (pa ia : pipe_array) : array int :=
   let m := n + 1 in
   let p := PArray.length pa in
-  let r := init_loop pa pb pc m p 0 (PArray.make (m * m) 0)
+  let r := init_loop pa m p 0 (PArray.make (m * m) 0)
              (Zwf_well_founded 0 (gap p 0)) in
   match augment m budget r 0 0 (Zwf_well_founded 0 (gap budget 0)) with
   | (r1, v0) =>
       let k := PArray.length ia in
-      imp_loop ia ib ic m k 0 r1 v0 (PArray.make (k + 1) 0).[0 <- v0]
+      imp_loop ia m k 0 r1 v0 (PArray.make (k + 1) 0).[0 <- v0]
         (Zwf_well_founded 0 (gap k 0))
   end.
 Elpi complexity water_impl.
@@ -403,7 +456,7 @@ Variable m : int.
 Hypothesis Hm : (φ m) = (Z.of_N n + 1)%Z.
 Hypothesis Hn : (2 <= n <= 100)%N.
 
-(* The residual capacity from u to v. *)
+(* The residual column_capacity from u to v. *)
 Definition Rs (r : array int) (u v : N) : Z :=
   (φ (r.[of_Z (Z.of_N u * (φ m) + Z.of_N v)])).
 
@@ -1325,18 +1378,18 @@ Proof.
 Qed.
 
 Lemma cap_upto_term : forall a b c t u v,
-  cap_upto a b c t u v =
+  column_cap_upto a b c t u v =
   sum_below (fun j => pterm (Prelude.get a j) (Prelude.get b j) (Prelude.get c j) u v) (N.to_nat t).
 Proof. reflexivity. Qed.
 
-Lemma cap_upto_sym : forall a b c t u v, cap_upto a b c t u v = cap_upto a b c t v u.
+Lemma cap_upto_sym : forall a b c t u v, column_cap_upto a b c t u v = column_cap_upto a b c t v u.
 Proof.
   intros. rewrite !cap_upto_term. apply sum_below_ext. intros j _. apply pterm_sym.
 Qed.
 
 Lemma cap_upto_succ : forall a b c t u v,
-  cap_upto a b c (t + 1) u v
-  = (cap_upto a b c t u v + pterm (Prelude.get a t) (Prelude.get b t) (Prelude.get c t) u v)%N.
+  column_cap_upto a b c (t + 1) u v
+  = (column_cap_upto a b c t u v + pterm (Prelude.get a t) (Prelude.get b t) (Prelude.get c t) u v)%N.
 Proof.
   intros. rewrite !cap_upto_term.
   replace (N.to_nat (t + 1)) with (S (N.to_nat t)) by lia. simpl.
@@ -1345,7 +1398,7 @@ Qed.
 
 Lemma cap_upto_le : forall a b c t u v,
   (forall j, (j < t)%N -> (Prelude.get c j <= 1000)%N) ->
-  (cap_upto a b c t u v <= 1000 * t)%N.
+  (column_cap_upto a b c t u v <= 1000 * t)%N.
 Proof.
   intros a b c t u v H. rewrite cap_upto_term.
   replace (1000 * t)%N with (1000 * N.of_nat (N.to_nat t))%N by lia.
@@ -1354,22 +1407,48 @@ Proof.
 Qed.
 
 Definition capT (pa pb pc ia ib ic : list N) (t1 t2 : N) (u v : N) : N :=
-  (cap_upto pa pb pc t1 u v + cap_upto ia ib ic t2 u v)%N.
+  (column_cap_upto pa pb pc t1 u v + column_cap_upto ia ib ic t2 u v)%N.
 
-Lemma capT_ok : forall n pa pb pc ia ib ic t1 t2,
-  valid_input n pa pb pc ia ib ic -> (t1 <= len pa)%N -> (t2 <= len ia)%N ->
-  capok n (capT pa pb pc ia ib ic t1 t2).
+Local Open Scope N_scope.
+Lemma pipe_fields rows j :
+  let '(a,b,c) := pipe_at rows j in
+  get (starts rows) j = a /\ get (ends rows) j = b /\ get (amounts rows) j = c.
 Proof.
-  intros n pa pb pc ia ib ic t1 t2 Hv H1 H2. split.
-  - intros u v. unfold capT. rewrite (cap_upto_sym pa), (cap_upto_sym ia). reflexivity.
+  unfold pipe_at, get, starts, ends, amounts. generalize (N.to_nat j).
+  induction rows as [|[[a b] c] rows IH]; intros [|j']; cbn; try exact (IH j'); repeat split.
+Qed.
+Lemma pipe_count rows : len (starts rows) = len rows.
+Proof. unfold len, starts. now rewrite length_map. Qed.
+Lemma pipe_bounds n rows j : Forall (valid_pipe n) rows -> j < len (starts rows) ->
+  (1 <= get (starts rows) j < get (ends rows) j /\ get (ends rows) j <= n) /\
+  1 <= get (amounts rows) j <= 1000.
+Proof.
+  intros F J. rewrite pipe_count in J.
+  assert (I : In (pipe_at rows j) rows).
+  { unfold pipe_at. apply nth_In. apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id.
+    exact (proj1 (N2Z.inj_lt _ _) J). }
+  rewrite Forall_forall in F. specialize (F _ I).
+  pose proof (pipe_fields rows j) as E. destruct (pipe_at rows j) as [[a b] c].
+  destruct E as (-> & -> & ->). exact (conj (conj (proj1 F) (proj1 (proj2 F))) (proj2 (proj2 F))).
+Qed.
+Local Close Scope N_scope.
+
+Lemma capT_ok : forall n pipes improvements t1 t2,
+  valid_input n pipes improvements -> (t1 <= len (starts pipes))%N -> (t2 <= len (starts improvements))%N ->
+  capok n (capT (starts pipes) (ends pipes) (amounts pipes) (starts improvements) (ends improvements) (amounts improvements) t1 t2).
+Proof.
+  intros n pipes improvements t1 t2 Hv H1 H2.
+  pose proof (vi_n _ _ _ Hv) as Hn.
+  pose proof (vi_p _ _ _ Hv) as Hp. rewrite <- pipe_count in Hp.
+  pose proof (vi_k _ _ _ Hv) as Hk. rewrite <- pipe_count in Hk.
+  split.
+  - intros u v. unfold capT. rewrite (cap_upto_sym (starts pipes)), (cap_upto_sym (starts improvements)). reflexivity.
   - intros u v _ _. unfold capT, Cmax.
-    pose proof (cap_upto_le pa pb pc t1 u v
-      ltac:(intros j Hj; apply (vi_pcap _ _ _ _ _ _ _ Hv); lia)).
-    pose proof (cap_upto_le ia ib ic t2 u v
-      ltac:(intros j Hj; apply (vi_icap _ _ _ _ _ _ _ Hv); lia)).
-    pose proof (vi_p _ _ _ _ _ _ _ Hv) as Hp. pose proof (vi_n _ _ _ _ _ _ _ Hv).
-    pose proof (vi_k _ _ _ _ _ _ _ Hv).
-    assert (Hp' : (len pa <= 4950)%N).
+    pose proof (cap_upto_le (starts pipes) (ends pipes) (amounts pipes) t1 u v
+      ltac:(intros j Hj; exact (proj2 (proj2 (pipe_bounds n pipes j (vi_pipes _ _ _ Hv) ltac:(lia)))))).
+    pose proof (cap_upto_le (starts improvements) (ends improvements) (amounts improvements) t2 u v
+      ltac:(intros j Hj; exact (proj2 (proj2 (pipe_bounds n improvements j (vi_improvements _ _ _ Hv) ltac:(lia)))))).
+    assert (Hp' : (len (starts pipes) <= 4950)%N).
     { eapply N.le_trans; [exact Hp|].
       assert (n * (n - 1) <= 9900)%N by nia.
       apply N.Div0.div_le_upper_bound. lia. }
@@ -1415,45 +1494,72 @@ Proof.
   pose proof (to_Z_bounded t). lia.
 Qed.
 
-Lemma init_loop_eq : forall pa pb pc m p j r H,
-  init_loop pa pb pc m p j r H =
+Lemma init_loop_eq : forall pa m p j r H,
+  init_loop pa m p j r H =
   match bdec (j <? p) with
   | left Hj =>
-      init_loop pa pb pc m p (j + 1) (add_pipe m r pa.[j] pb.[j] pc.[j])
+      init_loop pa m p (j + 1) (add_pipe m r (fst (fst pa.[j])) (snd (fst pa.[j])) (snd pa.[j]))
         (Acc_inv H (dec_step p j Hj))
   | right _ => r
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma imp_loop_eq : forall ia ib ic m k t r val out H,
-  imp_loop ia ib ic m k t r val out H =
+Lemma imp_loop_eq : forall ia m k t r val out H,
+  imp_loop ia m k t r val out H =
   match bdec (t <? k) with
   | left Ht =>
-      let r1 := add_pipe m r ia.[t] ib.[t] ic.[t] in
+      let r1 := add_pipe m r (fst (fst ia.[t])) (snd (fst ia.[t])) (snd ia.[t]) in
       match augment m budget r1 val 0 (Zwf_well_founded 0 (gap budget 0)) with
       | (r2, val2) =>
-          imp_loop ia ib ic m k (t + 1) r2 val2 out.[t + 1 <- val2]
+          imp_loop ia m k (t + 1) r2 val2 out.[t + 1 <- val2]
             (Acc_inv H (dec_step k t Ht))
       end
   | right _ => out
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
+Lemma pipe_field (a : pipe_array) (rows : list pipe_record)
+    (f : pipe_record -> N) (g : (uint * uint * uint) -> uint) :
+  (forall x y, repr x y -> repr (g x) (f y)) ->
+  repr a rows -> forall j, (φ j < Z.of_N (len (starts rows)))%Z ->
+  nv (g a.[j]) = Prelude.get (map f rows) (nv j).
+Proof.
+  intros F [_ R] j Hj. unfold starts, len in Hj. rewrite length_map, nat_N_Z in Hj.
+  pose proof (to_Z_bounded j) as B.
+  assert (Hk : (Z.to_nat (φ j) < List.length rows)%nat)
+    by (apply Nat2Z.inj_lt; rewrite Z2Nat.id by lia; exact Hj).
+  destruct (R _ Hk) as (p & E & W).
+  rewrite Z2Nat.id in W by lia. rewrite of_to_Z in W.
+  pose proof (F _ _ W) as V. unfold repr, repr_uint in V.
+  change (nv (g a.[j]) = f p) in V. transitivity (f p); [exact V|].
+  unfold Prelude.get, nv. rewrite Z_N_nat.
+  symmetry. apply nth_error_nth. rewrite nth_error_map, E. reflexivity.
+Qed.
+
+Lemma pipe_read (a : pipe_array) (rows : list pipe_record) j :
+  repr a rows -> (φ j < Z.of_N (len (starts rows)))%Z ->
+  nv (fst (fst a.[j])) = Prelude.get (starts rows) (nv j) /\
+  nv (snd (fst a.[j])) = Prelude.get (ends rows) (nv j) /\
+  nv (snd a.[j]) = Prelude.get (amounts rows) (nv j).
+Proof.
+  intros R H. split; [|split].
+  - exact (pipe_field a rows (fun p => fst (fst p)) (fun p => fst (fst p)) (fun _ _ E => proj1 (proj1 E)) R j H).
+  - exact (pipe_field a rows (fun p => snd (fst p)) (fun p => snd (fst p)) (fun _ _ E => proj2 (proj1 E)) R j H).
+  - exact (pipe_field a rows snd snd (fun _ _ E => proj2 E) R j H).
+Qed.
+
 Section Main.
 
-Variables (n : N) (pa pb pc ia ib ic : list N).
-Variables (xn : int) (xpa xpb xpc xia xib xic : array@{Set} int).
-Hypothesis Hv : valid_input n pa pb pc ia ib ic.
+Variables (n : N) (pipes improvements : list pipe_record).
+Variables (xn : int) (xpa xia : pipe_array).
+Let pa := starts pipes. Let pb := ends pipes. Let pc := amounts pipes.
+Let ia := starts improvements. Let ib := ends improvements. Let ic := amounts improvements.
+Hypothesis Hv : valid_input n pipes improvements.
 Hypothesis Rn : @repr uint N _ xn n.
-Hypotheses (Rpa : @repr (array uint) (list N) _ xpa pa)
-           (Rpb : @repr (array uint) (list N) _ xpb pb)
-           (Rpc : @repr (array uint) (list N) _ xpc pc).
-Hypotheses (Ria : @repr (array uint) (list N) _ xia ia)
-           (Rib : @repr (array uint) (list N) _ xib ib)
-           (Ric : @repr (array uint) (list N) _ xic ic).
+Hypotheses (Rp : repr xpa pipes) (Ri : repr xia improvements).
 
 Lemma Hn : (2 <= n <= 100)%N.
-Proof. exact (vi_n _ _ _ _ _ _ _ Hv). Qed.
+Proof. exact (vi_n _ _ _ Hv). Qed.
 
 Lemma Hm : (φ (xn + 1)) = (Z.of_N n + 1)%Z.
 Proof.
@@ -1464,51 +1570,39 @@ Proof.
 Qed.
 
 Lemma Lpa : (φ (PArray.length xpa)) = Z.of_N (len pa).
-Proof. unfold len. rewrite nat_N_Z. exact (repr_len_u _ _ Rpa). Qed.
+Proof. unfold pa, starts, len. rewrite length_map, nat_N_Z. symmetry. exact (proj1 Rp). Qed.
 
 Lemma Lia : (φ (PArray.length xia)) = Z.of_N (len ia).
-Proof. unfold len. rewrite nat_N_Z. exact (repr_len_u _ _ Ria). Qed.
-
-(* the j-th pipe of a section, read off the machine arrays *)
-Lemma pipe_read : forall (xa xb xc : array@{Set} int) (a b c : list N) (j : int),
-  @repr (array uint) (list N) _ xa a -> @repr (array uint) (list N) _ xb b ->
-  @repr (array uint) (list N) _ xc c ->
-  len b = len a -> len c = len a ->
-  ((φ j) < Z.of_N (len a))%Z ->
-  nv (xa.[j]) = Prelude.get a (nv j) /\ nv (xb.[j]) = Prelude.get b (nv j) /\
-  nv (xc.[j]) = Prelude.get c (nv j).
-Proof.
-  intros xa xb xc a b c j Ra Rb Rc Lb Lc Hj. unfold len in *.
-  split; [|split]; (eapply repr_get_u; [eassumption | lia]).
-Qed.
+Proof. unfold ia, starts, len. rewrite length_map, nat_N_Z. symmetry. exact (proj1 Ri). Qed.
 
 Lemma init_spec : forall (z : Z) j r H,
   gap (PArray.length xpa) j = z -> ((φ j) <= (φ (PArray.length xpa)))%Z ->
   Inv n (xn + 1) (capT pa pb pc ia ib ic (nv j) 0) r 0 ->
   Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) 0)
-    (init_loop xpa xpb xpc (xn + 1) (PArray.length xpa) j r H) 0.
+    (init_loop xpa (xn + 1) (PArray.length xpa) j r H) 0.
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros j r H Hz Hj HI. rewrite init_loop_eq.
   pose proof Lpa as Lp.
   destruct (bdec (j <? PArray.length xpa)) as [Hj' | Hj'].
   - pose proof Hj' as Hjl. rewrite ltb_spec in Hjl.
-    destruct (pipe_read xpa xpb xpc pa pb pc j Rpa Rpb Rpc
-                (vi_pb _ _ _ _ _ _ _ Hv) (vi_pc _ _ _ _ _ _ _ Hv) ltac:(lia))
+    destruct (pipe_read xpa pipes j Rp ltac:(unfold pa in Lp; lia))
       as (Ea & Eb & Ec).
-    destruct (vi_pab _ _ _ _ _ _ _ Hv (nv j) ltac:(unfold nv; lia)) as [Hab Hbn].
+    fold pa in Ea. fold pb in Eb. fold pc in Ec.
+    destruct (proj1 (pipe_bounds n pipes (nv j) (vi_pipes _ _ _ Hv) ltac:(change (nv j < len pa)%N; unfold nv; lia))) as [Hab Hbn].
+    fold pa pb ia ib in Hab, Hbn.
     assert (Hj1 : nv (j + 1) = (nv j + 1)%N)
-      by (apply nv_succ; pose proof (vi_p _ _ _ _ _ _ _ Hv); lia).
+      by (apply nv_succ; pose proof (vi_p _ _ _ Hv) as Bound; rewrite <- (pipe_count pipes) in Bound; fold pa in Bound; lia).
     eapply IH; [ rewrite <- Hz; apply dec_step; exact Hj' | reflexivity
                | rewrite add_spec; change (φ 1) with 1%Z;
                  rewrite Z.mod_small by (rewrite wB_val; pose proof (to_Z_bounded j); lia); lia | ].
     assert (E : forall u v, capT pa pb pc ia ib ic (nv (j + 1)) 0 u v
        = (capT pa pb pc ia ib ic (nv j) 0 u v
-          + pterm (nv xpa.[j]) (nv xpb.[j]) (nv xpc.[j]) u v)%N).
+          + pterm (nv (fst (fst xpa.[j]))) (nv (snd (fst xpa.[j]))) (nv (snd xpa.[j])) u v)%N).
     { intros u v. unfold capT. rewrite Hj1, cap_upto_succ, Ea, Eb, Ec. lia. }
     apply (Inv_ext n (xn + 1) Hn
              (fun u v => (capT pa pb pc ia ib ic (nv j) 0 u v
-                + pterm (nv xpa.[j]) (nv xpb.[j]) (nv xpc.[j]) u v)%N)).
+                + pterm (nv (fst (fst xpa.[j]))) (nv (snd (fst xpa.[j]))) (nv (snd xpa.[j])) u v)%N)).
     + intros u v _ _. symmetry. apply E.
     + apply (add_pipe_inv n (xn + 1) Hm Hn); [exact HI | | | |].
       * rewrite Ea. unfold station. lia.
@@ -1516,7 +1610,7 @@ Proof.
       * rewrite Ea, Eb. lia.
       * apply (capok_ext n _ (capT pa pb pc ia ib ic (nv (j + 1)) 0)).
         -- intros u v. symmetry. apply E.
-        -- apply capT_ok; [exact Hv | unfold nv; lia | lia].
+        -- apply (capT_ok n pipes improvements); [exact Hv | change (nv (j + 1) <= len pa)%N; unfold nv; lia | apply N.le_0_l].
   - rewrite <- not_true_iff_false, ltb_spec in Hj'.
     replace (len pa) with (nv j) by (unfold nv; lia). exact HI.
 Qed.
@@ -1526,22 +1620,23 @@ Lemma imp_spec : forall (z : Z) t r val out H,
   Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) (nv t)) r (φ val) ->
   (φ (PArray.length out)) = ((φ (PArray.length xia)) + 1)%Z ->
   (forall s, (s <= nv t)%N ->
-     max_flow n (capacity pa pb pc ia ib ic s) (Z.to_N (cell out s))) ->
-  (φ (PArray.length (imp_loop xia xib xic (xn + 1) (PArray.length xia) t r val out H)))
+     max_flow n (column_capacity pa pb pc ia ib ic s) (Z.to_N (cell out s))) ->
+  (φ (PArray.length (imp_loop xia (xn + 1) (PArray.length xia) t r val out H)))
     = ((φ (PArray.length xia)) + 1)%Z /\
   forall s, (s <= len ia)%N ->
-    max_flow n (capacity pa pb pc ia ib ic s)
-      (Z.to_N (cell (imp_loop xia xib xic (xn + 1) (PArray.length xia) t r val out H) s)).
+    max_flow n (column_capacity pa pb pc ia ib ic s)
+      (Z.to_N (cell (imp_loop xia (xn + 1) (PArray.length xia) t r val out H) s)).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros t r val out H Hz Ht HI Hlo Hout. rewrite imp_loop_eq.
-  pose proof Lia as Lk. pose proof (vi_k _ _ _ _ _ _ _ Hv) as Hk.
+  pose proof Lia as Lk. pose proof (vi_k _ _ _ Hv) as Hk. rewrite <- (pipe_count improvements) in Hk. fold ia in Hk.
   destruct (bdec (t <? PArray.length xia)) as [Ht' | Ht'].
   - pose proof Ht' as Htl. rewrite ltb_spec in Htl.
-    destruct (pipe_read xia xib xic ia ib ic t Ria Rib Ric
-                (vi_ib _ _ _ _ _ _ _ Hv) (vi_ic _ _ _ _ _ _ _ Hv) ltac:(lia))
+    destruct (pipe_read xia improvements t Ri ltac:(unfold ia in Lk; lia))
       as (Ea & Eb & Ec).
-    destruct (vi_iab _ _ _ _ _ _ _ Hv (nv t) ltac:(unfold nv; lia)) as [Hab Hbn].
+    fold ia in Ea. fold ib in Eb. fold ic in Ec.
+    destruct (proj1 (pipe_bounds n improvements (nv t) (vi_improvements _ _ _ Hv) ltac:(change (nv t < len ia)%N; unfold nv; lia))) as [Hab Hbn].
+    fold pa pb ia ib in Hab, Hbn.
     assert (Ht1 : nv (t + 1) = (nv t + 1)%N) by (apply nv_succ; lia).
     assert (Ht1' : (φ (t + 1)) = ((φ t) + 1)%Z).
     { rewrite add_spec. change (φ 1) with 1%Z.
@@ -1549,22 +1644,22 @@ Proof.
     cbv zeta.
     assert (E : forall u v, capT pa pb pc ia ib ic (len pa) (nv (t + 1)) u v
        = (capT pa pb pc ia ib ic (len pa) (nv t) u v
-          + pterm (nv xia.[t]) (nv xib.[t]) (nv xic.[t]) u v)%N).
+          + pterm (nv (fst (fst xia.[t]))) (nv (snd (fst xia.[t]))) (nv (snd xia.[t])) u v)%N).
     { intros u v. unfold capT. rewrite Ht1, cap_upto_succ, Ea, Eb, Ec. lia. }
     assert (Cok : capok n (capT pa pb pc ia ib ic (len pa) (nv (t + 1))))
-      by (apply capT_ok; [exact Hv | lia | unfold nv; lia]).
+      by (apply (capT_ok n pipes improvements); [exact Hv | apply N.le_refl | change (nv (t + 1) <= len ia)%N; unfold nv; lia]).
     assert (HI1 : Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) (nv (t + 1)))
-                    (add_pipe (xn + 1) r xia.[t] xib.[t] xic.[t]) (φ val)).
+                    (add_pipe (xn + 1) r (fst (fst xia.[t])) (snd (fst xia.[t])) (snd xia.[t])) (φ val)).
     { apply (Inv_ext n (xn + 1) Hn
              (fun u v => (capT pa pb pc ia ib ic (len pa) (nv t) u v
-                + pterm (nv xia.[t]) (nv xib.[t]) (nv xic.[t]) u v)%N)).
+                + pterm (nv (fst (fst xia.[t]))) (nv (snd (fst xia.[t]))) (nv (snd xia.[t])) u v)%N)).
       + intros u v _ _. symmetry. apply E.
       + apply (add_pipe_inv n (xn + 1) Hm Hn); [exact HI | | | |].
         * rewrite Ea. unfold station. lia.
         * rewrite Eb. unfold station. lia.
         * rewrite Ea, Eb. lia.
         * apply (capok_ext n _ _ (fun u v => eq_sym (E u v))). exact Cok. }
-    destruct (augment (xn + 1) budget (add_pipe (xn + 1) r xia.[t] xib.[t] xic.[t]) val 0
+    destruct (augment (xn + 1) budget (add_pipe (xn + 1) r (fst (fst xia.[t])) (snd (fst xia.[t])) (snd xia.[t])) val 0
                 (Zwf_well_founded 0 (gap budget 0))) as [r2 val2] eqn:Ha.
     destruct (augment_spec n (xn + 1) Hm Hn _ Cok _ _ val 0 _ eq_refl HI1
                 ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded val); lia)
@@ -1604,18 +1699,18 @@ Proof.
 Qed.
 
 Lemma water_main : exists o : list N,
-  @repr (array uint) (list N) _ (water_impl xn xpa xpb xpc xia xib xic) o /\
-  water_spec n pa pb pc ia ib ic o.
+  @repr (array uint) (list N) _ (water_impl xn xpa xia) o /\
+  water_columns_spec n pa pb pc ia ib ic o.
 Proof.
-  pose proof Lpa as Lp. pose proof Lia as Lk. pose proof (vi_k _ _ _ _ _ _ _ Hv) as Hk.
-  pose proof (vi_p _ _ _ _ _ _ _ Hv) as Hp.
+  pose proof Lpa as Lp. pose proof Lia as Lk. pose proof (vi_k _ _ _ Hv) as Hk. rewrite <- (pipe_count improvements) in Hk. fold ia in Hk.
+  pose proof (vi_p _ _ _ Hv) as Hp. rewrite <- (pipe_count pipes) in Hp. fold pa in Hp.
   unfold water_impl. cbv zeta.
   pose proof (init_spec _ 0 _ (Zwf_well_founded 0 (gap (PArray.length xpa) 0)) eq_refl
                 ltac:(change (φ 0) with 0%Z; apply to_Z_bounded) Inv_init) as HI0.
   match goal with |- context [augment ?a ?b ?c ?d ?e ?f] =>
     destruct (augment a b c d e f) as [r1 v0] eqn:Ha end.
-  destruct (augment_spec n (xn + 1) Hm Hn _ (capT_ok n pa pb pc ia ib ic (len pa) 0 Hv
-              ltac:(lia) ltac:(lia)) _ _ 0 0 _ eq_refl HI0 ltac:(lia) r1 v0 Ha)
+  destruct (augment_spec n (xn + 1) Hm Hn _ (capT_ok n pipes improvements (len pa) 0 Hv
+              (N.le_refl _) (N.le_0_l _)) _ _ 0 0 _ eq_refl HI0 ltac:(lia) r1 v0 Ha)
     as [HI1 Hmf0].
   assert (Hk1 : (φ (PArray.length xia + 1)) = ((φ (PArray.length xia)) + 1)%Z).
   { rewrite add_spec. change (φ 1) with 1%Z. rewrite Z.mod_small; [reflexivity|].
@@ -1635,7 +1730,7 @@ Proof.
       + change (φ 0) with 0%Z. lia.
       + symmetry. rewrite leb_spec, Hk1. change (φ PArray.max_length) with 4194303%Z. lia.
     - rewrite wB_val. lia. }
-  set (out := imp_loop xia xib xic (xn + 1) (PArray.length xia) 0 r1 v0 out0
+  set (out := imp_loop xia (xn + 1) (PArray.length xia) 0 r1 v0 out0
                 (Zwf_well_founded 0 (gap (PArray.length xia) 0))) in *.
   set (K := (List.length ia + 1)%nat).
   assert (HK : Z.of_nat K = (φ (PArray.length out))) by (unfold K; unfold len in Lk; lia).
@@ -1665,24 +1760,45 @@ End Main.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition water : uint -> array uint -> array uint -> array uint ->
-  array uint -> array uint -> array uint -> array uint := water_impl.
+Definition water : uint -> pipe_array -> pipe_array -> array uint := water_impl.
 Elpi complexity water.
+Local Open Scope N_scope.
+Lemma sum_terms (f g : N -> N) n : (forall j, f j = g j) -> sum_below f n = sum_below g n.
+Proof. intros H. induction n; cbn; [reflexivity|now rewrite IHn, H]. Qed.
+Lemma cap_fields rows count u v : column_cap_upto (starts rows) (ends rows) (amounts rows) count u v = cap_upto rows count u v.
+Proof.
+  unfold column_cap_upto, cap_upto. apply sum_terms. intro j.
+  pose proof (pipe_fields rows j) as E. destruct (pipe_at rows j) as [[a b] c].
+  destruct E as (-> & -> & ->). reflexivity.
+Qed.
+Lemma water_fields n pipes improvements out : water_columns_spec n (starts pipes) (ends pipes) (amounts pipes) (starts improvements) (ends improvements) (amounts improvements) out -> water_spec n pipes improvements out.
+Proof.
+  unfold water_columns_spec, water_spec, column_capacity, capacity.
+  rewrite !pipe_count. intros [L H]. split; [exact L|].
+  intros t T. specialize (H t T).
+  unfold max_flow, is_flow in H |- *.
+  setoid_rewrite cap_fields in H. exact H.
+Qed.
+Lemma total_amount_fields rows : total_amount rows = N.to_nat (sum_below (get (amounts rows)) (N.to_nat (len (starts rows)))).
+Proof.
+  unfold total_amount. rewrite pipe_count. unfold len. rewrite Nat2N.id.
+  f_equal. apply sum_terms. intro j. pose proof (pipe_fields rows j) as E.
+  destruct (pipe_at rows j) as [[a b] c]. symmetry. exact (proj2 (proj2 E)).
+Qed.
+Local Close Scope N_scope.
 
 Lemma water_correct :
-  forall (n : N) (pa pb pc ia ib ic : list N)
-         (xn : uint) (xpa xpb xpc xia xib xic : array uint),
-  valid_input n pa pb pc ia ib ic ->
-  repr xn n -> repr xpa pa -> repr xpb pb -> repr xpc pc ->
-  repr xia ia -> repr xib ib -> repr xic ic ->
-  exists o : list N, repr (water xn xpa xpb xpc xia xib xic) o /\
-    water_spec n pa pb pc ia ib ic o.
+  forall (n : N) (pipes improvements : list pipe_record)
+         (xn : uint) (xp xi : array (uint * uint * uint)),
+  valid_input n pipes improvements ->
+  repr xn n -> repr xp pipes -> repr xi improvements ->
+  exists output : list N,
+    repr (water xn xp xi) output /\ water_spec n pipes improvements output.
 Proof.
-  intros n pa pb pc ia ib ic xn xpa xpb xpc xia xib xic Hv Rn Rpa Rpb Rpc Ria Rib Ric.
-  exact (water_main n pa pb pc ia ib ic xn xpa xpb xpc xia xib xic Hv Rn
-           Rpa Rpb Rpc Ria Rib Ric).
+  intros n pipes improvements xn xp xi H Rn Rp Ri.
+  destruct (water_main n pipes improvements xn xp xi H Rn Rp Ri) as (o & R & S).
+  exists o. split; [exact R|now apply water_fields].
 Qed.
-
 
 (* ================================================================== *)
 (* Cost                                                                *)
@@ -1703,8 +1819,8 @@ Qed.
    augmentation raises the value by bott.[2] >= 1 and costs at most A
    (aug_step, from the correctness invariants).
    imp_loop (potential A * val): cost + A val <= A C + (k - t)(A + 300) + 10,
-   C the total capacity of all the pipes and improvements, a bound of
-   every value (val_le_total: the value is at most the capacity out of
+   C the total column_capacity of all the pipes and improvements, a bound of
+   every value (val_le_total: the value is at most the column_capacity out of
    station 1).  water_impl <= A (C + 1) + k (A + 300) + 100 p + 200, and
    C = sizes pipe_capacities_arr + sizes improvement_amounts_arr. *)
 
@@ -1905,25 +2021,38 @@ Ltac gen_add_pipe := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (add_pipe_cost stepsCM ?m ?mC) ?r ?rC) ?a ?aC) ?b ?bC) ?c ?cC =>
     gen_bound T X (add_pipe_time m mC r rC a aC b bC c cC) end end.
 
-Lemma init_loop_F_time : forall k pa paC pb pbC pc pcC m mC p pC j jC r rC H HC,
+Ltac abstract_pipe a aC j :=
+  let cell := fresh "cell" in let w := fresh "wc" in
+  set (w := array_elems aC j) in *;
+  set (cell := a.[j]) in *;
+  lazymatch type of w with
+  | ?P _ => clearbody w; change (P cell) in w
+  end;
+  clearbody cell;
+  let ends := fresh "ends" in let endsC := fresh "endsC" in
+  destruct w as [ends endsC ? ?]; destruct endsC;
+  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+
+Lemma init_loop_F_time : forall k pa paC m mC p pC j jC r rC H HC,
   (Z.to_nat (gap p j) <= k)%nat ->
-  (cost (init_loop_F pa paC pb pbC pc pcC m mC p pC j jC r rC H HC) <= k * 100 + 10)%nat.
+  (cost (init_loop_F pa paC m mC p pC j jC r rC H HC) <= k * 120 + 10)%nat.
 Proof.
-  induction k as [|k IH]; intros pa paC pb pbC pc pcC m mC p pC j jC r rC [g] HC Hk.
+  induction k as [|k IH]; intros pa paC m mC p pC j jC r rC [g] HC Hk.
   all: cost_simpl.
   all: bdestruct (j <? p).
   all: try (exfalso; pose proof (gap_pos p j e); lia).
   all: try lia.
+  all: abstract_pipe pa paC j.
   all: gen_add_pipe; zl; prim_simpl; gen_small.
-  all: gen_call init_loop_F (k * 100 + 10)%nat ltac:(apply IH; exact (gap_wf_le _ _ _ (dec_step p j e) Hk)).
+  all: gen_call init_loop_F (k * 120 + 10)%nat ltac:(apply IH; exact (gap_wf_le _ _ _ (dec_step p j e) Hk)).
   all: lia.
 Qed.
 
-Lemma init_loop_time pa paC pb pbC pc pcC m mC p pC j jC r rC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract
-     (init_loop_cost stepsCM pa paC) pb pbC) pc pcC) m mC) p pC) j jC) r rC) H HC)
-   <= Z.to_nat (gap p j) * 100 + 10)%nat.
-Proof. exact (init_loop_F_time _ pa paC pb pbC pc pcC m mC p pC j jC r rC H HC (le_n _)). Qed.
+Lemma init_loop_time pa paC m mC p pC j jC r rC H HC :
+  (cost (extract (extract (extract (extract (extract
+     (init_loop_cost stepsCM pa paC) m mC) p pC) j jC) r rC) H HC)
+   <= Z.to_nat (gap p j) * 120 + 10)%nat.
+Proof. exact (init_loop_F_time _ pa paC m mC p pC j jC r rC H HC (le_n _)). Qed.
 
 Lemma augment_pi : forall k m B r val i H H', (Z.to_nat (gap B i) <= k)%nat ->
   augment m B r val i H = augment m B r val i H'.
@@ -2072,12 +2201,12 @@ Proof.
 Qed.
 
 Lemma ss_cap_upto : forall a b c T m,
-  (sum_stations (fun v => Z.of_N (cap_upto a b c (N.of_nat T) 1 v)) m
+  (sum_stations (fun v => Z.of_N (column_cap_upto a b c (N.of_nat T) 1 v)) m
      <= Z.of_N (sum_below (Prelude.get c) T))%Z.
 Proof.
   intros a b c T m. induction T as [|T IH].
   - rewrite ss_zero; [simpl; lia|]. intros. reflexivity.
-  - rewrite (ss_ext _ (fun v => Z.of_N (cap_upto a b c (N.of_nat T) 1 v)
+  - rewrite (ss_ext _ (fun v => Z.of_N (column_cap_upto a b c (N.of_nat T) 1 v)
                              + Z.of_N (pterm (Prelude.get a (N.of_nat T)) (Prelude.get b (N.of_nat T))
                                         (Prelude.get c (N.of_nat T)) 1 v))%Z).
     + rewrite ss_add. simpl sum_below. rewrite N2Z.inj_add.
@@ -2102,7 +2231,7 @@ Proof.
   intros n m pa pb pc ia ib ic t1 t2 r val HI H1 H2.
   rewrite <- (inv_val _ _ _ _ _ HI). unfold net_out.
   eapply Z.le_trans.
-  - apply (ss_le _ (fun v => Z.of_N (cap_upto pa pb pc t1 1 v) + Z.of_N (cap_upto ia ib ic t2 1 v))%Z).
+  - apply (ss_le _ (fun v => Z.of_N (column_cap_upto pa pb pc t1 1 v) + Z.of_N (column_cap_upto ia ib ic t2 1 v))%Z).
     intros v _. unfold Fl, capT. pose proof (Rs_nonneg m r 1 v). lia.
   - rewrite ss_add. unfold Ctot. rewrite N2Z.inj_add.
     replace t1 with (N.of_nat (N.to_nat t1)) by lia.
@@ -2145,47 +2274,46 @@ Proof.
 Qed.
 
 Section Main2.
-Variables (n : N) (pa pb pc ia ib ic : list N).
-Variables (xn : int) (xpa xpb xpc xia xib xic : array@{Set} int).
-Hypothesis Hv : valid_input n pa pb pc ia ib ic.
+Variables (n : N) (pipes improvements : list pipe_record).
+Variables (xn : int) (xpa xia : pipe_array).
+Let pa := starts pipes. Let pb := ends pipes. Let pc := amounts pipes.
+Let ia := starts improvements. Let ib := ends improvements. Let ic := amounts improvements.
+Hypothesis Hv : valid_input n pipes improvements.
 Hypothesis Rn : @repr uint N _ xn n.
-Hypotheses (Rpa : @repr (array uint) (list N) _ xpa pa)
-           (Rpb : @repr (array uint) (list N) _ xpb pb)
-           (Rpc : @repr (array uint) (list N) _ xpc pc).
-Hypotheses (Ria : @repr (array uint) (list N) _ xia ia)
-           (Rib : @repr (array uint) (list N) _ xib ib)
-           (Ric : @repr (array uint) (list N) _ xic ic).
+Hypotheses (Rp : repr xpa pipes) (Ri : repr xia improvements).
 
-Let Hm1 := Hm n pa pb pc ia ib ic xn Hv Rn.
-Let Hn1 : (2 <= n <= 100)%N := vi_n _ _ _ _ _ _ _ Hv.
+Let Hm1 := Hm n pipes improvements xn Hv Rn.
+Let Hn1 : (2 <= n <= 100)%N := vi_n _ _ _ Hv.
 
 Lemma imp_step : forall t r val, (φ t < φ (PArray.length xia))%Z ->
   Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) (nv t)) r (φ val) ->
   capok n (capT pa pb pc ia ib ic (len pa) (nv (t + 1))) /\
   Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) (nv (t + 1)))
-    (add_pipe (xn + 1) r xia.[t] xib.[t] xic.[t]) (φ val) /\
+    (add_pipe (xn + 1) r (fst (fst xia.[t])) (snd (fst xia.[t])) (snd xia.[t])) (φ val) /\
   (φ (t + 1) = φ t + 1)%Z.
 Proof.
   intros t r val Htl HI.
-  pose proof (Lia ia xia Ria) as Lk. pose proof (vi_k _ _ _ _ _ _ _ Hv) as Hk.
-  destruct (pipe_read xia xib xic ia ib ic t Ria Rib Ric
-              (vi_ib _ _ _ _ _ _ _ Hv) (vi_ic _ _ _ _ _ _ _ Hv) ltac:(lia))
+  pose proof (Lia improvements xia Ri) as Lk. pose proof (vi_k _ _ _ Hv) as Hk. rewrite <- (pipe_count improvements) in Hk. fold ia in Hk.
+  change (φ (PArray.length xia) = Z.of_N (len ia))%Z in Lk.
+  destruct (pipe_read xia improvements t Ri ltac:(change (φ t < Z.of_N (len ia))%Z; lia))
     as (Ea & Eb & Ec).
-  destruct (vi_iab _ _ _ _ _ _ _ Hv (nv t) ltac:(unfold nv; lia)) as [Hab Hbn].
+  fold ia in Ea. fold ib in Eb. fold ic in Ec.
+  destruct (proj1 (pipe_bounds n improvements (nv t) (vi_improvements _ _ _ Hv) ltac:(change (nv t < len ia)%N; unfold nv; lia))) as [Hab Hbn].
+    fold pa pb ia ib in Hab, Hbn.
   assert (Ht1 : nv (t + 1) = (nv t + 1)%N) by (apply nv_succ; lia).
   assert (Ht1' : (φ (t + 1)) = ((φ t) + 1)%Z).
   { rewrite add_spec. change (φ 1) with 1%Z.
     rewrite Z.mod_small by (rewrite wB_val; pose proof (to_Z_bounded t); lia). lia. }
   assert (E : forall u v, capT pa pb pc ia ib ic (len pa) (nv (t + 1)) u v
      = (capT pa pb pc ia ib ic (len pa) (nv t) u v
-        + pterm (nv xia.[t]) (nv xib.[t]) (nv xic.[t]) u v)%N).
+        + pterm (nv (fst (fst xia.[t]))) (nv (snd (fst xia.[t]))) (nv (snd xia.[t])) u v)%N).
   { intros u v. unfold capT. rewrite Ht1, cap_upto_succ, Ea, Eb, Ec. lia. }
   assert (Cok : capok n (capT pa pb pc ia ib ic (len pa) (nv (t + 1))))
-    by (apply capT_ok; [exact Hv | lia | unfold nv; lia]).
+    by (apply (capT_ok n pipes improvements); [exact Hv | apply N.le_refl | change (nv (t + 1) <= len ia)%N; unfold nv; lia]).
   split; [exact Cok|]. split; [|exact Ht1'].
   apply (Inv_ext n (xn + 1) Hn1
            (fun u v => (capT pa pb pc ia ib ic (len pa) (nv t) u v
-              + pterm (nv xia.[t]) (nv xib.[t]) (nv xic.[t]) u v)%N)).
+              + pterm (nv (fst (fst xia.[t]))) (nv (snd (fst xia.[t]))) (nv (snd xia.[t])) u v)%N)).
   + intros u v _ _. symmetry. apply E.
   + apply (add_pipe_inv n (xn + 1) Hm1 Hn1); [exact HI | | | |].
     * rewrite Ea. unfold station. lia.
@@ -2198,25 +2326,27 @@ Qed.
 Definition CTn (pa pc ia ic : list N) : nat := Z.to_nat (Ctot pa pc ia ic).
 Arguments CTn : simpl never.
 
-Lemma imp_loop_F_time : forall kk iaC ibC icC mC kC t tC r rC val valC out outC H HC,
+Lemma imp_loop_F_time : forall kk iaC mC kC t tC r rC val valC out outC H HC,
   (Z.to_nat (gap (PArray.length xia) t) <= kk)%nat -> (φ t <= φ (PArray.length xia))%Z ->
   Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) (nv t)) r (φ val) ->
-  (cost (imp_loop_F xia iaC xib ibC xic icC (xn + 1) mC (PArray.length xia) kC t tC r rC val valC out outC H HC)
+  (cost (imp_loop_F xia iaC (xn + 1) mC (PArray.length xia) kC t tC r rC val valC out outC H HC)
      + AUG (xn + 1) * zn val
    <= AUG (xn + 1) * CTn pa pc ia ic + Z.to_nat (gap (PArray.length xia) t) * (AUG (xn + 1) + 300) + 10)%nat.
 Proof.
-  induction kk as [|kk IH]; intros iaC ibC icC mC kC t tC r rC val valC out outC [g] HC Hk Ht HI.
+  induction kk as [|kk IH]; intros iaC mC kC t tC r rC val valC out outC [g] HC Hk Ht HI.
   all: cost_simpl.
   all: bdestruct (t <? PArray.length xia).
   all: try (exfalso; pose proof (gap_pos _ _ e); lia).
   all: zl; prim_simpl; gen_small.
   all: assert (Zv : (zn val <= CTn pa pc ia ic)%nat) by
-         (unfold zn, CTn; pose proof (Lia ia xia Ria);
+         (unfold zn, CTn; pose proof (Lia improvements xia Ri) as Li;
+          change (φ (PArray.length xia) = Z.of_N (len ia))%Z in Li;
           pose proof (val_le_total _ _ _ _ _ _ _ _ _ _ _ _ HI ltac:(lia) ltac:(unfold nv; lia)); lia).
   all: pose proof (Nat.mul_le_mono_l _ _ (AUG (xn + 1)) Zv).
   all: try lia.
   pose proof (proj1 (ltb_spec _ _) e) as Htl.
   destruct (imp_step t r val Htl HI) as (Cok & HIa & Ht1).
+  abstract_pipe xia iaC t.
   gen_add_pipe.
   match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (extract (augment_cost stepsCM ?m ?mC) ?B ?BC) ?r ?rC) ?v ?vC) ?i ?iC) ?H ?HC =>
@@ -2240,8 +2370,8 @@ Proof.
   pose proof (gap_wf_le _ _ _ (dec_step _ t e) Hk) as Hk'.
   match goal with |- context [@cost ?T ?X] =>
     let h := head_of X in constr_eq h imp_loop_F;
-    lazymatch X with imp_loop_F _ ?a2 _ ?a4 _ ?a6 _ ?a8 _ ?a10 ?a11 ?a12 ?a13 ?a14 ?a15 ?a16 ?a17 ?a18 ?a19 ?a20 =>
-      pose proof (IH a2 a4 a6 a8 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 Hk' ltac:(lia) HI2
+    lazymatch X with imp_loop_F _ ?a2 _ ?a8 _ ?a10 ?a11 ?a12 ?a13 ?a14 ?a15 ?a16 ?a17 ?a18 ?a19 ?a20 =>
+      pose proof (IH a2 a8 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 Hk' ltac:(lia) HI2
                   : (@cost T X + _ <= _)%nat) as Hr;
       revert Hr; generalize (@cost T X); intros cr Hr
     end end.
@@ -2252,32 +2382,32 @@ Proof.
 Qed.
 
 
-Lemma imp_loop_time iaC ibC icC mC kC t tC r rC val valC out outC H HC :
+Lemma imp_loop_time iaC mC kC t tC r rC val valC out outC H HC :
   (φ t <= φ (PArray.length xia))%Z ->
   Inv n (xn + 1) (capT pa pb pc ia ib ic (len pa) (nv t)) r (φ val) ->
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract
-     (imp_loop_cost stepsCM xia iaC) xib ibC) xic icC) (xn + 1)%uint63 mC) (PArray.length xia) kC) t tC) r rC) val valC) out outC) H HC)
+  (cost (extract (extract (extract (extract (extract (extract (extract
+     (imp_loop_cost stepsCM xia iaC) (xn + 1)%uint63 mC) (PArray.length xia) kC) t tC) r rC) val valC) out outC) H HC)
      + AUG (xn + 1) * zn val
    <= AUG (xn + 1) * CTn pa pc ia ic + Z.to_nat (gap (PArray.length xia) t) * (AUG (xn + 1) + 300) + 10)%nat.
-Proof. exact (imp_loop_F_time _ iaC ibC icC mC kC t tC r rC val valC out outC H HC (le_n _)). Qed.
+Proof. exact (imp_loop_F_time _ iaC mC kC t tC r rC val valC out outC H HC (le_n _)). Qed.
 
-Lemma water_impl_time xnC paC pbC pcC iaC ibC icC :
-  (cost (extract (extract (extract (extract (extract (extract
-     (water_impl_cost stepsCM xn xnC) xpa paC) xpb pbC) xpc pcC) xia iaC) xib ibC) xic icC)
+Lemma water_impl_time xnC paC iaC :
+  (cost (extract (extract
+     (water_impl_cost stepsCM xn xnC) xpa paC) xia iaC)
    <= AUG (xn + 1) * (CTn pa pc ia ic + 1) + zn (PArray.length xia) * (AUG (xn + 1) + 300)
-      + zn (PArray.length xpa) * 100 + 200)%nat.
+      + zn (PArray.length xpa) * 120 + 200)%nat.
 Proof.
   unfold water_impl_cost. cost_simpl.
   zl; prim_simpl; gen_small.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (extract (extract (extract (extract
-       (init_loop_cost stepsCM ?pa ?paC) ?pb ?pbC) ?pc ?pcC) ?m ?mC) ?p ?pC) ?j ?jC) ?r ?rC) ?H ?HC =>
-      gen_bound T X (init_loop_time pa paC pb pbC pc pcC m mC p pC j jC r rC H HC) end end.
+    lazymatch X with extract (extract (extract (extract (extract
+       (init_loop_cost stepsCM ?pa ?paC) ?m ?mC) ?p ?pC) ?j ?jC) ?r ?rC) ?H ?HC =>
+      gen_bound T X (init_loop_time pa paC m mC p pC j jC r rC H HC) end end.
   rewrite gap0 in Hc.
-  pose proof (init_spec n pa pb pc ia ib ic xn xpa xpb xpc Hv Rn Rpa Rpb Rpc _ 0
+  pose proof (init_spec n pipes improvements xn xpa Hv Rn Rp _ 0
                 (PArray.make ((xn + 1) * (xn + 1)) 0) (Zwf_well_founded 0 (gap (PArray.length xpa) 0)) eq_refl
-                ltac:(change (φ 0) with 0%Z; apply to_Z_bounded) (Inv_init n pa pb pc ia ib ic xn Hv Rn)) as HI0.
-  pose proof (capT_ok n pa pb pc ia ib ic (len pa) 0 Hv ltac:(lia) ltac:(lia)) as Cok.
+                ltac:(change (φ 0) with 0%Z; apply to_Z_bounded) (Inv_init n pipes improvements xn Hv Rn)) as HI0.
+  pose proof (capT_ok n pipes improvements (len pa) 0 Hv (N.le_refl _) (N.le_0_l _)) as Cok.
   match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (extract (augment_cost stepsCM ?m ?mC) ?B ?BC) ?r ?rC) ?v ?vC) ?i ?iC) ?H ?HC =>
       pose proof (augment_time n m Hm1 Hn1 _ Cok mC BC r rC v vC i iC H HC
@@ -2297,9 +2427,9 @@ Proof.
   cost_simpl.
   zl; prim_simpl; gen_small.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract
-       (imp_loop_cost stepsCM xia ?iaC) xib ?ibC) xic ?icC) _ ?mC) _ ?kC) ?t ?tC) ?r ?rC) ?val ?valC) ?out ?outC) ?H ?HC =>
-      pose proof (imp_loop_time iaC ibC icC mC kC t tC r rC val valC out outC H HC
+    lazymatch X with extract (extract (extract (extract (extract (extract (extract
+       (imp_loop_cost stepsCM xia ?iaC) _ ?mC) _ ?kC) ?t ?tC) ?r ?rC) ?val ?valC) ?out ?outC) ?H ?HC =>
+      pose proof (imp_loop_time iaC mC kC t tC r rC val valC out outC H HC
                     ltac:(change (φ 0) with 0%Z; apply to_Z_bounded) HI1
                   : (@cost T X + _ <= _)%nat) as Hi;
       revert Hi; generalize (@cost T X); intros ci Hi
@@ -2311,7 +2441,7 @@ Qed.
 End Main2.
 
 Lemma final_arith N C k p n0 : (1 <= N)%nat ->
-  (n0 <= (N * (N * 100 + 100) + N * 100 + 300) * (C + 1) + k * ((N * (N * 100 + 100) + N * 100 + 300) + 300) + p * 100 + 200)%nat ->
+  (n0 <= (N * (N * 100 + 100) + N * 100 + 300) * (C + 1) + k * ((N * (N * 100 + 100) + N * 100 + 300) + 300) + p * 120 + 200)%nat ->
   (n0 <= 900 * (N * N * (C + k + 1) + p + 1) + 200)%nat.
 Proof.
   intros HN H.
@@ -2324,51 +2454,32 @@ Proof.
 Qed.
 
 Theorem water_time : exists c1 c2 : nat,
-  forall (station_count : N) (pipe_starts pipe_ends
-  pipe_capacities : list N )
-  (improvement_starts improvement_ends
-  improvement_amounts : list N )
-  (station_count_int : uint)
-  (pipe_starts_arr pipe_ends_arr pipe_capacities_arr
-  : array uint )
-  (improvement_starts_arr improvement_ends_arr :
-  array uint )
-  (improvement_amounts_arr : array uint),
-  valid_input station_count pipe_starts pipe_ends
-  pipe_capacities
-  improvement_starts improvement_ends improvement_amounts
-  ->
-  repr station_count_int station_count ->
-  repr pipe_starts_arr pipe_starts -> repr pipe_ends_arr
-  pipe_ends ->
-  repr pipe_capacities_arr pipe_capacities ->
-  repr improvement_starts_arr improvement_starts ->
-  repr improvement_ends_arr improvement_ends ->
-  repr improvement_amounts_arr improvement_amounts ->
-  (cost7 water_cost station_count_int pipe_starts_arr pipe_ends_arr pipe_capacities_arr improvement_starts_arr improvement_ends_arr improvement_amounts_arr <= c1 * ((size station_count_int + 1) * (size station_count_int + 1) * (sizes pipe_capacities_arr + sizes improvement_amounts_arr + size improvement_starts_arr + 1) + size pipe_starts_arr + 1) + c2)%nat.
+  forall (n : N) (pipes improvements : list pipe_record)
+         (xn : uint) (xp xi : array (uint * uint * uint)),
+  valid_input n pipes improvements ->
+  repr xn n -> repr xp pipes -> repr xi improvements ->
+  water_time_spec c1 c2 (size xn) (total_amount pipes) (total_amount improvements)
+    (size xi) (size xp) (cost3 water_cost xn xp xi).
 Proof.
   exists 900%nat, 200%nat.
-  intros n pa pb pc ia ib ic xn xpa xpb xpc xia xib xic Hv Rn Rpa Rpb Rpc Ria Rib Ric.
+  intros n pipes improvements xn xp xi Hv Rn Rp Ri.
+  unfold water_time_spec.
   match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
-  unfold cost7, water_cost. cost_simpl.
+  unfold cost3, water_cost. cost_simpl.
   match goal with |- context [@cost ?T ?X] =>
-    lazymatch X with extract (extract (extract (extract (extract (extract
-       (water_impl_cost stepsCM xn ?xnC) xpa ?paC) xpb ?pbC) xpc ?pcC) xia ?iaC) xib ?ibC) xic ?icC =>
-      gen_bound T X (water_impl_time n pa pb pc ia ib ic xn xpa xpb xpc xia xib xic Hv Rn Rpa Rpb Rpc Ria Rib Ric
-                       xnC paC pbC pcC iaC ibC icC) end end.
+    lazymatch X with extract (extract (water_impl_cost stepsCM xn ?xnC) xp ?paC) xi ?iaC =>
+      gen_bound T X (water_impl_time n pipes improvements xn xp xi Hv Rn Rp Ri xnC paC iaC) end end.
   zl.
-  pose proof (Hm n pa pb pc ia ib ic xn Hv Rn) as Hm'.
-  pose proof (vi_n _ _ _ _ _ _ _ Hv) as Hn'.
+  pose proof (Hm n pipes improvements xn Hv Rn) as Hm'.
+  pose proof (vi_n _ _ _ Hv) as Hn'.
   assert (EN : zn (xn + 1) = (size xn + 1)%nat).
   { unfold zn, size, size_uint. unfold repr, repr_uint in Rn. rewrite Hm'. lia. }
-  assert (EC : CTn pa pc ia ic = (sizes xpc + sizes xic)%nat).
-  { unfold CTn, Ctot. pose proof (sizes_sum xpc pc Rpc) as S1. pose proof (sizes_sum xic ic Ric) as S2.
-    rewrite (vi_pc _ _ _ _ _ _ _ Hv) in S1. rewrite (vi_ic _ _ _ _ _ _ _ Hv) in S2.
-    rewrite N2Z.inj_add, <- S1, <- S2. lia. }
+  assert (EC : CTn (starts pipes) (amounts pipes) (starts improvements) (amounts improvements) =
+               (total_amount pipes + total_amount improvements)%nat).
+  { rewrite !total_amount_fields. unfold CTn, Ctot.
+    rewrite <- (N2Nat.inj_add). destruct (_ + _)%N; reflexivity. }
   unfold AUG in Hc. rewrite EN, EC in Hc.
-  match type of Hc with context [zn (@PArray.length ?A1 xia)] =>
-    change (zn (@PArray.length A1 xia)) with (size xia) in Hc end.
-  match type of Hc with context [zn (@PArray.length ?A1 xpa)] =>
-    change (zn (@PArray.length A1 xpa)) with (size xpa) in Hc end.
+  change (zn (PArray.length xi)) with (size xi) in Hc.
+  change (zn (PArray.length xp)) with (size xp) in Hc.
   subst RHS. apply final_arith; [lia|]. lia.
 Qed.

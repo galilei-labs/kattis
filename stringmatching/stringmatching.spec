@@ -69,11 +69,9 @@ Definition get_list_N (positions : list N) (k : N) : N :=
   nth (N.to_nat k) positions 0.
 
 (** [pattern] occurs in [text] at zero-based index [position]. *)
-Definition occurs_at (pattern text : string) (position : N)
-  : Prop :=
+Definition occurs_at (pattern text : string) (position : N) : Prop :=
   exists before after,
-    text = (before ++ pattern ++ after)%string /\ slen
-      before = position.
+    text = (before ++ pattern ++ after)%string /\ slen before = position.
 
 (** The entries of [positions] are strictly increasing. *)
 Definition ascending (positions : list N) : Prop :=
@@ -102,12 +100,9 @@ Definition positions_repr (result : array uint * array uint)
     The output lists every starting position of a pattern occurrence, including
     overlaps, exactly once in ascending order. *)
 Definition find_all_spec
-  (pattern text : string)
-  (output : list N)
-  : Prop :=
+  (pattern text : string) (output : list N) : Prop :=
   ascending output /\
-  forall position, In position output <-> occurs_at pattern
-    text position.
+  forall position, In position output <-> occurs_at pattern text position.
 
 (** ** Complexity *)
 
@@ -164,9 +159,9 @@ Program find_all : PrimString.string -> PrimString.string ->
     returns a represented [output] satisfying
     [find_all_spec]. *)
 Specification find_all_correct :
-  forall (pattern text : string)
-    (pattern_str text_str : PrimString.string),
-  valid_input pattern text -> repr pattern_str pattern ->
+  forall (pattern text : string) (pattern_str text_str : PrimString.string),
+  valid_input pattern text ->
+  repr pattern_str pattern ->
   repr text_str text ->
   exists output : list N,
     positions_repr (find_all pattern_str text_str) output /\

@@ -64,14 +64,12 @@ Fixpoint count (letter : ascii) (text : String.string) : N
   match text with
   | EmptyString => 0
   | String head rest =>
-      (if Ascii.eqb head letter then 1 else 0) + count
-        letter rest
+      (if Ascii.eqb head letter then 1 else 0) + count letter rest
   end.
 
 (** [west] and [east] are valid one-based endpoints of a nonempty inclusive interval
     of sections. *)
-Definition is_part (colors : String.string) (west east : N)
-  : Prop :=
+Definition is_part (colors : String.string) (west east : N) : Prop :=
   1 <= west /\ west <= east /\ east <= slen colors.
 
 (** The substring of [colors] from one-based section [west] through [east],
@@ -86,8 +84,8 @@ Definition part (colors : String.string) (west east : N) :
     from [west] through [east]. *)
 Definition difference (colors : String.string)
   (west east : N) : Z :=
-  Z.abs (Z.of_N (count "R" (part colors west east))
-         - Z.of_N (count "B" (part colors west east))).
+  Z.abs (Z.of_N (count "R" (part colors west east)) - Z.of_N (count "B" (part
+    colors west east))).
 
 (** Compare intervals by their western endpoint first, then by their eastern
     endpoint; equality is permitted. *)
@@ -101,8 +99,7 @@ Record valid_input (colors : String.string) : Prop := {
   vi_n : 1 <= slen colors <= 10 ^ 5;
   (* the string consists of uppercase ASCII letters 'R'
      and 'B' only *)
-  vi_colors : forall k color, String.get k colors = Some
-    color ->
+  vi_colors : forall k color, String.get k colors = Some color ->
     color = "R"%char \/ color = "B"%char;
 }.
 
@@ -113,18 +110,14 @@ Record valid_input (colors : String.string) : Prop := {
     difference between red and blue section counts, breaking ties by the
     westernmost start and then the westernmost end. *)
 Definition purplerain_spec
-  (colors : String.string)
-  (output : N * N)
-  : Prop :=
+  (colors : String.string) (output : N * N) : Prop :=
   match output with
   | (west, east) =>
       is_part colors west east /\
       (forall west' east', is_part colors west' east' ->
-         (difference colors west' east' <= difference colors
-           west east)%Z) /\
+         (difference colors west' east' <= difference colors west east)%Z) /\
       (forall west' east', is_part colors west' east' ->
-         difference colors west' east' = difference colors
-           west east ->
+         difference colors west' east' = difference colors west east ->
          west_or_equal west east west' east')
   end.
 
@@ -155,9 +148,9 @@ Program purplerain : PrimString.string -> uint * uint.
     the program returns a represented [output] satisfying
     [purplerain_spec]. *)
 Specification purplerain_correct :
-  forall (colors : String.string) (colors_str :
-    PrimString.string),
-  valid_input colors -> repr colors_str colors ->
+  forall (colors : String.string) (colors_str : PrimString.string),
+  valid_input colors ->
+  repr colors_str colors ->
   exists output : N * N,
     repr (purplerain colors_str) output /\
     purplerain_spec colors output.

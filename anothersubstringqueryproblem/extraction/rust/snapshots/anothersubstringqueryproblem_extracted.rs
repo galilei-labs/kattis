@@ -681,27 +681,30 @@ pub fn answer1(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<
 
 // Rocq: Anothersubstringqueryproblem.anothersubstringqueryproblem_implem.qloop
 // Variant: uncurried
-pub fn qloop_1(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<Int63>, R: Array<Int63>, C: Array<Int63>, roots: Array<Int63>, D: Int63, ts: Array<rocq_string::RocqString>, ks: Array<Int63>, out: Array<Int63>, q: Int63, Q: Int63) -> Array<Int63> {
-  qloop(x, n, sa, L, R, C, roots, D, ts, ks, out, q, Q, ())
+pub fn qloop_1(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<Int63>, R: Array<Int63>, C: Array<Int63>, roots: Array<Int63>, D: Int63, ts: Array<(rocq_string::RocqString, Int63)>, out: Array<Int63>, q: Int63, Q: Int63) -> Array<Int63> {
+  qloop(x, n, sa, L, R, C, roots, D, ts, out, q, Q, ())
 }
 
 // Rocq: Anothersubstringqueryproblem.anothersubstringqueryproblem_implem.qloop (local: qloop)
 // Variant: uncurried, lifted
-pub fn qloop(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<Int63>, R: Array<Int63>, C: Array<Int63>, roots: Array<Int63>, D: Int63, ts: Array<rocq_string::RocqString>, ks: Array<Int63>, out: Array<Int63>, q: Int63, Q: Int63, _H: ()) -> Array<Int63> {
+pub fn qloop(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<Int63>, R: Array<Int63>, C: Array<Int63>, roots: Array<Int63>, D: Int63, ts: Array<(rocq_string::RocqString, Int63)>, out: Array<Int63>, q: Int63, Q: Int63, _H: ()) -> Array<Int63> {
   let tmp = q < Q;
   match bdec(tmp) {
     sumbool::left => {
       let ts_ref = &ts;
       let tmp_1 = ts_ref.get_cloned(q);
-      let tmp_2 = ks.get_cloned(q);
-      let x_clone = Clone::clone(&x);
-      let sa_clone = Clone::clone(&sa);
-      let L_clone = Clone::clone(&L);
-      let R_clone = Clone::clone(&R);
-      let C_clone = Clone::clone(&C);
-      let roots_clone = Clone::clone(&roots);
-      let tmp_3 = answer1(x_clone, n, sa_clone, L_clone, R_clone, C_clone, roots_clone, D, tmp_1, tmp_2);
-      qloop(x, n, sa, L, R, C, roots, D, ts, ks, out.set(q, tmp_3), q + int63!(1), Q, ())
+      let a_1 = match tmp_1 {
+        (v29, v31) => {
+          let x_clone = Clone::clone(&x);
+          let sa_clone = Clone::clone(&sa);
+          let L_clone = Clone::clone(&L);
+          let R_clone = Clone::clone(&R);
+          let C_clone = Clone::clone(&C);
+          let roots_clone = Clone::clone(&roots);
+          answer1(x_clone, n, sa_clone, L_clone, R_clone, C_clone, roots_clone, D, v29, v31)
+        },
+      };
+      qloop(x, n, sa, L, R, C, roots, D, ts, out.set(q, a_1), q + int63!(1), Q, ())
     },
     sumbool::right => {
       std::mem::drop(x);
@@ -711,7 +714,6 @@ pub fn qloop(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<In
       std::mem::drop(C);
       std::mem::drop(roots);
       std::mem::drop(ts);
-      std::mem::drop(ks);
       out
     },
   }
@@ -719,7 +721,7 @@ pub fn qloop(x: rocq_string::RocqString, n: Int63, sa: Array<Int63>, L: Array<In
 
 // Rocq: Anothersubstringqueryproblem.anothersubstringqueryproblem_implem.kth_occurrences_impl
 // Variant: uncurried
-pub fn kth_occurrences_impl(x: rocq_string::RocqString, ts: Array<rocq_string::RocqString>, ks: Array<Int63>) -> Array<Int63> {
+pub fn kth_occurrences_impl(x: rocq_string::RocqString, ts: Array<(rocq_string::RocqString, Int63)>) -> Array<Int63> {
   let x_clone = Clone::clone(&x);
   let n = length(x_clone);
   let x_clone_1 = Clone::clone(&x);
@@ -733,13 +735,13 @@ pub fn kth_occurrences_impl(x: rocq_string::RocqString, ts: Array<rocq_string::R
   let sa_clone = Clone::clone(&sa);
   let tmp_4 = build_1(sa_clone, tmp, tmp_1, tmp_2, tmp_3, n, D, int63!(0), int63!(1));
   match tmp_4 {
-    (v107, v109) => {
-      match v107 {
-        (v112, v114) => {
-          match v112 {
-            (v117, v119) => {
+    (v106, v108) => {
+      match v106 {
+        (v111, v113) => {
+          match v111 {
+            (v116, v118) => {
               let Q = ts.length();
-              qloop_1(x, n, sa, v117, v119, v114, v109, D, ts, ks, Array::<Int63>::make(Q, int63!(0)), int63!(0), Q)
+              qloop_1(x, n, sa, v116, v118, v113, v108, D, ts, Array::<Int63>::make(Q, int63!(0)), int63!(0), Q)
             },
           }
         },

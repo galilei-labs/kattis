@@ -85,14 +85,13 @@ Inductive move := North | Current.
     only within the map and into a non-wall cell; horizontal movement follows the
     current cell's arrow. *)
 Definition step (ocean_map : list string) (position : N * N)
-    (direction : move) : option (N * N) :=
+  (direction : move) : option (N * N) :=
   let '(row, column) := position in
   let character := cell ocean_map row column in
   if Ascii.eqb character "@"%char then None
   else match direction with
   | North =>
-      if orb (row =? 0) (Ascii.eqb (cell ocean_map (row - 1)
-        column) "#"%char)
+      if orb (row =? 0) (Ascii.eqb (cell ocean_map (row - 1) column) "#"%char)
       then None
       else Some (row - 1, column)
   | Current =>
@@ -106,7 +105,7 @@ Definition step (ocean_map : list string) (position : N * N)
 (** Follow [moves] from [position], returning the final cell if every move is
     permitted. *)
 Fixpoint run (ocean_map : list string) (position : N * N)
-    (moves : list move) : option (N * N) :=
+  (moves : list move) : option (N * N) :=
   match moves with
   | [] => Some position
   | direction :: moves' =>
@@ -118,25 +117,21 @@ Fixpoint run (ocean_map : list string) (position : N * N)
 
 (** [moves] leads from [start_column] of the bottom row to the castle. *)
 Definition is_route (row_count start_column : N)
-  (ocean_map : list string)
-    (moves : list move) : Prop :=
-  exists arrival, run ocean_map (row_count - 1,
-    start_column) moves =
-            Some arrival /\
-            cell ocean_map (fst arrival) (snd arrival) =
-              "@"%char.
+  (ocean_map : list string) (moves : list move) : Prop :=
+  exists arrival,
+    run ocean_map (row_count - 1, start_column) moves = Some arrival /\
+    cell ocean_map (fst arrival) (snd arrival) = "@"%char.
 
 (** Exactly [total] distinct move sequences are valid routes to the castle. *)
 Definition route_count (row_count start_column : N)
-    (ocean_map : list string) (total : N) : Prop :=
+  (ocean_map : list string) (total : N) : Prop :=
   exists routes, NoDup routes /\ len routes = total /\
     forall moves, In moves routes <->
-                  is_route row_count start_column ocean_map
-            moves.
+      is_route row_count start_column ocean_map moves.
 
 (** [@inside helpfulcurrents_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (row_count column_count start_column : N)
-    (ocean_map : list string) : Prop := {
+  (ocean_map : list string) : Prop := {
   (* 0 < Y <= 300 (row_count) *)
   vi_Y : 0 < row_count <= 300;
   (* 0 <= x_init < X <= 5 * 10^4 (start_column,
@@ -144,15 +139,14 @@ Record valid_input (row_count column_count start_column : N)
   vi_X : start_column < column_count <= 50000;
   (* Then follow Y rows, each with X characters each *)
   vi_rows : len ocean_map = row_count;
-  vi_cols : Forall (fun line => N.of_nat (String.length
-    line) = column_count)
-              ocean_map;
+  vi_cols : Forall (fun line => N.of_nat (String.length line) = column_count)
+    ocean_map;
   (* All characters C_{x,y} is one of '~', '#', '@', '>'
      and '<' *)
   vi_chars : forall row column,
     in_map row_count column_count row column ->
-    In (cell ocean_map row column)
-       ["~"%char; "#"%char; "@"%char; ">"%char; "<"%char];
+    In (cell ocean_map row column) ["~"%char; "#"%char; "@"%char; ">"%char;
+      "<"%char];
   (* If C_{x,y} = '>', then x+1 < X and C_{x+1,y} is not
      '<' nor '#' *)
   vi_east : forall row column,
@@ -174,13 +168,11 @@ Record valid_input (row_count column_count start_column : N)
     in_map row_count column_count castle_row castle_column
       /\
     cell ocean_map castle_row castle_column = "@"%char /\
-    forall row column, in_map row_count column_count row
-      column ->
+    forall row column, in_map row_count column_count row column ->
       cell ocean_map row column = "@"%char ->
       row = castle_row /\ column = castle_column;
   (* The boat will not start on a '#' tile *)
-  vi_start : cell ocean_map (row_count - 1) start_column <>
-    "#"%char;
+  vi_start : cell ocean_map (row_count - 1) start_column <> "#"%char;
 }.
 
 (** ** Correctness *)
@@ -190,10 +182,9 @@ Record valid_input (row_count column_count start_column : N)
     or [None] exactly when no path exists. *)
 Definition helpfulcurrents_spec
   (row_count column_count start_column : N)
-    (ocean_map : list string) (output : option N) : Prop :=
+  (ocean_map : list string) (output : option N) : Prop :=
   match output with
-  | None => forall moves, ~ is_route row_count start_column
-    ocean_map moves
+  | None => forall moves, ~ is_route row_count start_column ocean_map moves
   | Some total_mod =>
       exists total, 0 < total /\
         route_count row_count start_column ocean_map total
@@ -218,8 +209,7 @@ Definition helpfulcurrents_time_spec (c1 c2 n_row_count n_column_count steps : n
     - Input [ocean_map]: Rows from north to south; ~ is open water, # an obstacle, @ the castle, and > or < a horizontal current.
     - Output [output]: Path count to the castle modulo $10^{6} + 3$, or [None] exactly when unreachable. *)
 Program helpfulcurrents :
-  uint -> uint -> uint -> array PrimString.string ->
-    option uint.
+  uint -> uint -> uint -> array PrimString.string -> option uint.
 
 (** [@example helpfulcurrents]
     - Sample: 1
@@ -236,24 +226,18 @@ Program helpfulcurrents :
     statement] On valid represented inputs, [helpfulcurrents]
     returns a represented output satisfying [helpfulcurrents_spec]. *)
 Specification helpfulcurrents_correct :
-  forall (row_count column_count start_column : N)
-    (ocean_map : list string)
-         (row_count_int column_count_int start_column_int :
-           uint)
+  forall (row_count column_count start_column : N) (ocean_map : list string)
+         (row_count_int column_count_int start_column_int : uint)
          (ocean_map_arr : array PrimString.string),
-  valid_input row_count column_count start_column ocean_map
-    ->
+  valid_input row_count column_count start_column ocean_map ->
   repr row_count_int row_count ->
-    repr column_count_int column_count ->
+  repr column_count_int column_count ->
   repr start_column_int start_column ->
-    repr ocean_map_arr ocean_map ->
+  repr ocean_map_arr ocean_map ->
   exists output : option N,
-    repr (helpfulcurrents row_count_int column_count_int
-      start_column_int
-            ocean_map_arr) output /\
-    helpfulcurrents_spec row_count column_count start_column
-      ocean_map
-      output.
+    repr (helpfulcurrents row_count_int column_count_int start_column_int
+      ocean_map_arr) output /\
+    helpfulcurrents_spec row_count column_count start_column ocean_map output.
 
 (** ** Complexity *)
 
@@ -264,13 +248,10 @@ Complexity helpfulcurrents_cost for helpfulcurrents.
 (** [@fold complexity bound] ... and runs in at most c1 * (Y + 1) * (X + 1) + c2 steps of the cost model on a valid input, Y and X the dimensions of the map (one row of counts at a time, the chains propagated in two passes), for two constants
     quantified before the inputs, on every valid input. [@requirement helpfulcurrents_time_spec] *)
 Specification helpfulcurrents_time : exists c1 c2 : nat,
-  forall (row_count column_count start_column : N)
-  (ocean_map : list string)
-  (row_count_int column_count_int start_column_int :
-  uint)
-  (ocean_map_arr : array PrimString.string),
-  valid_input row_count column_count start_column ocean_map
-  ->
+  forall (row_count column_count start_column : N) (ocean_map : list string)
+         (row_count_int column_count_int start_column_int : uint)
+         (ocean_map_arr : array PrimString.string),
+  valid_input row_count column_count start_column ocean_map ->
   repr row_count_int row_count ->
   repr column_count_int column_count ->
   repr start_column_int start_column ->

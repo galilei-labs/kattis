@@ -32,26 +32,20 @@ yes
 (** ** [@hide] Environment *)
 
 (* @function        run_ops
-   @signature       uint -> array bool -> array uint -> array uint
-                    -> array bool
-   @math_signature  N -> list bool -> list N -> list N -> list bool
-   @summary         [run_ops element_count is_union first_elements
-                     second_elements] processes operations on the elements
-                     0 .. element_count - 1, initially each in its own set.
-                     When is_union[k] is true the sets of first_elements[k]
-                     and second_elements[k] are joined, producing no answer.
-                     When it is false, append a boolean saying whether those
-                     elements are in the same set at that point. Returns one
-                     boolean per query, in query order.
+   @signature       uint -> array (operation uint) ->
+                    array bool
+   @math_signature  N -> list (operation N) -> list bool
+   @summary         [run_ops element_count operations] starts with all
+                    [element_count] elements in separate sets, numbered from
+                    zero. An operation [Union a b] joins their sets and
+                    produces no answer. [Query a b] asks whether they are
+                    currently in the same set. It returns one Boolean per
+                    query, in order.
 *)
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
 From StdGalilei Require Import repr.
 Import ListNotations.
 Open Scope N_scope.
-
-(* Operation k is is_union[k] (true : union,
-   false : query) on the elements first_elements[k] and
-   second_elements[k]. *)
 
 (** ** Definitions *)
 
@@ -59,127 +53,76 @@ Open Scope N_scope.
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
-Definition get_list_N (l : list N ) (k : N) : N := nth
-  (N.to_nat k) l 0.
-(** The Boolean at zero-based index [k] in [l], or [false] beyond the end. *)
-Definition get_list_bool (l : list bool) (k : N) : bool :=
-  nth (N.to_nat k) l false.
+(** [Union a b] joins two sets; [Query a b] asks whether the elements
+    already belong to the same set. *)
+Inductive operation (A : Type) :=
+| Union : A -> A -> operation A
+| Query : A -> A -> operation A.
 
-(** The operation at zero-based index [k] is a union. *)
-Definition union_op (is_union : list bool) (k : N) : Prop :=
-  get_list_bool is_union k = true.
+(** [@hide] Constructor argument declarations. *)
+Arguments Union {A}.
+Arguments Query {A}.
 
-(** The operation at zero-based index [k] is a query. *)
-Definition query_op (is_union : list bool) (k : N) : Prop :=
-  get_list_bool is_union k = false.
+(** [@hide] Matching operation constructors represent their endpoints. *)
+Instance repr_operation : Repr (operation uint) (operation N) :=
+  fun op_int op => match op_int, op with
+  | Union a_int b_int, Union a b
+  | Query a_int b_int, Query a b => repr a_int a /\ repr b_int b
+  | _, _ => False
+  end.
 
-(** [connected is_union first_elements second_elements k element other] means
-    that [element] and [other] are in the same set after the unions among the first
-    [k] operations. The three parallel lists give the operation kinds and their
-    two element arguments. *)
-Inductive connected (is_union : list bool)
-  (first_elements second_elements : list N) (k : N) : N -> N
-    -> Prop :=
-  | conn_refl : forall element,
-      connected is_union first_elements second_elements k
-        element element
-  | conn_union : forall m,
-      m < k ->
-      union_op is_union m ->
-      connected is_union first_elements second_elements k
-        (get_list_N first_elements m)
-          (get_list_N second_elements m)
-  | conn_sym : forall element other,
-      connected is_union first_elements second_elements k
-        element other ->
-      connected is_union first_elements second_elements k
-        other element
-  | conn_trans : forall element middle other,
-      connected is_union first_elements second_elements k
-        element middle ->
-      connected is_union first_elements second_elements k
-        middle other ->
-      connected is_union first_elements second_elements k
-        element other.
+(** Undirected connectivity after the unions preceding position [k]. *)
+Inductive connected (ops : list (operation N)) (k : nat) : N -> N -> Prop :=
+| conn_refl : forall a, connected ops k a a
+| conn_union : forall j a b, (j < k)%nat -> nth_error ops j = Some (Union a b) -> connected ops k a b
+| conn_sym : forall a b, connected ops k a b -> connected ops k b a
+| conn_trans : forall a b c, connected ops k a b -> connected ops k b c -> connected ops k a c.
 
-(** [@inside run_ops_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (element_count : N)
-  (is_union : list bool)
-  (first_elements second_elements : list N) : Prop := {
-  (* 1 <= N <= 10^6 *)
+(** [@inside run_ops_correct] Input bounds. Although the problem statement
+    calls the endpoints distinct, a sample queries an element against itself.
+    Equal endpoints are allowed: such a query returns [true], and a self-union
+    leaves the sets unchanged. *)
+Record valid_input (element_count : N) (ops : list (operation N)) : Prop := {
   vi_n : 1 <= element_count <= 10 ^ 6;
-  (* 0 <= Q <= 10^6 *)
-  vi_q : len is_union <= 10 ^ 6;
-  (* one pair of elements per operation *)
-  vi_a_length : len first_elements = len is_union;
-  vi_b_length : len second_elements = len is_union;
-  (* a and b are integers between 0 and N - 1. The
-     statement says "distinct" , but its second sample
-     asks "? 0 0" : a = b is a valid input and is not
-     assumed away (a query on a = b answers true by
-     conn_refl, a union on a = b changes nothing). *)
-  vi_a_range : forall k, k < len is_union ->
-    get_list_N first_elements k < element_count;
-  vi_b_range : forall k, k < len is_union ->
-    get_list_N second_elements k < element_count;
+  vi_q : len ops <= 10 ^ 6;
+  vi_operations : Forall (fun op => match op with
+    | Union a b | Query a b => a < element_count /\ b < element_count
+    end) ops;
 }.
 
-(** Number of query operations in [ops]; [false] denotes a query. *)
-Definition query_count (ops : list bool) : N :=
-  len (filter negb ops).
+(** Only connectivity queries produce output; union operations do not. *)
+Definition is_query {A} (op : operation A) : bool :=
+  match op with Union _ _ => false | Query _ _ => true end.
 
-(** Output position of a query at operation index [k]: the number of preceding
-    queries. *)
-Definition query_index (is_union : list bool) (k : N) : N :=
-  query_count (firstn (N.to_nat k) is_union).
-
-(** At operation index [k], the corresponding query answer is true exactly when
-    earlier unions connect its two elements. *)
-Definition answers_query (is_union : list bool)
-  (first_elements second_elements : list N)
-    (answers : list bool) (k : N)
-  : Prop :=
-  get_list_bool answers (query_index is_union k) = true
-  <-> connected is_union first_elements second_elements k
-        (get_list_N first_elements k)
-          (get_list_N second_elements k).
+(** The zero-based output index for a query at operation index [k]. *)
+Definition query_index (ops : list (operation N)) (k : nat) : nat :=
+  List.length (filter is_query (firstn k ops)).
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output contains one Boolean per query, in query order. Each answer is true
-    exactly when preceding unions connect the queried elements. *)
-Definition run_ops_spec
-  (element_count : N)
-  (is_union : list bool)
-  (first_elements second_elements : list N)
-  (output : list bool)
-  : Prop :=
-  len output = query_count is_union /\
-  forall k, k < len is_union -> query_op is_union k ->
-    answers_query is_union first_elements second_elements
-      output k.
+(** [@requirement] The output contains one Boolean per query, in query order.
+    An answer is true exactly when the preceding unions connect its endpoints.
+    The output index of a query is the number of earlier queries, not the
+    number of earlier operations. *)
+Definition run_ops_spec (element_count : N) (ops : list (operation N)) (output : list bool) : Prop :=
+  List.length output = List.length (filter is_query ops) /\
+  forall k a b, nth_error ops k = Some (Query a b) ->
+    (nth (query_index ops k) output false = true <->
+     connected ops k a b).
 
 (** ** Interface *)
 
 (** Maintain disjoint sets under union operations and answer whether two elements belong to
     the same set. Return answers only for connectivity queries, in query order.
-    - Input [element_count]: Number of elements, initially in separate sets.
-    - Input [is_union]: Whether each operation joins sets rather than querying connectivity.
-    - Input [first_elements]: First element of each operation.
-    - Input [second_elements]: Second element of each operation.
+    - Input [element_count]: Number of elements, numbered from zero and initially in separate sets.
+    - Input [operations]: [Union a b] joins sets; [Query a b] queries connectivity.
     - Output [output]: One Boolean per connectivity query, in query order, reporting whether preceding unions connect its two elements. Union operations produce no output entry. *)
-Program run_ops : uint -> array bool -> array uint -> array
-  uint ->
-                    array bool.
+Program run_ops : uint -> array (operation uint) -> array bool.
 
 (** [@example run_ops]
     - Sample: 1
     - Input [element_count]: 10
-    - Input [is_union]: [false; true; true; false]
-    - Input [first_elements]: [1; 1; 3; 1]
-    - Input [second_elements]: [3; 8; 8; 3]
+    - Input [operations]: [Query 1 3; Union 1 8; Union 3 8; Query 1 3]%N
     - Output [output]: [false; true]
 *)
 
@@ -190,26 +133,11 @@ Program run_ops : uint -> array bool -> array uint -> array
     returns a represented [output] satisfying
     [run_ops_spec]. *)
 Specification run_ops_correct :
-  forall (element_count : N) (is_union : list bool)
-         (first_elements second_elements : list N)
-         (element_count_int : uint)
-           (is_union_arr : array bool)
-         (first_elements_arr second_elements_arr : array
-        uint)
-           ,
-  valid_input element_count is_union first_elements
-    second_elements ->
-  repr element_count_int element_count -> repr is_union_arr
-    is_union ->
-  repr first_elements_arr first_elements ->
-  repr second_elements_arr second_elements ->
-  exists output : list bool,
-    repr (run_ops element_count_int is_union_arr
-      first_elements_arr
-            second_elements_arr) output /\
-    run_ops_spec element_count is_union first_elements
-      second_elements
-      output.
+  forall (n : N) (ops : list (operation N)) (xn : uint)
+         (xe : array (operation uint)),
+  valid_input n ops -> repr xn n ->
+  repr xe ops ->
+  exists out : list bool, repr (run_ops xn xe) out /\ run_ops_spec n ops out.
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

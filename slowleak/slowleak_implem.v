@@ -1,9 +1,9 @@
 (* Implementation of slowleak (slowleak.spec): Floyd-Warshall on the
-   road graph, then an O(V^2) array Dijkstra on the refill points.
+   column_road graph, then an O(V^2) array Dijkstra on the refill points.
 
    Code.  One flat n*n [array int] T, cell a*n+b for intersections a+1,
    b+1: INF = 2^61 everywhere, 0 on the diagonal ([diag_loop]), then
-   T[u][v] := min(T[u][v], k) in both directions for every road
+   T[u][v] := min(T[u][v], k) in both directions for every column_road
    ([edge_loop]), then Floyd-Warshall in place, pivot k outermost
    ([fw_k] / [fw_i] / [fw_j], T[i][k] read once per row).  Entries never
    exceed INF, so a sum of two entries (< 2^62) never wraps.  Dijkstra
@@ -21,19 +21,19 @@
    (gap hi i, or phi r for [dij_loop]), as in the template.
 
    Proof.  [fwinv K T]: entries <= INF, zero diagonal, every entry < INF
-   is the length of a walk, every road bounds its cell, and the triangle
+   is the length of a column_walk, every column_road bounds its cell, and the triangle
    inequality through every pivot < K.  [stepped] describes the table in
    the middle of a pivot step (cells before the flat position q updated);
    row and column k are unchanged during step k because T[k][k] = 0.  With
-   K = n, [fw_lower]: no walk is shorter than its cell.  Dijkstra is
+   K = n, [fw_lower]: no column_walk is shorter than its cell.  Dijkstra is
    proven on an abstract weight w: [dp a L] (a path from node 0 to a of
    length L, never leaving home), invariant [dji] (sound distances,
    visited distances optimal, relaxed edges), and the cut lemma [cut]:
    every path to an unvisited node passes an unvisited node of distance
    <= its length; [ucnt] counts the unvisited nodes for the r = 0 branch.
-   [sound] / [complete] relate dp on the node graph to the spec's [trip]
+   [sound] / [complete] relate dp on the node graph to the spec's [column_trip]
    (through [fw_lower] and the walks of the table).  The None case uses
-   the spec's vi_answer: if some trip existed, a shortest one would
+   the spec's vc_answer: if some column_trip existed, a column_shortest one would
    (double negation, [dn_min]) and be < 2^31 < INF, so Dijkstra would
    have reached home. *)
 
@@ -44,6 +44,107 @@ From Stdlib Require Import ZArith NArith List Uint63 PArray ZifyUint63 Lia Zwf.
 Import ListNotations.
 
 Open Scope uint63_scope.
+
+Local Open Scope N_scope.
+(** Some [column_road] joins start and finish with length
+    distance, travelled in either direction. *)
+Definition column_road
+  (road_starts road_ends road_lengths : list N)
+    (start finish distance : N) : Prop :=
+  exists e, e < len road_starts /\ Prelude.get road_lengths e =
+    distance /\
+    ((Prelude.get road_starts e = start /\ Prelude.get road_ends e = finish)
+      \/
+     (Prelude.get road_starts e = finish /\ Prelude.get road_ends e = start)
+       ).
+
+(** [column_walk road_starts road_ends road_lengths start finish distance] means that a
+    column_road column_walk from [start] to [finish] has total length [distance], using the
+    network given by the parallel column_road lists. *)
+Inductive column_walk (road_starts road_ends road_lengths : list N)
+    : N -> N -> N -> Prop :=
+  | column_walk_nil : forall start,
+      column_walk road_starts road_ends road_lengths start start 0
+  | column_walk_cons : forall start next finish step_length
+    rest_length,
+      column_road road_starts road_ends road_lengths start next
+        step_length ->
+      column_walk road_starts road_ends road_lengths next finish
+        rest_length ->
+      column_walk road_starts road_ends road_lengths start finish
+        (step_length + rest_length).
+
+(** [column_trip start distance]: leaving start with a full
+    tire, home ([intersection_count]) is reached after a
+    total length distance, each stretch between two
+    refills, or from the last [refill] to home, being at
+    most [tire_range] (arriving exactly as the tire goes
+    flat is fine). *)
+Inductive column_trip (intersection_count tire_range : N)
+    (stations road_starts road_ends road_lengths : list N)
+    : N -> N -> Prop :=
+  | column_trip_home : forall start distance,
+      column_walk road_starts road_ends road_lengths start
+        intersection_count
+        distance ->
+      distance <= tire_range ->
+      column_trip intersection_count tire_range stations
+        road_starts road_ends
+        road_lengths start distance
+  | column_trip_refill : forall start station distance distance',
+      column_walk road_starts road_ends road_lengths start station
+        distance ->
+      distance <= tire_range -> refill stations station ->
+      column_trip intersection_count tire_range stations
+        road_starts road_ends
+        road_lengths station distance' ->
+      column_trip intersection_count tire_range stations
+        road_starts road_ends
+        road_lengths start (distance + distance').
+
+(** [distance] is the minimum length of a feasible column_trip from the school to home. *)
+Definition column_shortest (intersection_count tire_range : N)
+    (stations road_starts road_ends road_lengths : list N)
+      (distance : N)
+    : Prop :=
+  column_trip intersection_count tire_range stations road_starts
+    road_ends
+    road_lengths 1 distance /\
+  forall distance',
+    column_trip intersection_count tire_range stations road_starts
+      road_ends
+      road_lengths 1 distance' ->
+    distance <= distance'.
+
+(** ** Correctness *)
+
+Definition starts (roads : list road_record) := map (fun r => fst (fst r)) roads.
+Definition ends (roads : list road_record) := map (fun r => snd (fst r)) roads.
+Definition lengths (roads : list road_record) := map snd roads.
+
+
+Definition column_slowleak_spec
+  (intersection_count tire_range : N)
+  (stations : list N) (roads : list road_record)
+  (output : option N)
+  : Prop :=
+  let road_starts := starts roads in
+  let road_ends := ends roads in
+  let road_lengths := lengths roads in
+  match output with
+  | Some distance =>
+      column_shortest intersection_count tire_range stations
+        road_starts road_ends
+        road_lengths distance
+  | None =>
+      forall distance,
+        ~ column_trip intersection_count tire_range stations
+          road_starts road_ends
+            road_lengths 1 distance
+  end.
+
+Local Close Scope N_scope.
+
 
 Unset Lia Cache.
 
@@ -96,14 +197,19 @@ Fixpoint diag_loop (n i : int) (T : array int)
   end.
 
 (* the roads e .. m-1, in both directions *)
-Fixpoint edge_loop (n : int) (xi xj xk : array int) (m e : int) (T : array int)
+Local Notation road_start a i := (fst (fst a.[i])).
+Local Notation road_end a i := (snd (fst a.[i])).
+Local Notation road_length a i := (snd a.[i]).
+
+Fixpoint edge_loop (n : int) (roads : array (uint * uint * uint)) (m e : int) (T : array int)
     (H : Acc (Zwf 0) (gap m e)) {struct H} : array int :=
   match bdec (e <? m) with
   | left He =>
-      let u := xi.[e] - 1 in
-      let v := xj.[e] - 1 in
-      let k := xk.[e] in
-      edge_loop n xi xj xk m (e + 1) (setmin (setmin T (u * n + v) k) (v * n + u) k)
+      let r := roads.[e] in
+      let u := fst (fst r) - 1 in
+      let v := snd (fst r) - 1 in
+      let k := snd r in
+      edge_loop n roads m (e + 1) (setmin (setmin T (u * n + v) k) (v * n + u) k)
         (Acc_inv H (dec_step m e He))
   | right _ => T
   end.
@@ -193,11 +299,11 @@ Fixpoint dij_loop (n M tgt : int) (V T : array int) (d r : int) (vis : array boo
   | right _ => None
   end.
 
-Definition slowleak_impl (x y : uint) (xs xi xj xk : array uint) : option uint :=
+Definition slowleak_impl (x y : uint) (xs : array uint) (roads : array (uint * uint * uint)) : option uint :=
   let n := x in
   let T0 := diag_loop n 0 (PArray.make (n * n) INF) (Zwf_well_founded 0 (gap n 0)) in
-  let m := PArray.length xi in
-  let T1 := edge_loop n xi xj xk m 0 T0 (Zwf_well_founded 0 (gap m 0)) in
+  let m := PArray.length roads in
+  let T1 := edge_loop n roads m 0 T0 (Zwf_well_founded 0 (gap m 0)) in
   let T := fw_k n 0 T1 (Zwf_well_founded 0 (gap n 0)) in
   let t := PArray.length xs in
   let M := t + 2 in
@@ -346,8 +452,8 @@ Record fwinv (K : Z) (T : array int) : Prop := {
   fi_bnd : forall a b, inr a -> inr b -> (C T a b <= (φ INF))%Z;
   fi_diag : forall a, inr a -> C T a a = 0%Z;
   fi_walk : forall a b, inr a -> inr b -> (C T a b < (φ INF))%Z ->
-    walk ri rj rk (vtx a) (vtx b) (Z.to_N (C T a b));
-  fi_road : forall a b k, inr a -> inr b -> road ri rj rk (vtx a) (vtx b) k ->
+    column_walk ri rj rk (vtx a) (vtx b) (Z.to_N (C T a b));
+  fi_road : forall a b k, inr a -> inr b -> column_road ri rj rk (vtx a) (vtx b) k ->
     (C T a b <= Z.of_N k)%Z;
   fi_tri : forall a b c, inr a -> inr b -> inr c -> ((φ c) < K)%Z ->
     (C T a b <= C T a c + C T c b)%Z
@@ -357,7 +463,7 @@ Lemma C_nonneg : forall T a b, (0 <= C T a b)%Z.
 Proof. intros. unfold C. apply to_Z_bounded. Qed.
 
 Lemma walk_app : forall u v w L1 L2,
-  walk ri rj rk u v L1 -> walk ri rj rk v w L2 -> walk ri rj rk u w (L1 + L2).
+  column_walk ri rj rk u v L1 -> column_walk ri rj rk v w L2 -> column_walk ri rj rk u w (L1 + L2).
 Proof.
   intros u v w L1 L2 H1. revert L2. induction H1 as [u | u v' w' k L H HW IH];
     intros L2 H2.
@@ -525,8 +631,8 @@ Proof.
 Qed.
 
 Lemma fw_lower : forall T, fwinv (φ n) T ->
-  (forall u v k, road ri rj rk u v k -> (1 <= Z.of_N v <= (φ n))%Z) ->
-  forall u v L, walk ri rj rk u v L ->
+  (forall u v k, column_road ri rj rk u v k -> (1 <= Z.of_N v <= (φ n))%Z) ->
+  forall u v L, column_walk ri rj rk u v L ->
   forall a, inr a -> u = vtx a ->
   exists b, inr b /\ v = vtx b /\ (C T a b <= Z.of_N L)%Z.
 Proof.
@@ -552,14 +658,14 @@ Qed.
 End FW.
 
 Lemma road_sym : forall ri rj rk u v k,
-  road ri rj rk u v k -> road ri rj rk v u k.
+  column_road ri rj rk u v k -> column_road ri rj rk v u k.
 Proof.
   intros ri rj rk u v k (e & He & Hk & Huv). exists e. split; [exact He|].
   split; [exact Hk|]. tauto.
 Qed.
 
 Lemma walk_one : forall ri rj rk u v k,
-  road ri rj rk u v k -> walk ri rj rk u v k.
+  column_road ri rj rk u v k -> column_walk ri rj rk u v k.
 Proof.
   intros ri rj rk u v k H. rewrite <- (N.add_0_r k).
   econstructor; [exact H | constructor].
@@ -576,11 +682,11 @@ Record base (T : array int) : Prop := {
   ba_bnd : forall a b, inr n a -> inr n b -> (C n T a b <= (φ INF))%Z;
   ba_diag : forall a, inr n a -> C n T a a = 0%Z;
   ba_walk : forall a b, inr n a -> inr n b -> (C n T a b < (φ INF))%Z ->
-    walk ri rj rk (vtx a) (vtx b) (Z.to_N (C n T a b))
+    column_walk ri rj rk (vtx a) (vtx b) (Z.to_N (C n T a b))
 }.
 
 Lemma base_setmin : forall T u v s, base T -> inr n u -> inr n v ->
-  walk ri rj rk (vtx u) (vtx v) (Z.to_N (φ s)) ->
+  column_walk ri rj rk (vtx u) (vtx v) (Z.to_N (φ s)) ->
   base (setmin T (u * n + v) s) /\
   (forall a b, inr n a -> inr n b -> (C n (setmin T (u * n + v) s) a b <= C n T a b)%Z) /\
   (C n (setmin T (u * n + v) s) u v <= (φ s))%Z.
@@ -682,19 +788,23 @@ Proof.
     + intros Hlt; lia.
 Qed.
 
-Variables (xi xj xk : array int) (m : int).
+Variables (roads : array (uint * uint * uint)) (m : int).
+Local Notation start i := (road_start roads i).
+Local Notation finish i := (road_end roads i).
+Local Notation weight i := (road_length roads i).
 Hypothesis Hedge : forall e, ((φ e) < (φ m))%Z ->
-  (1 <= (φ (xi.[e])) <= (φ n))%Z /\ (1 <= (φ (xj.[e])) <= (φ n))%Z /\
-  road ri rj rk (Z.to_N (φ (xi.[e]))) (Z.to_N (φ (xj.[e]))) (Z.to_N (φ (xk.[e]))).
+  (1 <= (φ (start e)) <= (φ n))%Z /\ (1 <= (φ (finish e)) <= (φ n))%Z /\
+  column_road ri rj rk (Z.to_N (φ (start e))) (Z.to_N (φ (finish e))) (Z.to_N (φ (weight e))).
 
 Definition einv (e : int) (T : array int) : Prop :=
   base T /\ forall e', ((φ e') < (φ e))%Z ->
-    (C n T (xi.[e'] - 1) (xj.[e'] - 1) <= (φ (xk.[e'])))%Z /\
-    (C n T (xj.[e'] - 1) (xi.[e'] - 1) <= (φ (xk.[e'])))%Z.
+    (C n T (start e' - 1) (finish e' - 1) <= (φ (weight e')))%Z /\
+    (C n T (finish e' - 1) (start e' - 1) <= (φ (weight e')))%Z.
 
 Lemma edge_spec : forall z e T H, gap m e = z -> ((φ e) <= (φ m))%Z ->
-  einv e T -> einv m (edge_loop n xi xj xk m e T H).
+  einv e T -> einv m (edge_loop n roads m e T H).
 Proof.
+  assert (sub_lt : forall a b : Z, (a <= b -> a - 1 < b)%Z) by (intros; lia).
   intros z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros e T H Hz He [HB HE]. destruct H as [HA]. simpl.
@@ -702,43 +812,44 @@ Proof.
   - pose proof Hem as He'. rewrite ltb_spec in He'.
     assert (He1 : (φ (e + 1)) = ((φ e) + 1)%Z) by sia.
     destruct (Hedge e He') as (Hi & Hj & Hr).
-    assert (Hu : (φ (xi.[e] - 1)) = ((φ (xi.[e])) - 1)%Z) by (apply sub1_val; lia).
-    assert (Hv : (φ (xj.[e] - 1)) = ((φ (xj.[e])) - 1)%Z) by (apply sub1_val; lia).
-    set (u := xi.[e] - 1) in *. set (v := xj.[e] - 1) in *.
-    assert (Hur : inr n u) by (unfold inr; lia).
-    assert (Hvr : inr n v) by (unfold inr; lia).
-    assert (Vu : vtx u = Z.to_N (φ (xi.[e]))) by (unfold vtx; rewrite Hu; f_equal; lia).
-    assert (Vv : vtx v = Z.to_N (φ (xj.[e]))) by (unfold vtx; rewrite Hv; f_equal; lia).
-    destruct (base_setmin T u v (xk.[e]) HB Hur Hvr)
+    assert (Hu : (φ (start e - 1)) = ((φ (start e)) - 1)%Z) by (apply sub1_val; lia).
+    assert (Hv : (φ (finish e - 1)) = ((φ (finish e)) - 1)%Z) by (apply sub1_val; lia).
+    set (u := start e - 1) in *. set (v := finish e - 1) in *.
+    assert (Hur : inr n u).
+    { unfold inr. rewrite Hu. exact (sub_lt _ _ (proj2 Hi)). }
+    assert (Hvr : inr n v).
+    { unfold inr. rewrite Hv. exact (sub_lt _ _ (proj2 Hj)). }
+    assert (Vu : vtx u = Z.to_N (φ (start e))) by (unfold vtx; rewrite Hu, Z.sub_add; reflexivity).
+    assert (Vv : vtx v = Z.to_N (φ (finish e))) by (unfold vtx; rewrite Hv, Z.sub_add; reflexivity).
+    destruct (base_setmin T u v (weight e) HB Hur Hvr)
       as (HB1 & Hm1 & Hc1).
     { rewrite Vu, Vv. apply walk_one. exact Hr. }
-    destruct (base_setmin (setmin T (u * n + v) xk.[e]) v u (xk.[e]) HB1 Hvr Hur)
+    destruct (base_setmin (setmin T (u * n + v) (weight e)) v u (weight e) HB1 Hvr Hur)
       as (HB2 & Hm2 & Hc2).
     { rewrite Vu, Vv. apply walk_one. apply road_sym. exact Hr. }
-    eapply IH; [ | reflexivity | lia | ].
-    + rewrite <- Hz. apply dec_step. exact Hem.
-    + split; [exact HB2|].
+    assert (Ele : (φ (e + 1) <= φ m)%Z) by (clear - He1 He'; rewrite He1; lia).
+    assert (D : Zwf 0 (gap m (e + 1)) z) by (rewrite <- Hz; apply dec_step; exact Hem).
+    refine (IH _ D _ _ _ eq_refl Ele _).
+    split; [exact HB2|].
       intros e' He''. rewrite He1 in He''.
       destruct (Z.eq_dec (φ e') (φ e)) as [Ee | Ee].
       * assert (e' = e) by (apply to_Z_inj; exact Ee). subst e'. fold u v.
-        pose proof (Hm2 u v Hur Hvr). split; lia.
-      * destruct (HE e' ltac:(lia)) as [H1 H2].
-        destruct (Hedge e' ltac:(lia)) as (Hi' & Hj' & _).
-        assert (inr n (xi.[e'] - 1)) by (unfold inr; rewrite sub1_val; lia).
-        assert (inr n (xj.[e'] - 1)) by (unfold inr; rewrite sub1_val; lia).
-        pose proof (Hm1 (xi.[e'] - 1) (xj.[e'] - 1) ltac:(assumption) ltac:(assumption)).
-        pose proof (Hm2 (xi.[e'] - 1) (xj.[e'] - 1) ltac:(assumption) ltac:(assumption)).
-        pose proof (Hm1 (xj.[e'] - 1) (xi.[e'] - 1) ltac:(assumption) ltac:(assumption)).
-        pose proof (Hm2 (xj.[e'] - 1) (xi.[e'] - 1) ltac:(assumption) ltac:(assumption)).
-        split; lia.
+        split; [exact (Z.le_trans _ _ _ (Hm2 u v Hur Hvr) Hc1) | exact Hc2].
+      * assert (Hprev : (φ e' < φ e)%Z) by (clear - He'' Ee; lia).
+        destruct (HE e' Hprev) as [H1 H2].
+        destruct (Hedge e' (Z.lt_trans _ _ _ Hprev He')) as (Hi' & Hj' & _).
+        assert (inr n (start e' - 1)) by (unfold inr; rewrite sub1_val by exact (proj1 Hi'); exact (sub_lt _ _ (proj2 Hi'))).
+        assert (inr n (finish e' - 1)) by (unfold inr; rewrite sub1_val by exact (proj1 Hj'); exact (sub_lt _ _ (proj2 Hj'))).
+        split; eapply Z.le_trans; [apply Hm2 | eapply Z.le_trans; [apply Hm1 | exact H1]
+                                 | apply Hm2 | eapply Z.le_trans; [apply Hm1 | exact H2]]; assumption.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hem.
     replace m with e by (apply to_Z_inj; lia). split; assumption.
 Qed.
 
-Hypothesis Hroad : forall u v k, road ri rj rk u v k -> exists e, ((φ e) < (φ m))%Z /\
-  Z.of_N k = (φ (xk.[e])) /\
-  ((Z.of_N u = (φ (xi.[e])) /\ Z.of_N v = (φ (xj.[e]))) \/
-   (Z.of_N u = (φ (xj.[e])) /\ Z.of_N v = (φ (xi.[e])))).
+Hypothesis Hroad : forall u v k, column_road ri rj rk u v k -> exists e, ((φ e) < (φ m))%Z /\
+  Z.of_N k = (φ (weight e)) /\
+  ((Z.of_N u = (φ (start e)) /\ Z.of_N v = (φ (finish e))) \/
+   (Z.of_N u = (φ (finish e)) /\ Z.of_N v = (φ (start e)))).
 
 Lemma einv_fwinv : forall T, einv m T -> fwinv n ri rj rk 0 T.
 Proof.
@@ -754,12 +865,12 @@ Proof.
     unfold vtx in Hab. unfold inr in Ha, Hb.
     pose proof (to_Z_bounded a). pose proof (to_Z_bounded b).
     destruct Hab as [[Ea Eb] | [Ea Eb]].
-    + assert (a = xi.[e] - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
-      assert (b = xj.[e] - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
-      subst a b. lia.
-    + assert (a = xj.[e] - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
-      assert (b = xi.[e] - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
-      subst a b. lia.
+    + assert (a = start e - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
+      assert (b = finish e - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
+      subst a b. rewrite Hk. exact H1.
+    + assert (a = finish e - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
+      assert (b = start e - 1) by (apply to_Z_inj; rewrite sub1_val; lia).
+      subst a b. rewrite Hk. exact H2.
   - intros a b c _ _ _ Hc. pose proof (to_Z_bounded c). lia.
 Qed.
 
@@ -1194,16 +1305,110 @@ Qed.
 (* Correctness                                                         *)
 (* ------------------------------------------------------------------ *)
 
+Local Open Scope N_scope.
+Lemma road_at roads j u v w : nth_error roads (N.to_nat j) = Some (u,v,w) ->
+  Prelude.get (starts roads) j = u /\ Prelude.get (ends roads) j = v /\ Prelude.get (lengths roads) j = w.
+Proof.
+  intros E. unfold Prelude.get, starts, ends, lengths. repeat split; eapply nth_error_nth;
+    rewrite nth_error_map; setoid_rewrite E; reflexivity.
+Qed.
+Lemma road_count roads : len (starts roads) = len roads.
+Proof. unfold len, starts. now rewrite length_map. Qed.
+Lemma road_fields roads u v w : column_road (starts roads) (ends roads) (lengths roads) u v w <-> road roads u v w.
+Proof.
+  unfold column_road, road. rewrite road_count. split.
+  - intros (k & K & W & D).
+    destruct (nth_error roads (N.to_nat k)) as [[[a b] d]|] eqn:E.
+    + destruct (road_at roads k a b d E) as (A & B & C).
+      rewrite A, B in D. rewrite C in W. destruct D as [(-> & ->)|(-> & ->)]; subst d;
+        [left|right]; exact (nth_error_In _ _ E).
+    + exfalso. apply nth_error_None in E. apply (proj2 (Nat.nlt_ge _ _) E).
+      apply Nat2Z.inj_lt. rewrite <- !nat_N_Z, N2Nat.id. exact (proj1 (N2Z.inj_lt _ _) K).
+  - assert (F : forall a b, In (a,b,w) roads -> exists k, k < len roads /\
+      Prelude.get (lengths roads) k = w /\ Prelude.get (starts roads) k = a /\ Prelude.get (ends roads) k = b).
+    { intros a b I. apply In_nth_error in I as (j & E). exists (N.of_nat j). split.
+      - unfold len. apply (proj2 (N2Z.inj_lt _ _)). rewrite !nat_N_Z. apply Nat2Z.inj_lt.
+        apply nth_error_Some. intro O. discriminate (eq_trans (eq_sym E) O).
+      - destruct (road_at roads (N.of_nat j) a b w ltac:(now rewrite Nat2N.id)) as (A & B & C). auto. }
+    intros [I|I]; destruct (F _ _ I) as (k & K & W & A & B); exists k; auto.
+Qed.
+Lemma walk_fields roads u v w : column_walk (starts roads) (ends roads) (lengths roads) u v w <-> walk roads u v w.
+Proof.
+  split; intro H; induction H as [u|u x v a b E W IH].
+  - constructor.
+  - apply (walk_cons roads u x v a b); [exact (proj1 (road_fields roads u x a) E)|exact IH].
+  - constructor.
+  - apply (column_walk_cons _ _ _ u x v a b); [exact (proj2 (road_fields roads u x a) E)|exact IH].
+Qed.
+Lemma trip_fields n d st roads u w : column_trip n d st (starts roads) (ends roads) (lengths roads) u w <-> trip n d st roads u w.
+Proof.
+  split; intro H; induction H as [u a W R|u v a b W R S T IH].
+  - apply trip_home; [exact (proj1 (walk_fields roads u n a) W)|exact R].
+  - apply (trip_refill n d st roads u v a b); [exact (proj1 (walk_fields roads u v a) W)|exact R|exact S|exact IH].
+  - apply column_trip_home; [exact (proj2 (walk_fields roads u n a) W)|exact R].
+  - apply (column_trip_refill n d st _ _ _ u v a b); [exact (proj2 (walk_fields roads u v a) W)|exact R|exact S|exact IH].
+Qed.
+Lemma road_pairs roads : combine (starts roads) (ends roads) = map fst roads.
+Proof. unfold starts, ends. induction roads as [|[[a b] w] roads IH]; cbn; [reflexivity|now rewrite IH]. Qed.
+Lemma road_endpoint_bounds n d st roads : valid_input n d st roads ->
+  Forall2 (fun u v => 1 <= u /\ u < v <= n) (starts roads) (ends roads).
+Proof.
+  intros [_ _ _ _ _ _ R _ _].
+  unfold starts, ends. induction R as [|[[a b] w] roads F R IH]; cbn.
+  - apply Forall2_nil.
+  - apply Forall2_cons; [exact (conj (proj1 F) (proj1 (proj2 F)))|exact IH].
+Qed.
+
+Lemma shortest_bound n d st roads : valid_input n d st roads ->
+  forall distance, column_shortest n d st (starts roads) (ends roads) (lengths roads) distance ->
+    0 < distance < 2 ^ 31.
+Proof.
+  intros [_ _ _ _ _ _ _ _ A] dist H. apply A. unfold column_shortest in H.
+  unfold shortest. setoid_rewrite trip_fields in H. exact H.
+Qed.
+Lemma result_fields n d st roads o : column_slowleak_spec n d st roads o -> slowleak_spec n d st roads o.
+Proof.
+  unfold column_slowleak_spec, slowleak_spec. destruct o; unfold column_shortest, shortest;
+    setoid_rewrite trip_fields; exact (fun H => H).
+Qed.
+Local Close Scope N_scope.
+
 Section Glue.
 
-Variables (n0 d0 : N) (st ri rj rk : list N) (x y : uint) (xs xi xj xk : array int).
-Hypothesis Hv : valid_input n0 d0 st ri rj rk.
+Variables (n0 d0 : N) (st : list N) (roads : list road_record) (x y : uint) (xs : array int) (xr : array (uint * uint * uint)).
+Local Notation ri := (starts roads).
+Local Notation rj := (ends roads).
+Local Notation rk := (lengths roads).
+Local Notation start i := (road_start xr i).
+Local Notation finish i := (road_end xr i).
+Local Notation weight i := (road_length xr i).
+Hypothesis Hv : valid_input n0 d0 st roads.
 Hypothesis Hx : repr x n0.
 Hypothesis Hy : repr y d0.
 Hypothesis Hxs : @repr (array uint) (list N) _ xs st.
-Hypothesis Hxi : @repr (array uint) (list N) _ xi ri.
-Hypothesis Hxj : @repr (array uint) (list N) _ xj rj.
-Hypothesis Hxk : @repr (array uint) (list N) _ xk rk.
+Hypothesis Hr : repr xr roads.
+
+Lemma road_field (f : road_record -> N) (g : uint * uint * uint -> uint) :
+  (forall p q, repr p q -> repr (g p) (f q)) ->
+  forall i : int, ((φ i) < (φ (PArray.length xr)))%Z ->
+  (φ (g xr.[i])) = Z.of_N (Prelude.get (map f roads) (Z.to_N (φ i))).
+Proof.
+  intros Hf i Hi. destruct Hr as [L R]. pose proof (to_Z_bounded i) as Bi.
+  assert (B : (Z.to_nat (φ i) < List.length roads)%nat).
+  { apply Nat2Z.inj_lt. rewrite Z2Nat.id by lia. rewrite L. exact Hi. }
+  destruct (R _ B) as (q & E & Hq). pose proof (Hf _ _ Hq) as F.
+  unfold repr, repr_uint in F. rewrite Z2Nat.id, of_to_Z in F by lia.
+  unfold Prelude.get. rewrite Z_N_nat.
+  pose proof (nth_error_map f (Z.to_nat (φ i)) roads) as M. rewrite E in M. simpl in M.
+  rewrite (nth_error_nth _ _ _ M), <- F. symmetry. apply Z2N.id, to_Z_bounded.
+Qed.
+
+Lemma start_get i : ((φ i) < (φ (PArray.length xr)))%Z -> (φ (start i)) = Z.of_N (Prelude.get ri (Z.to_N (φ i))).
+Proof. apply (road_field (fun r => fst (fst r)) (fun r => fst (fst r))). intros p q R. exact (proj1 (proj1 R)). Qed.
+Lemma end_get i : ((φ i) < (φ (PArray.length xr)))%Z -> (φ (finish i)) = Z.of_N (Prelude.get rj (Z.to_N (φ i))).
+Proof. apply (road_field (fun r => snd (fst r)) (fun r => snd (fst r))). intros p q R. exact (proj2 (proj1 R)). Qed.
+Lemma weight_get i : ((φ i) < (φ (PArray.length xr)))%Z -> (φ (weight i)) = Z.of_N (Prelude.get rk (Z.to_N (φ i))).
+Proof. apply (road_field snd snd). intros p q R. exact (proj2 R). Qed.
 
 Lemma Hn : (2 <= (φ x) <= 500)%Z.
 Proof. destruct Hv. unfold repr, repr_uint in Hx. lia. Qed.
@@ -1214,30 +1419,32 @@ Proof. unfold repr, repr_uint in Hx. pose proof (to_Z_bounded x). lia. Qed.
 Lemma Hd0 : Z.of_N d0 = (φ y) /\ (0 < (φ y) < 2147483648)%Z.
 Proof. destruct Hv. unfold repr, repr_uint in Hy. pose proof (to_Z_bounded y). lia. Qed.
 
-Lemma Hm : (φ (PArray.length xi)) = Z.of_nat (List.length ri) /\
+Lemma Hm : (φ (PArray.length xr)) = Z.of_nat (List.length ri) /\
   Z.of_nat (List.length rj) = Z.of_nat (List.length ri) /\
   Z.of_nat (List.length rk) = Z.of_nat (List.length ri) /\
   (Z.of_nat (List.length ri) <= 250000)%Z.
 Proof.
   pose proof Hn as HnZ. pose proof Hn0.
-  pose proof (repr_len_u xi ri Hxi) as E.
-  destruct Hv. unfold len in *.
+  assert (E : (φ (PArray.length xr)) = Z.of_nat (List.length ri)).
+  { unfold starts. rewrite length_map. symmetry. exact (proj1 Hr). }
+  destruct Hv as [Bounds [_ Count] _ _ _ _ _ _ _].
+  unfold len in Count. unfold starts, ends, lengths in *. rewrite !length_map in *.
   split; [exact E|]. split; [lia|]. split; [lia|].
   assert (n0 * (n0 - 1) <= 500 * 500)%N by nia.
-  pose proof (N.Div0.div_le_upper_bound (n0 * (n0 - 1)) 2 (500 * 500) ltac:(lia)).
-  lia.
+  pose proof (N.Div0.div_le_upper_bound (n0 * (n0 - 1)) 2 250000 ltac:(lia)) as Cap.
+  rewrite <- nat_N_Z. change (Z.of_N (N.of_nat (List.length roads)) <= Z.of_N 250000)%Z.
+  apply (proj1 (N2Z.inj_le _ _)).
+  exact (N.le_trans _ _ _ Count Cap).
 Qed.
 
-Lemma Hedge_ok : forall e : int, ((φ e) < (φ (PArray.length xi)))%Z ->
-  (1 <= (φ (xi.[e])) <= (φ x))%Z /\ (1 <= (φ (xj.[e])) <= (φ x))%Z /\
-  road ri rj rk (Z.to_N (φ (xi.[e]))) (Z.to_N (φ (xj.[e]))) (Z.to_N (φ (xk.[e]))).
+Lemma Hedge_ok : forall e : int, ((φ e) < (φ (PArray.length xr)))%Z ->
+  (1 <= (φ (start e)) <= (φ x))%Z /\ (1 <= (φ (finish e)) <= (φ x))%Z /\
+  column_road ri rj rk (Z.to_N (φ (start e))) (Z.to_N (φ (finish e))) (Z.to_N (φ (weight e))).
 Proof.
-  intros e He. destruct Hm as (Hm1 & Hm2 & Hm3 & _). rewrite Hm1 in He.
+  intros e He. destruct Hm as (Hm1 & _).
   pose proof Hn0.
-  rewrite (repr_get_u xi ri Hxi e He).
-  rewrite (repr_get_u xj rj Hxj e ltac:(lia)).
-  rewrite (repr_get_u xk rk Hxk e ltac:(lia)).
-  pose proof (Forall2_nth' _ _ _ 0%N 0%N (vi_ij _ _ _ _ _ _ Hv) (Z.to_nat (φ e)) ltac:(lia))
+  rewrite (start_get e He), (end_get e He), (weight_get e He). rewrite Hm1 in He.
+  pose proof (Forall2_nth' _ _ _ 0%N 0%N (road_endpoint_bounds _ _ _ _ Hv) (Z.to_nat (φ e)) ltac:(lia))
     as Hij.
   unfold Prelude.get. rewrite !Z_N_nat. cbv beta in Hij.
   split; [lia|]. split; [lia|]. rewrite !N2Z.id.
@@ -1245,10 +1452,10 @@ Proof.
   split; [reflexivity|]. left. split; reflexivity.
 Qed.
 
-Lemma Hroad_ok : forall u v k, road ri rj rk u v k -> exists e, ((φ e) < (φ (PArray.length xi)))%Z /\
-  Z.of_N k = (φ (xk.[e])) /\
-  ((Z.of_N u = (φ (xi.[e])) /\ Z.of_N v = (φ (xj.[e]))) \/
-   (Z.of_N u = (φ (xj.[e])) /\ Z.of_N v = (φ (xi.[e])))).
+Lemma Hroad_ok : forall u v k, column_road ri rj rk u v k -> exists e, ((φ e) < (φ (PArray.length xr)))%Z /\
+  Z.of_N k = (φ (weight e)) /\
+  ((Z.of_N u = (φ (start e)) /\ Z.of_N v = (φ (finish e))) \/
+   (Z.of_N u = (φ (finish e)) /\ Z.of_N v = (φ (start e)))).
 Proof.
   intros u v k (e & He & Hk & Huv). destruct Hm as (Hm1 & Hm2 & Hm3 & Hm4).
   unfold len in He.
@@ -1257,18 +1464,18 @@ Proof.
   { rewrite of_Z_spec. apply Z.mod_small.
     assert (wB = 9223372036854775808%Z) by reflexivity. lia. }
   rewrite Hm1, Ee.
-  rewrite (repr_get_u xi ri Hxi _ ltac:(rewrite Ee; lia)).
-  rewrite (repr_get_u xj rj Hxj _ ltac:(rewrite Ee; lia)).
-  rewrite (repr_get_u xk rk Hxk _ ltac:(rewrite Ee; lia)).
+  assert (B : (φ (of_Z (Z.of_N e)) < φ (PArray.length xr))%Z)
+    by (rewrite Hm1, Ee; lia).
+  rewrite (start_get _ B), (end_get _ B), (weight_get _ B).
   rewrite Ee, N2Z.id. split; [lia|]. split; [rewrite Hk; reflexivity|].
   destruct Huv as [[-> ->] | [-> ->]]; [left | right]; split; reflexivity.
 Qed.
 
-Lemma Hrange_ok : forall u v k, road ri rj rk u v k -> (1 <= Z.of_N v <= (φ x))%Z.
+Lemma Hrange_ok : forall u v k, column_road ri rj rk u v k -> (1 <= Z.of_N v <= (φ x))%Z.
 Proof.
   intros u v k (e & He & Hk & Huv). pose proof Hn0. destruct Hm as (_ & Hm2 & _).
   unfold len in He.
-  pose proof (Forall2_nth' _ _ _ 0%N 0%N (vi_ij _ _ _ _ _ _ Hv) (N.to_nat e) ltac:(lia))
+  pose proof (Forall2_nth' _ _ _ 0%N 0%N (road_endpoint_bounds _ _ _ _ Hv) (N.to_nat e) ltac:(lia))
     as Hij.
   unfold Prelude.get in Huv. cbv beta in Hij.
   destruct Huv as [[_ <-] | [<- _]]; lia.
@@ -1277,8 +1484,8 @@ Qed.
 Definition T0 : array int :=
   diag_loop x 0 (PArray.make (x * x) INF) (Zwf_well_founded 0 (gap x 0)).
 Definition T1 : array int :=
-  edge_loop x xi xj xk (PArray.length xi) 0 T0
-    (Zwf_well_founded 0 (gap (PArray.length xi) 0)).
+  edge_loop x xr (PArray.length xr) 0 T0
+    (Zwf_well_founded 0 (gap (PArray.length xr) 0)).
 Definition TT : array int := fw_k x 0 T1 (Zwf_well_founded 0 (gap x 0)).
 
 Lemma TT_inv : fwinv x ri rj rk (φ x) TT.
@@ -1286,9 +1493,9 @@ Proof.
   pose proof Hn as HnZ.
   unfold TT. eapply fw_k_spec; [exact HnZ | reflexivity | change (φ 0) with 0%Z; lia |].
   change (φ 0) with 0%Z.
-  apply (einv_fwinv x ri rj rk xi xj xk (PArray.length xi) Hedge_ok Hroad_ok).
+  apply (einv_fwinv x ri rj rk xr (PArray.length xr) Hedge_ok Hroad_ok).
   unfold T1. eapply edge_spec; [exact HnZ | exact Hedge_ok | reflexivity
-    | change (φ 0) with 0%Z; pose proof (to_Z_bounded (PArray.length xi)); lia |].
+    | change (φ 0) with 0%Z; pose proof (to_Z_bounded (PArray.length xr)); lia |].
   split.
   - apply dinv_base. unfold T0. eapply diag_spec; [exact HnZ | reflexivity
       | change (φ 0) with 0%Z; lia |].
@@ -1319,7 +1526,7 @@ Lemma Hxs_ok : forall i, ((φ i) < (φ (PArray.length xs)))%Z ->
 Proof.
   intros i Hi. destruct Ht_ok as [E _]. rewrite E in Hi. pose proof Hn0.
   rewrite (repr_get_u xs st Hxs i Hi). split; [reflexivity|].
-  pose proof (proj1 (Forall_nth _ _) (vi_st _ _ _ _ _ _ Hv) (Z.to_nat (φ i)) 0%N
+  pose proof (proj1 (Forall_nth _ _) (vi_st _ _ _ _ Hv) (Z.to_nat (φ i)) 0%N
                 ltac:(lia)) as Hs.
   cbv beta in Hs. unfold Prelude.get. rewrite Z_N_nat. lia.
 Qed.
@@ -1429,7 +1636,7 @@ Lemma ww_nonneg : forall a b, (0 <= ww a b)%Z.
 Proof. intros. apply C_nonneg. Qed.
 
 Lemma ww_walk : forall a b, ((φ a) < (φ MM))%Z -> ((φ b) < (φ MM))%Z -> (ww a b <= (φ y))%Z ->
-  walk ri rj rk (vtx (VV.[a])) (vtx (VV.[b])) (Z.to_N (ww a b)) /\
+  column_walk ri rj rk (vtx (VV.[a])) (vtx (VV.[b])) (Z.to_N (ww a b)) /\
   (Z.to_N (ww a b) <= d0)%N.
 Proof.
   intros a b Ha Hb Hw. destruct Hd0 as [Ed Bd]. split; [|lia].
@@ -1441,9 +1648,9 @@ Lemma HMM : (2 <= (φ MM) <= 501)%Z.
 Proof. destruct MM_val as (HM & _ & Hb). pose proof Hn. lia. Qed.
 
 Lemma sound : forall b L, dp MM tg y ww b L ->
-  (b <> tg -> forall L', trip n0 d0 st ri rj rk (vtx (VV.[b])) L' ->
-     trip n0 d0 st ri rj rk 1 (Z.to_N L + L')) /\
-  (b = tg -> trip n0 d0 st ri rj rk 1 (Z.to_N L)).
+  (b <> tg -> forall L', column_trip n0 d0 st ri rj rk (vtx (VV.[b])) L' ->
+     column_trip n0 d0 st ri rj rk 1 (Z.to_N L + L')) /\
+  (b = tg -> column_trip n0 d0 st ri rj rk 1 (Z.to_N L)).
 Proof.
   intros b L H. destruct MM_val as (HM & Htg & Hb).
   induction H as [| a b L H IH Ha Hb' Hwab].
@@ -1461,14 +1668,14 @@ Proof.
       { destruct (Z.eq_dec (φ b) (φ tg)) as [E|E]; [|lia].
         exfalso. apply Hbt. apply to_Z_inj. exact E. }
       pose proof (IH1 Ha (Z.to_N (ww a b) + L')%N
-        (trip_refill _ _ _ _ _ _ _ _ _ _ HW Hle (refill_node b Hb2) HT)) as R.
+        (column_trip_refill _ _ _ _ _ _ _ _ _ _ HW Hle (refill_node b Hb2) HT)) as R.
       rewrite Z2N.inj_add by lia. rewrite <- N.add_assoc. exact R.
     + intros ->. rewrite Vtg in HW.
-      pose proof (IH1 Ha (Z.to_N (ww a tg)) (trip_home _ _ _ _ _ _ _ _ HW Hle)) as R.
+      pose proof (IH1 Ha (Z.to_N (ww a tg)) (column_trip_home _ _ _ _ _ _ _ _ HW Hle)) as R.
       rewrite Z2N.inj_add by lia. exact R.
 Qed.
 
-Lemma complete : forall u L, trip n0 d0 st ri rj rk u L ->
+Lemma complete : forall u L, column_trip n0 d0 st ri rj rk u L ->
   forall a L0, dp MM tg y ww a L0 -> a <> tg -> u = vtx (VV.[a]) ->
   exists L'', dp MM tg y ww tg L'' /\ (L'' <= L0 + Z.of_N L)%Z.
 Proof.
@@ -1521,10 +1728,10 @@ Proof.
 Qed.
 
 Lemma glue_correct : exists o : option N,
-  repr (slowleak_impl x y xs xi xj xk) o /\ slowleak_spec n0 d0 st ri rj rk o.
+  repr (slowleak_impl x y xs xr) o /\ column_slowleak_spec n0 d0 st roads o.
 Proof.
   destruct MM_val as (HM & Htg & Hb). destruct Hd0 as [Ed Bd].
-  assert (Eimpl : slowleak_impl x y xs xi xj xk =
+  assert (Eimpl : slowleak_impl x y xs xr =
     dij_loop x MM tg VV TT y MM (PArray.make MM false) (PArray.make MM INF).[0 <- 0]
       (Zwf_well_founded 0 (φ MM))) by reflexivity.
   pose proof (dij_spec x MM tg y VV TT ww HMM ltac:(lia) ltac:(lia) ww_nonneg
@@ -1543,9 +1750,9 @@ Proof.
       pose proof (R2 L'' HL''). lia.
   - exists None. split; [exact I|].
     intros L HT.
-    apply (dn_min (fun L => trip n0 d0 st ri rj rk 1 L) L HT).
+    apply (dn_min (fun L => column_trip n0 d0 st ri rj rk 1 L) L HT).
     intros (D0 & HD0 & Hmin).
-    pose proof (vi_answer _ _ _ _ _ _ Hv D0 (conj HD0 Hmin)) as [_ Hlt].
+    pose proof (shortest_bound _ _ _ _ Hv D0 (conj HD0 Hmin)) as [_ Hlt].
     assert (Ht0 : (0 : int) <> tg) by (intro F; rewrite <- F in Htg; change (φ 0) with 0%Z in Htg; lia).
     destruct (complete 1 D0 HD0 0 0 (dp_src MM tg y ww) Ht0 (eq_sym V0)) as (L'' & HL'' & Hle).
     pose proof (R L'' HL''). rewrite INF_val in *. lia.
@@ -1554,16 +1761,17 @@ Qed.
 End Glue.
 
 Lemma slowleak_impl_correct :
-  forall (n d : N) (st ri rj rk : list N)
-         (x y : uint) (xs xi xj xk : array uint),
-  valid_input n d st ri rj rk ->
+  forall (n d : N) (st : list N) (roads : list road_record)
+         (x y : uint) (xs : array uint) (xr : array (uint * uint * uint)),
+  valid_input n d st roads ->
   repr x n -> repr y d -> repr xs st ->
-  repr xi ri -> repr xj rj -> repr xk rk ->
+  repr xr roads ->
   exists o : option N,
-    repr (slowleak_impl x y xs xi xj xk) o /\ slowleak_spec n d st ri rj rk o.
+    repr (slowleak_impl x y xs xr) o /\ slowleak_spec n d st roads o.
 Proof.
-  intros n d st ri rj rk x y xs xi xj xk Hv Hx Hy Hxs Hxi Hxj Hxk.
-  exact (glue_correct n d st ri rj rk x y xs xi xj xk Hv Hx Hy Hxs Hxi Hxj Hxk).
+  intros n d st roads x y xs xr V X Y S R.
+  destruct (glue_correct n d st roads x y xs xr V X Y S R) as (o & H & P).
+  exists o. split; [exact H|now apply result_fields].
 Qed.
 
 (* ------------------------------------------------------------------ *)
@@ -1571,17 +1779,17 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Definition slowleak :
-  uint -> uint -> array uint -> array uint -> array uint -> array uint ->
+  uint -> uint -> array uint -> array (uint * uint * uint) ->
   option uint := slowleak_impl.
 
 Definition slowleak_correct :
-  forall (n d : N) (st ri rj rk : list N)
-         (x y : uint) (xs xi xj xk : array uint),
-  valid_input n d st ri rj rk ->
+  forall (n d : N) (st : list N) (roads : list road_record)
+         (x y : uint) (xs : array uint) (xr : array (uint * uint * uint)),
+  valid_input n d st roads ->
   repr x n -> repr y d -> repr xs st ->
-  repr xi ri -> repr xj rj -> repr xk rk ->
+  repr xr roads ->
   exists o : option N,
-    repr (slowleak x y xs xi xj xk) o /\ slowleak_spec n d st ri rj rk o
+    repr (slowleak x y xs xr) o /\ slowleak_spec n d st roads o
   := slowleak_impl_correct.
 
 (* Cost proofs for the Floyd--Warshall / Dijkstra implementation. *)
@@ -1590,6 +1798,8 @@ Elpi complexity bdec.
 Elpi complexity INF.
 Elpi complexity setmin.
 Elpi complexity diag_loop.
+Elpi complexity fst.
+Elpi complexity snd.
 Elpi complexity edge_loop.
 Elpi complexity fw_j.
 Elpi complexity fw_i.
@@ -1704,25 +1914,31 @@ Ltac bound_named f lemma :=
     let q := instantiate_bound lemma c in pose proof q as B;
     let C := fresh "loop_cost" in set (C := @cost T c) in *; clearbody C end.
 
-Lemma edge_loop_time n nC xi xiC xj xjC xk xkC m mC ee eeC T TC H HC :
-  cost (extract (extract (extract (extract (extract (extract (extract
-    (edge_loop_cost stepsCM n nC) xi xiC) xj xjC) xk xkC) m mC) ee eeC) T TC) H HC)
+Lemma edge_loop_time n nC xr xrC m mC ee eeC T TC H HC :
+  cost (extract (extract (extract (extract (extract
+    (edge_loop_cost stepsCM n nC) xr xrC) m mC) ee eeC) T TC) H HC)
   <= 150 * Z.to_nat (gap m ee) + 50.
 Proof.
   unfold edge_loop_cost. cbn -[setmin_cost].
-  match goal with |- context [@cost ?A (?G _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _)] =>
+  match goal with |- context [@cost ?A (?G _ _ _ _ _ _ _ _ _ _ _ _)] =>
     assert (HG : forall N e ec T tc H hc, Z.to_nat (gap m e) <= N ->
-      cost (G n nC xi xiC xj xjC xk xkC m mC e ec T tc H hc) <= 150*N+50) end.
+      cost (G n nC xr xrC m mC e ec T tc H hc) <= 150*N+50) end.
   { induction N as [|N IH]; intros e' ec T' tc [g] hc HN;
       match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
       cost_simpl; bound_bdec; cost_destruct (bdec (e' <? m)%uint63); cost_simpl.
     - exfalso. pose proof (proj1 (ltb_spec _ _) e). unfold gap in HN. lia.
     - lia.
-    - gen_setmin.
+    - unfold fst_cost, snd_cost.
+      set (wr := array_elems xrC e') in *.
+      set (r := xr.[e']) in *.
+      clearbody r wr. destruct wr as [uv wuv road_w road_wC]. destruct wuv. cost_simpl.
+      gen_setmin.
       pose proof (dec_step _ _ e) as [D E].
-      match goal with |- context [@cost ?A (?G ?n ?nc ?xi ?xic ?xj ?xjc ?xk ?xkc ?m ?mc ?ee ?ec ?t ?tc ?h ?hc)] =>
+      match goal with |- context [@cost ?A (?G ?n ?nc ?xr ?xrc ?m ?mc ?ee ?ec ?t ?tc ?h ?hc)] =>
         have HI := (IH ee ec t tc h hc ltac:(lia)
-          : (@cost A (G n nc xi xic xj xjc xk xkc m mc ee ec t tc h hc) <= _)%nat) end.
+          : (@cost A (G n nc xr xrc m mc ee ec t tc h hc) <= _)%nat) end.
+      match type of HI with (?C <= _)%nat =>
+        let c := fresh "recursive_cost" in set (c := C) in *; clearbody c end.
       lia.
     - lia. }
   exact (HG _ _ _ _ _ _ _ (le_n _)).
@@ -1921,12 +2137,12 @@ Proof.
   exact (HG _ _ _ _ _ _ _ _ _ (le_n _)).
 Qed.
 
-Lemma slowleak_time_raw x y xs xi xj xk :
-  cost6 slowleak_cost x y xs xi xj xk <=
-    3000 * (Cost.size x * Cost.size x * Cost.size x + Cost.size xi
+Lemma slowleak_time_raw x y xs xr :
+  cost4 slowleak_cost x y xs xr <=
+    3000 * (Cost.size x * Cost.size x * Cost.size x + Cost.size xr
       + Cost.size xs * Cost.size xs + 1) + 5000.
 Proof.
-  unfold cost6, slowleak_cost, slowleak_impl_cost. cost_simpl.
+  unfold cost4, slowleak_cost, slowleak_impl_cost. cost_simpl.
   bound_named diag_loop_cost diag_loop_time.
   bound_named edge_loop_cost edge_loop_time.
   bound_named fw_k_cost fw_k_time.
@@ -1937,15 +2153,15 @@ Proof.
   pose proof (add_two_bound (PArray.length@{Set} xs)) as HM.
   cbv delta [uint] in *.
   change (Cost.size x) with (zn x).
-  change (Cost.size xi) with (zn (PArray.length@{Set} xi)).
+  change (Cost.size xr) with (zn (PArray.length@{Set} xr)).
   change (Cost.size xs) with (zn (PArray.length@{Set} xs)).
   set (N := zn x) in *; clearbody N.
-  set (R := zn (PArray.length@{Set} xi)) in *; clearbody R.
+  set (R := zn (PArray.length@{Set} xr)) in *; clearbody R.
   set (S := zn (PArray.length@{Set} xs)) in *; clearbody S.
   set (M := zn (PArray.length@{Set} xs + 2)%uint63) in *; clearbody M.
   match goal with |- (?lhs <= _)%nat =>
     change (lhs <= 3000*(N*N*N+R+S*S+1)+5000)%nat end.
-  clear x y xs xi xj xk.
+  clear x y xs xr.
   assert (HN : N <= N*N*N) by (destruct N; nia).
   assert (HN2 : N*N <= N*N*N) by (destruct N; nia).
   assert (HS : S <= S*S+1) by nia.
@@ -1960,18 +2176,16 @@ Qed.
 
 Theorem slowleak_time : exists c1 c2 : nat,
   forall (intersection_count tire_range : N)
-         (stations road_starts road_ends road_lengths : list N)
+         (stations : list N) (roads : list road_record)
          (intersection_count_int tire_range_int : uint)
-         (stations_arr road_starts_arr road_ends_arr road_lengths_arr : array uint),
-  valid_input intersection_count tire_range stations road_starts road_ends road_lengths ->
+         (stations_arr : array uint) (roads_arr : array (uint * uint * uint)),
+  valid_input intersection_count tire_range stations roads ->
   repr intersection_count_int intersection_count ->
   repr tire_range_int tire_range -> repr stations_arr stations ->
-  repr road_starts_arr road_starts -> repr road_ends_arr road_ends ->
-  repr road_lengths_arr road_lengths ->
+  repr roads_arr roads ->
   slowleak_time_spec c1 c2 (Cost.size intersection_count_int)
-    (Cost.size road_starts_arr) (Cost.size stations_arr)
-    (cost6 slowleak_cost intersection_count_int tire_range_int stations_arr
-      road_starts_arr road_ends_arr road_lengths_arr).
+    (Cost.size roads_arr) (Cost.size stations_arr)
+    (cost4 slowleak_cost intersection_count_int tire_range_int stations_arr roads_arr).
 Proof. exists 3000, 5000. intros. apply slowleak_time_raw. Qed.
 
 Print Assumptions slowleak_correct.

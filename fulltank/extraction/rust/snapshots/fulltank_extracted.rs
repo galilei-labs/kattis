@@ -63,33 +63,50 @@ pub fn bdec(b_1: bool) -> sumbool {
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Fulltank.fulltank_implem.build
 // Variant: uncurried
-pub fn build_1(U: Array<Int63>, V: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, j: Int63, m: Int63) -> (Array<Int63>, Array<Int63>) {
-  build(U, V, head, nxt, j, m, ())
+pub fn build_1(R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, j: Int63, m: Int63) -> (Array<Int63>, Array<Int63>) {
+  build(R, head, nxt, j, m, ())
 }
 
 // Rocq: Fulltank.fulltank_implem.build (local: build)
 // Variant: uncurried, lifted
-pub fn build(U: Array<Int63>, V: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, j: Int63, m: Int63, _H: ()) -> (Array<Int63>, Array<Int63>) {
+pub fn build(R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, j: Int63, m: Int63, _H: ()) -> (Array<Int63>, Array<Int63>) {
   let tmp = j < m;
   match bdec(tmp) {
     sumbool::left => {
-      let a_1 = U.get_cloned(j);
-      let b_1 = V.get_cloned(j);
+      let R_ref = &R;
+      let tmp_1 = R_ref.get_cloned(j);
+      let a_1 = fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_1));
+      let R_ref_1 = &R;
+      let tmp_2 = R_ref_1.get_cloned(j);
+      let b_1 = snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_2));
       let e1 = int63!(2) * j + int63!(1);
       let e2 = int63!(2) * j + int63!(2);
-      let tmp_1 = head.get_cloned(a_1);
-      let nxt1 = nxt.set(e1, tmp_1);
+      let tmp_3 = head.get_cloned(a_1);
+      let nxt1 = nxt.set(e1, tmp_3);
       let head1 = head.set(a_1, e1);
-      let tmp_2 = head1.get_cloned(b_1);
-      let nxt2 = nxt1.set(e2, tmp_2);
+      let tmp_4 = head1.get_cloned(b_1);
+      let nxt2 = nxt1.set(e2, tmp_4);
       let head2 = head1.set(b_1, e2);
-      build(U, V, head2, nxt2, j + int63!(1), m, ())
+      build(R, head2, nxt2, j + int63!(1), m, ())
     },
     sumbool::right => {
-      std::mem::drop(U);
-      std::mem::drop(V);
+      std::mem::drop(R);
       (head, nxt)
     },
   }
@@ -107,13 +124,6 @@ pub fn hmin_owned(f: Rc<fh>) -> Int63 {
 pub fn hmin(f: &Rc<fh>) -> Int63 {
   let tmp = f;
   Clone::clone(&tmp.hmin)
-}
-
-// Rocq: Corelib.Init.Datatypes.fst
-pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
-  let p_0_clone = Clone::clone(&p.0);
-  std::mem::drop(p);
-  p_0_clone
 }
 
 // Rocq: Fulltank.fulltank_implem.hchd
@@ -291,11 +301,11 @@ pub fn link_loop(h: Rc<fh>, x: Int63, d: Int63, N: Int63, _H: ()) -> (Rc<fh>, In
       let h_clone = Rc::clone(&h);
       let tmp_1 = hbuf(h_clone);
       let y = tmp_1.get_cloned(d);
-      if y == __rocq_global_147 {
+      if y == __rocq_global_155 {
         std::mem::drop(tmp_1);
         (s_buf(h, d, x), d)
       } else {
-        let h1 = s_buf(h, d, __rocq_global_147);
+        let h1 = s_buf(h, d, __rocq_global_155);
         let h1_clone = Rc::clone(&h1);
         let tmp_2 = hkey(h1_clone);
         let tmp_3 = tmp_2.get_cloned(y);
@@ -321,17 +331,10 @@ pub fn link_loop(h: Rc<fh>, x: Int63, d: Int63, N: Int63, _H: ()) -> (Rc<fh>, In
   }
 }
 
-// Rocq: Corelib.Init.Datatypes.snd
-pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
-  let p_1_clone = Clone::clone(&p.1);
-  std::mem::drop(p);
-  p_1_clone
-}
-
 // Rocq: Fulltank.fulltank_implem.proc
 // Variant: uncurried
 pub fn proc(h: Rc<fh>, w: Int63, md: Int63) -> (Rc<fh>, Int63) {
-  let h1 = s_par(h, w, __rocq_global_147);
+  let h1 = s_par(h, w, __rocq_global_155);
   let h1_clone = Rc::clone(&h1);
   let tmp = hbuf(h1_clone);
   let N = tmp.length();
@@ -391,7 +394,7 @@ pub fn walk(h: Rc<fh>, cur: Int63, stop: Int63, md: Int63, cnt: Int63, _H: ()) -
 pub fn root_add(h: Rc<fh>, x: Int63) -> Rc<fh> {
   let h_clone = Rc::clone(&h);
   let m = hmin_owned(h_clone);
-  if m == __rocq_global_147 {
+  if m == __rocq_global_155 {
     s_min(s_rgt(s_lft(h, x, x), x, x), x)
   } else {
     let h1 = ring_ins(h, m, x);
@@ -428,13 +431,13 @@ pub fn rebuild(h: Rc<fh>, d: Int63, M: Int63, _H: ()) -> Rc<fh> {
       let h_clone = Rc::clone(&h);
       let tmp_1 = hbuf(h_clone);
       let x = tmp_1.get_cloned(d);
-      let tmp_2 = __rocq_global_147;
+      let tmp_2 = __rocq_global_155;
       let h1 = if x == tmp_2 {
         std::mem::drop(tmp_1);
         h
       } else {
         std::mem::drop(tmp_1);
-        root_add(s_buf(h, d, __rocq_global_147), x)
+        root_add(s_buf(h, d, __rocq_global_155), x)
       };
       rebuild(h1, d + int63!(1), M, ())
     },
@@ -457,7 +460,7 @@ pub fn fh_extract(h: Rc<fh>) -> (Rc<fh>, Int63) {
   let h_clone_3 = Rc::clone(&h);
   let tmp_2 = hbuf(h_clone_3);
   let N = tmp_2.length();
-  let h0 = s_min(h, __rocq_global_147);
+  let h0 = s_min(h, __rocq_global_155);
   let h0_clone = Rc::clone(&h0);
   let tmp_3 = hrgt(h0_clone);
   let tmp_4 = tmp_3.get_cloned(z);
@@ -502,7 +505,7 @@ pub fn s_key(h: Rc<fh>, i: Int63, v: Int63) -> Rc<fh> {
 // Rocq: Fulltank.fulltank_implem.fh_insert
 // Variant: uncurried
 pub fn fh_insert(h: Rc<fh>, x: Int63, k: Int63) -> Rc<fh> {
-  root_add(s_mrk(s_deg(s_chd(s_par(s_key(h, x, k), x, __rocq_global_147), x, __rocq_global_147), x, int63!(0)), x, int63!(0)), x)
+  root_add(s_mrk(s_deg(s_chd(s_par(s_key(h, x, k), x, __rocq_global_155), x, __rocq_global_155), x, int63!(0)), x, int63!(0)), x)
 }
 
 // Rocq: Fulltank.fulltank_implem.hpar
@@ -535,7 +538,7 @@ pub fn fh_cut(h: Rc<fh>, x: Int63, y: Int63) -> Rc<fh> {
   let tmp_2 = int63!(1);
   let h1 = if tmp_1 == tmp_2 {
     std::mem::drop(tmp);
-    s_chd(h, y, __rocq_global_147)
+    s_chd(h, y, __rocq_global_155)
   } else {
     let h_clone_1 = Rc::clone(&h);
     let tmp_3 = hlft(h_clone_1);
@@ -566,7 +569,7 @@ pub fn fh_cut(h: Rc<fh>, x: Int63, y: Int63) -> Rc<fh> {
   let tmp_8 = tmp_7.get_cloned(y);
   std::mem::drop(tmp_7);
   let h2 = s_deg(h1, y, tmp_8 - int63!(1));
-  root_add(s_mrk(s_par(h2, x, __rocq_global_147), x, int63!(0)), x)
+  root_add(s_mrk(s_par(h2, x, __rocq_global_155), x, int63!(0)), x)
 }
 
 // Rocq: Fulltank.fulltank_implem.ccut
@@ -584,7 +587,7 @@ pub fn ccut(h: Rc<fh>, y: Int63, cnt: Int63, _H: ()) -> Rc<fh> {
       let h_clone = Rc::clone(&h);
       let tmp_1 = hpar(h_clone);
       let z = tmp_1.get_cloned(y);
-      if z == __rocq_global_147 {
+      if z == __rocq_global_155 {
         std::mem::drop(tmp_1);
         h
       } else {
@@ -615,7 +618,7 @@ pub fn fh_decrease(h: Rc<fh>, x: Int63, k: Int63) -> Rc<fh> {
   let h1_clone = Rc::clone(&h1);
   let tmp = hpar(h1_clone);
   let y = tmp.get_cloned(x);
-  let tmp_1 = __rocq_global_147;
+  let tmp_1 = __rocq_global_155;
   let h2 = if y == tmp_1 {
     h1
   } else {
@@ -674,17 +677,15 @@ pub fn relax(h: Rc<fh>, st: Array<Int63>, v: Int63, nk: Int63) -> (Rc<fh>, Array
 
 // Rocq: Fulltank.fulltank_implem.edges
 // Variant: uncurried
-pub fn edges_1(U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, nxt: Array<Int63>, C: Int63, f: Int63, kz: Int63, hs: (Rc<fh>, Array<Int63>), e: Int63) -> (Rc<fh>, Array<Int63>) {
-  edges(U, V, Dl, nxt, C, f, kz, hs, e, ())
+pub fn edges_1(R: Array<((Int63, Int63), Int63)>, nxt: Array<Int63>, C: Int63, f: Int63, kz: Int63, hs: (Rc<fh>, Array<Int63>), e: Int63) -> (Rc<fh>, Array<Int63>) {
+  edges(R, nxt, C, f, kz, hs, e, ())
 }
 
 // Rocq: Fulltank.fulltank_implem.edges (local: edges)
 // Variant: uncurried, lifted
-pub fn edges(U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, nxt: Array<Int63>, C: Int63, f: Int63, kz: Int63, hs: (Rc<fh>, Array<Int63>), e: Int63, _H: ()) -> (Rc<fh>, Array<Int63>) {
+pub fn edges(R: Array<((Int63, Int63), Int63)>, nxt: Array<Int63>, C: Int63, f: Int63, kz: Int63, hs: (Rc<fh>, Array<Int63>), e: Int63, _H: ()) -> (Rc<fh>, Array<Int63>) {
   if e == int63!(0) {
-    std::mem::drop(U);
-    std::mem::drop(V);
-    std::mem::drop(Dl);
+    std::mem::drop(R);
     std::mem::drop(nxt);
     hs
   } else {
@@ -692,11 +693,17 @@ pub fn edges(U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, nxt: Array<Int6
     let tmp = (e - int63!(1)) % int63!(2);
     let tmp_1 = int63!(0);
     let y = if tmp == tmp_1 {
-      V.get_cloned(j)
+      let R_ref = &R;
+      let tmp_2 = R_ref.get_cloned(j);
+      snd::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_2))
     } else {
-      U.get_cloned(j)
+      let R_ref_1 = &R;
+      let tmp_3 = R_ref_1.get_cloned(j);
+      fst::<Int63, Int63>(fst::<(Int63, Int63), Int63>(tmp_3))
     };
-    let l = Dl.get_cloned(j);
+    let R_ref_2 = &R;
+    let tmp_4 = R_ref_2.get_cloned(j);
+    let l = snd::<(Int63, Int63), Int63>(tmp_4);
     let hs1 = if l <= f {
       let hs_clone = Clone::clone(&hs);
       relax(fst::<Rc<fh>, Array<Int63>>(hs_clone), snd::<Rc<fh>, Array<Int63>>(hs), y * C + (f - l), kz)
@@ -704,16 +711,14 @@ pub fn edges(U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, nxt: Array<Int6
       hs
     };
     let e_ = nxt.get_cloned(e);
-    let tmp_2 = e_ < e;
-    match bdec(tmp_2) {
+    let tmp_5 = e_ < e;
+    match bdec(tmp_5) {
       sumbool::left => {
-        edges(U, V, Dl, nxt, C, f, kz, hs1, e_, ())
+        edges(R, nxt, C, f, kz, hs1, e_, ())
       },
       sumbool::right => {
-        std::mem::drop(U);
-        std::mem::drop(V);
         std::mem::drop(nxt);
-        std::mem::drop(Dl);
+        std::mem::drop(R);
         hs1
       },
     }
@@ -722,7 +727,7 @@ pub fn edges(U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, nxt: Array<Int6
 
 // Rocq: Fulltank.fulltank_implem.expand
 // Variant: uncurried
-pub fn expand(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, C: Int63, cap: Int63, hs: (Rc<fh>, Array<Int63>), z: Int63) -> (Rc<fh>, Array<Int63>) {
+pub fn expand(P: Array<Int63>, R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, C: Int63, cap: Int63, hs: (Rc<fh>, Array<Int63>), z: Int63) -> (Rc<fh>, Array<Int63>) {
   let x = z / C;
   let f = z % C;
   let hs_clone = Clone::clone(&hs);
@@ -744,25 +749,23 @@ pub fn expand(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63
   };
   let tmp_5 = head.get_cloned(x);
   std::mem::drop(head);
-  edges_1(U, V, Dl, nxt, C, f, kz, hs1, tmp_5)
+  edges_1(R, nxt, C, f, kz, hs1, tmp_5)
 }
 
 // Rocq: Fulltank.fulltank_implem.dijk
 // Variant: uncurried
-pub fn dijk_1(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, C: Int63, cap: Int63, g: Int63, hs: (Rc<fh>, Array<Int63>), cnt: Int63) -> Rc<option<Int63>> {
-  dijk(P, U, V, Dl, head, nxt, C, cap, g, hs, cnt, ())
+pub fn dijk_1(P: Array<Int63>, R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, C: Int63, cap: Int63, g: Int63, hs: (Rc<fh>, Array<Int63>), cnt: Int63) -> Rc<option<Int63>> {
+  dijk(P, R, head, nxt, C, cap, g, hs, cnt, ())
 }
 
 // Rocq: Fulltank.fulltank_implem.dijk (local: dijk)
 // Variant: uncurried, lifted
-pub fn dijk(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, C: Int63, cap: Int63, g: Int63, hs: (Rc<fh>, Array<Int63>), cnt: Int63, _H: ()) -> Rc<option<Int63>> {
+pub fn dijk(P: Array<Int63>, R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, C: Int63, cap: Int63, g: Int63, hs: (Rc<fh>, Array<Int63>), cnt: Int63, _H: ()) -> Rc<option<Int63>> {
   let hs_clone = Clone::clone(&hs);
   let tmp = hmin_owned(fst::<Rc<fh>, Array<Int63>>(hs_clone));
-  if tmp == __rocq_global_147 {
+  if tmp == __rocq_global_155 {
     std::mem::drop(P);
-    std::mem::drop(U);
-    std::mem::drop(V);
-    std::mem::drop(Dl);
+    std::mem::drop(R);
     std::mem::drop(head);
     std::mem::drop(nxt);
     std::mem::drop(hs);
@@ -780,9 +783,7 @@ pub fn dijk(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>,
         if tmp_2 == g {
           std::mem::drop(st1);
           std::mem::drop(P);
-          std::mem::drop(U);
-          std::mem::drop(V);
-          std::mem::drop(Dl);
+          std::mem::drop(R);
           std::mem::drop(head);
           std::mem::drop(nxt);
           let tmp_3 = hkey(fst::<Rc<fh>, Int63>(r));
@@ -792,20 +793,16 @@ pub fn dijk(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>,
         } else {
           let tmp_5 = (fst::<Rc<fh>, Int63>(r), st1);
           let P_clone = Clone::clone(&P);
-          let U_clone = Clone::clone(&U);
-          let V_clone = Clone::clone(&V);
-          let Dl_clone = Clone::clone(&Dl);
+          let R_clone = Clone::clone(&R);
           let head_clone = Clone::clone(&head);
           let nxt_clone = Clone::clone(&nxt);
-          let tmp_6 = expand(P_clone, U_clone, V_clone, Dl_clone, head_clone, nxt_clone, C, cap, tmp_5, z);
-          dijk(P, U, V, Dl, head, nxt, C, cap, g, tmp_6, cnt - int63!(1), ())
+          let tmp_6 = expand(P_clone, R_clone, head_clone, nxt_clone, C, cap, tmp_5, z);
+          dijk(P, R, head, nxt, C, cap, g, tmp_6, cnt - int63!(1), ())
         }
       },
       sumbool::right => {
         std::mem::drop(P);
-        std::mem::drop(U);
-        std::mem::drop(V);
-        std::mem::drop(Dl);
+        std::mem::drop(R);
         std::mem::drop(head);
         std::mem::drop(nxt);
         std::mem::drop(hs);
@@ -817,23 +814,23 @@ pub fn dijk(P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>,
 
 // Rocq: Fulltank.fulltank_implem.query
 // Variant: uncurried
-pub fn query(n: Int63, P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, cap: Int63, s: Int63, g: Int63) -> Rc<option<Int63>> {
+pub fn query(n: Int63, P: Array<Int63>, R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, cap: Int63, s: Int63, g: Int63) -> Rc<option<Int63>> {
   let C = cap + int63!(1);
   let N = n * C;
-  let h0 = Rc::new(fh { hkey: Array::<Int63>::make(N, int63!(0)), hpar: Array::<Int63>::make(N, __rocq_global_147), hchd: Array::<Int63>::make(N, __rocq_global_147), hlft: Array::<Int63>::make(N, __rocq_global_147), hrgt: Array::<Int63>::make(N, __rocq_global_147), hdeg: Array::<Int63>::make(N, int63!(0)), hmrk: Array::<Int63>::make(N, int63!(0)), hbuf: Array::<Int63>::make(N, __rocq_global_147), hmin: __rocq_global_147 });
+  let h0 = Rc::new(fh { hkey: Array::<Int63>::make(N, int63!(0)), hpar: Array::<Int63>::make(N, __rocq_global_155), hchd: Array::<Int63>::make(N, __rocq_global_155), hlft: Array::<Int63>::make(N, __rocq_global_155), hrgt: Array::<Int63>::make(N, __rocq_global_155), hdeg: Array::<Int63>::make(N, int63!(0)), hmrk: Array::<Int63>::make(N, int63!(0)), hbuf: Array::<Int63>::make(N, __rocq_global_155), hmin: __rocq_global_155 });
   let src = s * C;
-  dijk_1(P, U, V, Dl, head, nxt, C, cap, g, (fh_insert(h0, src, int63!(0)), Array::<Int63>::make(N, int63!(0)).set(src, int63!(1))), N)
+  dijk_1(P, R, head, nxt, C, cap, g, (fh_insert(h0, src, int63!(0)), Array::<Int63>::make(N, int63!(0)).set(src, int63!(1))), N)
 }
 
 // Rocq: Fulltank.fulltank_implem.qloop
 // Variant: uncurried
-pub fn qloop_1(n: Int63, P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, Cs: Array<Int63>, Ss: Array<Int63>, Es: Array<Int63>, out: Array<Rc<option<Int63>>>, i: Int63, q: Int63) -> Array<Rc<option<Int63>>> {
-  qloop(n, P, U, V, Dl, head, nxt, Cs, Ss, Es, out, i, q, ())
+pub fn qloop_1(n: Int63, P: Array<Int63>, R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, Cs: Array<Int63>, Ss: Array<Int63>, Es: Array<Int63>, out: Array<Rc<option<Int63>>>, i: Int63, q: Int63) -> Array<Rc<option<Int63>>> {
+  qloop(n, P, R, head, nxt, Cs, Ss, Es, out, i, q, ())
 }
 
 // Rocq: Fulltank.fulltank_implem.qloop (local: qloop)
 // Variant: uncurried, lifted
-pub fn qloop(n: Int63, P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Array<Int63>, head: Array<Int63>, nxt: Array<Int63>, Cs: Array<Int63>, Ss: Array<Int63>, Es: Array<Int63>, out: Array<Rc<option<Int63>>>, i: Int63, q: Int63, _H: ()) -> Array<Rc<option<Int63>>> {
+pub fn qloop(n: Int63, P: Array<Int63>, R: Array<((Int63, Int63), Int63)>, head: Array<Int63>, nxt: Array<Int63>, Cs: Array<Int63>, Ss: Array<Int63>, Es: Array<Int63>, out: Array<Rc<option<Int63>>>, i: Int63, q: Int63, _H: ()) -> Array<Rc<option<Int63>>> {
   let tmp = i < q;
   match bdec(tmp) {
     sumbool::left => {
@@ -841,19 +838,15 @@ pub fn qloop(n: Int63, P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Ar
       let tmp_2 = Ss.get_cloned(i);
       let tmp_3 = Es.get_cloned(i);
       let P_clone = Clone::clone(&P);
-      let U_clone = Clone::clone(&U);
-      let V_clone = Clone::clone(&V);
-      let Dl_clone = Clone::clone(&Dl);
+      let R_clone = Clone::clone(&R);
       let head_clone = Clone::clone(&head);
       let nxt_clone = Clone::clone(&nxt);
-      let tmp_4 = query(n, P_clone, U_clone, V_clone, Dl_clone, head_clone, nxt_clone, tmp_1, tmp_2, tmp_3);
-      qloop(n, P, U, V, Dl, head, nxt, Cs, Ss, Es, out.set(i, tmp_4), i + int63!(1), q, ())
+      let tmp_4 = query(n, P_clone, R_clone, head_clone, nxt_clone, tmp_1, tmp_2, tmp_3);
+      qloop(n, P, R, head, nxt, Cs, Ss, Es, out.set(i, tmp_4), i + int63!(1), q, ())
     },
     sumbool::right => {
       std::mem::drop(P);
-      std::mem::drop(U);
-      std::mem::drop(V);
-      std::mem::drop(Dl);
+      std::mem::drop(R);
       std::mem::drop(head);
       std::mem::drop(nxt);
       std::mem::drop(Cs);
@@ -866,15 +859,14 @@ pub fn qloop(n: Int63, P: Array<Int63>, U: Array<Int63>, V: Array<Int63>, Dl: Ar
 
 // Rocq: Fulltank.fulltank_implem.fulltank_impl
 // Variant: uncurried
-pub fn fulltank_impl(n: Int63, p: Array<Int63>, u: Array<Int63>, v: Array<Int63>, d: Array<Int63>, c: Array<Int63>, s: Array<Int63>, e: Array<Int63>) -> Array<Rc<option<Int63>>> {
-  let m = u.length();
+pub fn fulltank_impl(n: Int63, p: Array<Int63>, roads: Array<((Int63, Int63), Int63)>, c: Array<Int63>, s: Array<Int63>, e: Array<Int63>) -> Array<Rc<option<Int63>>> {
+  let m = roads.length();
   let tmp = Array::<Int63>::make(n, int63!(0));
   let tmp_1 = Array::<Int63>::make(int63!(2) * m + int63!(1), int63!(0));
-  let u_clone = Clone::clone(&u);
-  let v_clone = Clone::clone(&v);
-  let hn = build_1(u_clone, v_clone, tmp, tmp_1, int63!(0), m);
+  let roads_clone = Clone::clone(&roads);
+  let hn = build_1(roads_clone, tmp, tmp_1, int63!(0), m);
   let q = c.length();
   let hn_clone = Clone::clone(&hn);
-  qloop_1(n, p, u, v, d, fst::<Array<Int63>, Array<Int63>>(hn_clone), snd::<Array<Int63>, Array<Int63>>(hn), c, s, e, Array::<Rc<option<Int63>>>::make(q, Rc::new(option::<Int63>::None)), int63!(0), q)
+  qloop_1(n, p, roads, fst::<Array<Int63>, Array<Int63>>(hn_clone), snd::<Array<Int63>, Array<Int63>>(hn), c, s, e, Array::<Rc<option<Int63>>>::make(q, Rc::new(option::<Int63>::None)), int63!(0), q)
 }
-const __rocq_global_147: Int63 = int63!(9223372036854775807);
+const __rocq_global_155: Int63 = int63!(9223372036854775807);

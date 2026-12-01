@@ -29,6 +29,8 @@ const _: () = { fn require_copy<T: Copy>() {} let _ = require_copy::<bool>; };
 
 pub type uint = Int63;
 
+pub type moose_array = Array<(Int63, Int63)>;
+
 // Rocq: Knigsoftheforest.knigsoftheforest_implem.bdec
 pub fn bdec(b_1: bool) -> sumbool {
   if b_1 {
@@ -93,26 +95,40 @@ pub fn step(st: ((Array<Int63>, Int63), Array<Int63>), yr: Int63, sv: Int63) -> 
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Knigsoftheforest.knigsoftheforest_implem.fill
 // Variant: uncurried
-pub fn fill_1(ys: Array<Int63>, ps: Array<Int63>, m: Int63, i: Int63, st: ((Array<Int63>, Int63), Array<Int63>)) -> ((Array<Int63>, Int63), Array<Int63>) {
-  fill(ys, ps, m, i, st, ())
+pub fn fill_1(ys: Array<(Int63, Int63)>, m: Int63, i: Int63, st: ((Array<Int63>, Int63), Array<Int63>)) -> ((Array<Int63>, Int63), Array<Int63>) {
+  fill(ys, m, i, st, ())
 }
 
 // Rocq: Knigsoftheforest.knigsoftheforest_implem.fill (local: fill)
 // Variant: uncurried, lifted
-pub fn fill(ys: Array<Int63>, ps: Array<Int63>, m: Int63, i: Int63, st: ((Array<Int63>, Int63), Array<Int63>), _H: ()) -> ((Array<Int63>, Int63), Array<Int63>) {
+pub fn fill(ys: Array<(Int63, Int63)>, m: Int63, i: Int63, st: ((Array<Int63>, Int63), Array<Int63>), _H: ()) -> ((Array<Int63>, Int63), Array<Int63>) {
   let tmp = i < m;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = i + int63!(1);
-      let tmp_2 = ys.get_cloned(i);
-      let tmp_3 = ps.get_cloned(i);
-      fill(ys, ps, m, tmp_1, step(st, tmp_2, tmp_3), ())
+      let ys_ref = &ys;
+      let row = ys_ref.get_cloned(i);
+      let row_clone = Clone::clone(&row);
+      fill(ys, m, tmp_1, step(st, fst::<Int63, Int63>(row_clone), snd::<Int63, Int63>(row)), ())
     },
     sumbool::right => {
       std::mem::drop(ys);
-      std::mem::drop(ps);
       st
     },
   }
@@ -226,15 +242,15 @@ pub fn sim(t: Array<Int63>, h: Array<Int63>, n: Int63, p: Int63, s: Int63, d: In
 
 // Rocq: Knigsoftheforest.knigsoftheforest_implem.knigs_impl
 // Variant: uncurried
-pub fn knigs_impl(_k: Int63, n: Int63, y: Int63, p: Int63, ys: Array<Int63>, ps: Array<Int63>) -> Rc<option<Int63>> {
+pub fn knigs_impl(_k: Int63, n: Int63, y: Int63, p: Int63, ys: Array<(Int63, Int63)>) -> Rc<option<Int63>> {
   let m = ys.length();
   let st0 = step(((Array::<Int63>::make(m + int63!(1), int63!(0)), int63!(0)), Array::<Int63>::make(n, int63!(0))), y, p);
-  let tmp = fill_1(ys, ps, m, int63!(0), st0);
+  let tmp = fill_1(ys, m, int63!(0), st0);
   match tmp {
-    (v67, v69) => {
-      match v67 {
-        (v72, v74) => {
-          sim_1(v69, v72, n, p, v74, int63!(0))
+    (v64, v66) => {
+      match v64 {
+        (v69, v71) => {
+          sim_1(v66, v69, n, p, v71, int63!(0))
         },
       }
     },

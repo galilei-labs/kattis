@@ -52,12 +52,14 @@ Definition NV : int := 1000.
 Definition NP : int := 1001.
 Definition NM : int := 2000.
 
+Definition project_array := array (uint * uint).
+
 (* Degree of every left vertex, over the teams not owned by ex. *)
-Fixpoint deg_loop (x : array int) (ex m k : int) (d : array int)
+Fixpoint deg_loop (x : project_array) (ex m k : int) (d : array int)
     (H : Acc (Zwf 0) (gap m k)) {struct H} : array int :=
   match bdec (k <? m) with
   | left Hk =>
-      let a := x.[k] in
+      let a := (fst x.[k]) in
       deg_loop x ex m (k + 1)
         (if a =? ex then d else let u := a - 1000 in d.[u <- d.[u] + 1])
         (Acc_inv H (dec_step m k Hk))
@@ -74,16 +76,16 @@ Fixpoint off_loop (d : array int) (u : int) (o : array int)
   end.
 
 (* Placement of the targets, pos being the cursors. *)
-Fixpoint fill_loop (x y : array int) (ex m k : int) (pos tg : array int)
+Fixpoint fill_loop (x : project_array) (ex m k : int) (pos tg : array int)
     (H : Acc (Zwf 0) (gap m k)) {struct H} : array int :=
   match bdec (k <? m) with
   | left Hk =>
-      let a := x.[k] in
-      if a =? ex then fill_loop x y ex m (k + 1) pos tg (Acc_inv H (dec_step m k Hk))
+      let a := (fst x.[k]) in
+      if a =? ex then fill_loop x ex m (k + 1) pos tg (Acc_inv H (dec_step m k Hk))
       else
         let u := a - 1000 in
         let p := pos.[u] in
-        fill_loop x y ex m (k + 1) pos.[u <- p + 1] tg.[p <- y.[k] - 2000]
+        fill_loop x ex m (k + 1) pos.[u <- p + 1] tg.[p <- (snd x.[k]) - 2000]
           (Acc_inv H (dec_step m k Hk))
   | right _ => tg
   end.
@@ -198,12 +200,12 @@ Fixpoint mark_loop (qp pr : array int) (i : int) (mk : array int)
   end.
 
 (* A minimum vertex cover of the teams not owned by ex. *)
-Definition engine (x y : array int) (ex : int) : array int :=
+Definition engine (x : project_array) (ex : int) : array int :=
   let m := PArray.length x in
   let d := deg_loop x ex m 0 (PArray.make NV 0) (Zwf_well_founded 0 (gap m 0)) in
   let off := off_loop d 0 (PArray.make NP 0) (Zwf_well_founded 0 (gap NV 0)) in
   let pos := off_loop d 0 (PArray.make NP 0) (Zwf_well_founded 0 (gap NV 0)) in
-  let tg := fill_loop x y ex m 0 pos (PArray.make m 0) (Zwf_well_founded 0 (gap m 0)) in
+  let tg := fill_loop x ex m 0 pos (PArray.make m 0) (Zwf_well_founded 0 (gap m 0)) in
   let '(qp, pr) := phases off tg 0 (PArray.make NV NV) (PArray.make NV NV)
                      (Zwf_well_founded 0 (gap NP 0)) in
   mark_loop qp pr 0 (PArray.make NM 0) (Zwf_well_founded 0 (gap NM 0)).
@@ -231,9 +233,9 @@ Definition count_marks (mk : array int) : int :=
 Definition build (mk : array int) : array int :=
   out_loop mk 0 0 (PArray.make (count_marks mk) 0) (Zwf_well_founded 0 (gap NM 0)).
 
-Definition bilateral_impl (x y : array uint) : array uint :=
-  let mk1 := engine x y 1009 in
-  let mk0 := engine x y 0 in
+Definition bilateral_impl (x : project_array) : array uint :=
+  let mk1 := engine x 1009 in
+  let mk0 := engine x 0 in
   build (if count_marks mk1 + 1 <=? count_marks mk0 then mk1.[9 <- 1] else mk0).
 
 (* ------------------------------------------------------------------ *)
@@ -243,7 +245,7 @@ Definition bilateral_impl (x y : array uint) : array uint :=
 Lemma deg_loop_eq : forall x ex m k d H, deg_loop x ex m k d H =
   match bdec (k <? m)%uint63 with
   | left Hk =>
-      let a := x.[k] in
+      let a := (fst x.[k]) in
       deg_loop x ex m (k + 1)
         (if (a =? ex)%uint63 then d else let u := (a - 1000)%uint63 in d.[u <- d.[u] + 1])
         (Acc_inv H (dec_step m k Hk))
@@ -259,15 +261,15 @@ Lemma off_loop_eq : forall d u o H, off_loop d u o H =
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma fill_loop_eq : forall x y ex m k pos tg H, fill_loop x y ex m k pos tg H =
+Lemma fill_loop_eq : forall x ex m k pos tg H, fill_loop x ex m k pos tg H =
   match bdec (k <? m)%uint63 with
   | left Hk =>
-      let a := x.[k] in
-      if (a =? ex)%uint63 then fill_loop x y ex m (k + 1) pos tg (Acc_inv H (dec_step m k Hk))
+      let a := (fst x.[k]) in
+      if (a =? ex)%uint63 then fill_loop x ex m (k + 1) pos tg (Acc_inv H (dec_step m k Hk))
       else
         let u := (a - 1000)%uint63 in
         let p := pos.[u] in
-        fill_loop x y ex m (k + 1) pos.[u <- p + 1] tg.[p <- y.[k] - 2000]
+        fill_loop x ex m (k + 1) pos.[u <- p + 1] tg.[p <- (snd x.[k]) - 2000]
           (Acc_inv H (dec_step m k Hk))
   | right _ => tg
   end.
@@ -622,31 +624,47 @@ Lemma phi_NM : (φ NM) = 2000. Proof. reflexivity. Qed.
 (* ------------------------------------------------------------------ *)
 
 (* Left vertex u is joined to right vertex v. *)
-Definition Gx (x y : array int) (ex : int) (u v : Z) : Prop :=
-  exists j, 0 <= j < (φ (PArray.length x)) /\ rd x j <> (φ ex) /\
-            rd x j = 1000 + u /\ rd y j = 2000 + v.
+Definition rd_first (x : project_array) (j : Z) := φ (fst x.[of_Z j]).
+Definition rd_second (x : project_array) (j : Z) := φ (snd x.[of_Z j]).
 
-Definition own_p (x : array int) (ex : int) (u : Z) : Z -> bool :=
-  fun j => negb (rd x j =? (φ ex)) && (rd x j =? 1000 + u).
+Lemma rd_first_get x i : φ (fst x.[i]) = rd_first x (φ i).
+Proof. unfold rd_first; now rewrite of_to_Z. Qed.
 
-Definition dg (x : array int) (ex : int) (u : Z) : Z :=
+Lemma rd_second_get x i : φ (snd x.[i]) = rd_second x (φ i).
+Proof. unfold rd_second; now rewrite of_to_Z. Qed.
+
+Lemma project_sub (i j : int) : φ j <= φ i -> φ (i - j) = φ i - φ j.
+Proof. intros H. rewrite sub_spec, Z.mod_small; [reflexivity|].
+  pose proof (to_Z_bounded i). pose proof (to_Z_bounded j). lia.
+Qed.
+
+Lemma project_length_bound (x : project_array) : φ (PArray.length x) <= 4194303.
+Proof. pose proof (leb_length _ x) as H. rewrite leb_spec in H. exact H. Qed.
+
+Definition Gx (x : project_array) (ex : int) (u v : Z) : Prop :=
+  exists j, 0 <= j < (φ (PArray.length x)) /\ rd_first x j <> (φ ex) /\
+            rd_first x j = 1000 + u /\ rd_second x j = 2000 + v.
+
+Definition own_p (x : project_array) (ex : int) (u : Z) : Z -> bool :=
+  fun j => negb (rd_first x j =? (φ ex)) && (rd_first x j =? 1000 + u).
+
+Definition dg (x : project_array) (ex : int) (u : Z) : Z :=
   cZ (own_p x ex u) (φ (PArray.length x)).
 
-Definition SS (x : array int) (ex : int) : Z -> Z := pZ (dg x ex).
+Definition SS (x : project_array) (ex : int) : Z -> Z := pZ (dg x ex).
 
-Definition below_p (x : array int) (ex : int) (U : Z) : Z -> bool :=
-  fun j => negb (rd x j =? (φ ex)) && (1000 <=? rd x j) && (rd x j <? 1000 + U).
+Definition below_p (x : project_array) (ex : int) (U : Z) : Z -> bool :=
+  fun j => negb (rd_first x j =? (φ ex)) && (1000 <=? rd_first x j) && (rd_first x j <? 1000 + U).
 
 Section Graph.
-Variables (x y : array int) (ex : int).
+Variables (x : project_array) (ex : int).
 Local Notation M := (φ (PArray.length x)).
-Hypothesis Hlen : PArray.length y = PArray.length x.
-Hypothesis Hrange : forall j, 0 <= j < M -> 1000 <= rd x j <= 1999 /\ 2000 <= rd y j <= 2999.
+Hypothesis Hrange : forall j, 0 <= j < M -> 1000 <= rd_first x j <= 1999 /\ 2000 <= rd_second x j <= 2999.
 
-Lemma own_kept : forall u j, rd x j <> (φ ex) -> own_p x ex u j = (rd x j =? 1000 + u).
+Lemma own_kept : forall u j, rd_first x j <> (φ ex) -> own_p x ex u j = (rd_first x j =? 1000 + u).
 Proof. intros u j H. unfold own_p. apply Z.eqb_neq in H. rewrite H. reflexivity. Qed.
 
-Lemma own_notkept : forall u j, rd x j = (φ ex) -> own_p x ex u j = false.
+Lemma own_notkept : forall u j, rd_first x j = (φ ex) -> own_p x ex u j = false.
 Proof. intros u j H. unfold own_p. rewrite H, Z.eqb_refl. reflexivity. Qed.
 
 Lemma dg_nonneg : forall u, 0 <= dg x ex u.
@@ -667,22 +685,22 @@ Proof.
   - unfold SS, pZ. simpl. unfold cZ.
     assert (E : forall n, count (below_p x ex 0) n = 0%nat).
     { induction n; [reflexivity|]. cbn [count]. rewrite IHn. unfold below_p.
-      destruct (rd x (Z.of_nat n) =? (φ ex)), (1000 <=? rd x (Z.of_nat n)) eqn:E1,
-        (rd x (Z.of_nat n) <? 1000 + 0) eqn:E2; cbn [negb andb orb]; try reflexivity.
+      destruct (rd_first x (Z.of_nat n) =? (φ ex)), (1000 <=? rd_first x (Z.of_nat n)) eqn:E1,
+        (rd_first x (Z.of_nat n) <? 1000 + 0) eqn:E2; cbn [negb andb orb]; try reflexivity.
       rewrite Z.leb_le in E1. rewrite Z.ltb_lt in E2. lia. }
     rewrite E. reflexivity.
   - intros V HV IH. rewrite <- Z.add_1_r, SS_S by exact HV. rewrite IH. unfold dg, cZ.
     rewrite <- Nat2Z.inj_add, <- count_or.
     + f_equal. apply count_ext. intros k Hk. unfold below_p, own_p.
-      destruct (rd x (Z.of_nat k) =? (φ ex)); cbn [negb andb orb]; [reflexivity|].
-      destruct (Z.leb_spec 1000 (rd x (Z.of_nat k))),
-               (Z.ltb_spec (rd x (Z.of_nat k)) (1000 + V)),
-               (Z.ltb_spec (rd x (Z.of_nat k)) (1000 + (V + 1))),
-               (Z.eqb_spec (rd x (Z.of_nat k)) (1000 + V)); cbn [negb andb orb]; try reflexivity; lia.
+      destruct (rd_first x (Z.of_nat k) =? (φ ex)); cbn [negb andb orb]; [reflexivity|].
+      destruct (Z.leb_spec 1000 (rd_first x (Z.of_nat k))),
+               (Z.ltb_spec (rd_first x (Z.of_nat k)) (1000 + V)),
+               (Z.ltb_spec (rd_first x (Z.of_nat k)) (1000 + (V + 1))),
+               (Z.eqb_spec (rd_first x (Z.of_nat k)) (1000 + V)); cbn [negb andb orb]; try reflexivity; lia.
     + intros j. unfold below_p, own_p.
-      destruct (rd x j =? (φ ex)); cbn [negb andb orb]; [discriminate|].
-      destruct (Z.leb_spec 1000 (rd x j)), (Z.ltb_spec (rd x j) (1000 + V)),
-               (Z.eqb_spec (rd x j) (1000 + V)); cbn [negb andb orb]; try discriminate; lia.
+      destruct (rd_first x j =? (φ ex)); cbn [negb andb orb]; [discriminate|].
+      destruct (Z.leb_spec 1000 (rd_first x j)), (Z.ltb_spec (rd_first x j) (1000 + V)),
+               (Z.eqb_spec (rd_first x j) (1000 + V)); cbn [negb andb orb]; try discriminate; lia.
 Qed.
 
 Lemma SS_nonneg : forall u, 0 <= u -> 0 <= SS x ex u.
@@ -708,43 +726,47 @@ Proof.
     pose proof (Hrange (φ k) ltac:(pose proof (phi_nonneg k); lia)) as [Rx Ry].
     pose proof (phi_nonneg k) as Pk.
     cbv zeta.
-    destruct (x.[k] =? ex)%uint63 eqn:Ea.
+    destruct ((fst x.[k]) =? ex)%uint63 eqn:Ea.
     + rewrite eqb_spec in Ea.
       eapply IH; [ | reflexivity | lia | exact Hd | ].
       * rewrite <- Hz. apply dec_step. exact Hk'.
-      * intros u Hu. rewrite Hk1, cZ_S by lia. rewrite own_notkept by (rewrite <- rd_get, Ea; reflexivity).
+      * intros u Hu. rewrite Hk1, cZ_S by lia.
+        rewrite own_notkept by exact (eq_trans (eq_sym (rd_first_get x k)) (f_equal to_Z Ea)).
         rewrite Hinv by exact Hu. lia.
-    + rewrite eqb_Z, Z.eqb_neq in Ea. rewrite rd_get in Ea.
-      assert (Hu0 : (φ (x.[k] - 1000)) = rd x (φ k) - 1000) by (rewrite <- rd_get in Rx |- *; sia).
+    + rewrite eqb_Z, Z.eqb_neq in Ea. rewrite rd_first_get in Ea.
+      assert (Hu0 : (φ ((fst x.[k]) - 1000)) = rd_first x (φ k) - 1000).
+      { transitivity (φ (fst x.[k]) - φ 1000).
+        - apply project_sub. exact (eq_ind_r (fun z => 1000 <= z) (proj1 Rx) (rd_first_get x k)).
+        - exact (f_equal (fun z => z - 1000) (rd_first_get x k)). }
       eapply IH; [ | reflexivity | lia | | ].
       * rewrite <- Hz. apply dec_step. exact Hk'.
       * rewrite len_set. exact Hd.
       * intros u Hu. rewrite Hk1, cZ_S by lia. rewrite own_kept by exact Ea.
         rewrite rd_set by (rewrite ?Hd, ?Hu0; lia || (rewrite wB_val; lia)).
-        rewrite Hu0. destruct (Z.eq_dec u (rd x (φ k) - 1000)) as [E|E].
-        -- subst u. replace (rd x (φ k) =? 1000 + (rd x (φ k) - 1000)) with true
+        rewrite Hu0. destruct (Z.eq_dec u (rd_first x (φ k) - 1000)) as [E|E].
+        -- subst u. replace (rd_first x (φ k) =? 1000 + (rd_first x (φ k) - 1000)) with true
              by (symmetry; apply Z.eqb_eq; lia).
-           assert (B := cZ_bounds (own_p x ex (rd x (φ k) - 1000)) (φ k) Pk).
+           assert (B := cZ_bounds (own_p x ex (rd_first x (φ k) - 1000)) (φ k) Pk).
            rewrite add_spec, rd_get, Hu0, Hinv by lia.
            change (φ 1) with 1. rewrite Z.mod_small; [lia|].
-           rewrite wB_val. pose proof (len_bound x). lia.
-        -- replace (rd x (φ k) =? 1000 + u) with false by (symmetry; apply Z.eqb_neq; lia).
+           rewrite wB_val. pose proof (project_length_bound x). lia.
+        -- replace (rd_first x (φ k) =? 1000 + u) with false by (symmetry; apply Z.eqb_neq; lia).
            rewrite Hinv by exact Hu. lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hk'.
     intros u Hu. rewrite Hinv by exact Hu. unfold dg. f_equal. lia.
 Qed.
 
-Lemma own_step : forall k u, 0 <= k -> rd x k <> (φ ex) ->
+Lemma own_step : forall k u, 0 <= k -> rd_first x k <> (φ ex) ->
   cZ (own_p x ex u) (k + 1) =
-  cZ (own_p x ex u) k + (if Z.eq_dec u (rd x k - 1000) then 1 else 0).
+  cZ (own_p x ex u) k + (if Z.eq_dec u (rd_first x k - 1000) then 1 else 0).
 Proof.
   intros k u Hk H. rewrite cZ_S by exact Hk. rewrite own_kept by exact H.
-  destruct (Z.eq_dec u (rd x k - 1000)) as [E|E].
-  - replace (rd x k =? 1000 + u) with true by (symmetry; apply Z.eqb_eq; lia). reflexivity.
-  - replace (rd x k =? 1000 + u) with false by (symmetry; apply Z.eqb_neq; lia). reflexivity.
+  destruct (Z.eq_dec u (rd_first x k - 1000)) as [E|E].
+  - replace (rd_first x k =? 1000 + u) with true by (symmetry; apply Z.eqb_eq; lia). reflexivity.
+  - replace (rd_first x k =? 1000 + u) with false by (symmetry; apply Z.eqb_neq; lia). reflexivity.
 Qed.
 
-Lemma own_step_nk : forall k u, 0 <= k -> rd x k = (φ ex) ->
+Lemma own_step_nk : forall k u, 0 <= k -> rd_first x k = (φ ex) ->
   cZ (own_p x ex u) (k + 1) = cZ (own_p x ex u) k.
 Proof.
   intros k u Hk H. rewrite cZ_S by exact Hk. rewrite own_notkept by exact H. lia.
@@ -785,7 +807,7 @@ Proof.
         rewrite SS_S by lia. apply Z.mod_small.
         pose proof (SS_bound ((φ u) + 1) ltac:(lia)). rewrite SS_S in H0 by lia.
         pose proof (dg_nonneg (φ u)). pose proof (SS_mono 0 (φ u) ltac:(lia)).
-        rewrite SS_0 in H2. pose proof (len_bound x). rewrite wB_val. lia.
+        rewrite SS_0 in H2. pose proof (project_length_bound x). rewrite wB_val. lia.
       * apply Hinv. lia.
   - rewrite <- Bool.not_true_iff_false, ltb_spec, phi_NV in Hu'.
     split; [exact Ho|]. intros u' Hu'1. apply Hinv. lia.
@@ -794,21 +816,21 @@ Qed.
 Definition FillOK (r : array int) : Prop :=
   (φ (PArray.length r)) = M /\
   (forall u p, 0 <= u < 1000 -> SS x ex u <= p < SS x ex (u + 1) ->
-     0 <= rd r p < 1000 /\ Gx x y ex u (rd r p)) /\
-  (forall j, 0 <= j < M -> rd x j <> (φ ex) ->
-     exists p, SS x ex (rd x j - 1000) <= p < SS x ex (rd x j - 1000 + 1) /\
-               rd r p = rd y j - 2000).
+     0 <= rd r p < 1000 /\ Gx x ex u (rd r p)) /\
+  (forall j, 0 <= j < M -> rd_first x j <> (φ ex) ->
+     exists p, SS x ex (rd_first x j - 1000) <= p < SS x ex (rd_first x j - 1000 + 1) /\
+               rd r p = rd_second x j - 2000).
 
 Lemma fill_loop_spec : forall z k pos tg H, gap (PArray.length x) k = z ->
   (φ k) <= M -> (φ (PArray.length pos)) = 1001 -> (φ (PArray.length tg)) = M ->
   (forall u, 0 <= u < 1000 -> rd pos u = SS x ex u + cZ (own_p x ex u) (φ k)) ->
   (forall u p, 0 <= u < 1000 -> SS x ex u <= p < SS x ex u + cZ (own_p x ex u) (φ k) ->
-     0 <= rd tg p < 1000 /\ Gx x y ex u (rd tg p)) ->
-  (forall j, 0 <= j < (φ k) -> rd x j <> (φ ex) ->
-     exists p, SS x ex (rd x j - 1000) <= p <
-               SS x ex (rd x j - 1000) + cZ (own_p x ex (rd x j - 1000)) (φ k)
-               /\ rd tg p = rd y j - 2000) ->
-  FillOK (fill_loop x y ex (PArray.length x) k pos tg H).
+     0 <= rd tg p < 1000 /\ Gx x ex u (rd tg p)) ->
+  (forall j, 0 <= j < (φ k) -> rd_first x j <> (φ ex) ->
+     exists p, SS x ex (rd_first x j - 1000) <= p <
+               SS x ex (rd_first x j - 1000) + cZ (own_p x ex (rd_first x j - 1000)) (φ k)
+               /\ rd tg p = rd_second x j - 2000) ->
+  FillOK (fill_loop x ex (PArray.length x) k pos tg H).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros k pos tg H Hz Hk Hpl Htl F1 F2 F3.
@@ -819,9 +841,10 @@ Proof.
     assert (Hk1 : (φ (k + 1)) = (φ k) + 1) by sia.
     pose proof (Hrange (φ k) ltac:(lia)) as [Rx Ry].
     cbv zeta.
-    destruct (x.[k] =? ex)%uint63 eqn:Ea.
+    destruct ((fst x.[k]) =? ex)%uint63 eqn:Ea.
     + rewrite eqb_spec in Ea.
-      assert (Ea' : rd x (φ k) = (φ ex)) by (rewrite <- rd_get, Ea; reflexivity).
+      assert (Ea' : rd_first x (φ k) = (φ ex))
+        by exact (eq_trans (eq_sym (rd_first_get x k)) (f_equal to_Z Ea)).
       eapply IH; [ | reflexivity | lia | exact Hpl | exact Htl | | | ].
       * rewrite <- Hz. apply dec_step. exact Hk'.
       * intros u Hu. rewrite Hk1, own_step_nk by (exact Pk || exact Ea'). apply F1, Hu.
@@ -830,26 +853,32 @@ Proof.
       * intros j Hj Hjx. rewrite Hk1, own_step_nk by (exact Pk || exact Ea').
         destruct (Z.eq_dec j (φ k)) as [E|E]; [subst; contradiction|].
         apply F3; [lia | exact Hjx].
-    + rewrite eqb_Z, Z.eqb_neq, rd_get in Ea.
-      set (u0 := rd x (φ k) - 1000).
-      assert (Hu0 : (φ (x.[k] - 1000)) = u0) by (unfold u0; rewrite <- rd_get in Rx |- *; sia).
+    + rewrite eqb_Z, Z.eqb_neq, rd_first_get in Ea.
+      set (u0 := rd_first x (φ k) - 1000).
+      assert (Hu0 : (φ ((fst x.[k]) - 1000)) = u0).
+      { unfold u0. transitivity (φ (fst x.[k]) - φ 1000).
+        - apply project_sub. exact (eq_ind_r (fun z => 1000 <= z) (proj1 Rx) (rd_first_get x k)).
+        - exact (f_equal (fun z => z - 1000) (rd_first_get x k)). }
       assert (Hu0r : 0 <= u0 < 1000) by (unfold u0; lia).
-      assert (Hp0 : (φ (pos.[x.[k] - 1000])) = SS x ex u0 + cZ (own_p x ex u0) (φ k))
+      assert (Hp0 : (φ (pos.[(fst x.[k]) - 1000])) = SS x ex u0 + cZ (own_p x ex u0) (φ k))
         by (rewrite rd_get, Hu0; apply F1; exact Hu0r).
       set (c0 := cZ (own_p x ex u0) (φ k)) in *.
       assert (Hc0n : 0 <= c0) by (unfold c0; apply cZ_bounds; exact Pk).
       assert (Hc0 : c0 + 1 <= dg x ex u0).
       { pose proof (own_step (φ k) u0 Pk Ea) as E.
-        destruct (Z.eq_dec u0 (rd x (φ k) - 1000)) as [_|F]; [|exfalso; apply F; reflexivity].
+        destruct (Z.eq_dec u0 (rd_first x (φ k) - 1000)) as [_|F]; [|exfalso; apply F; reflexivity].
         fold c0 in E. rewrite <- E. apply own_le_dg. lia. }
       assert (HS1 : SS x ex (u0 + 1) = SS x ex u0 + dg x ex u0) by (apply SS_S; lia).
       assert (HSb : SS x ex (u0 + 1) <= M) by (apply SS_bound; lia).
-      assert (Hy : (φ (y.[k] - 2000)) = rd y (φ k) - 2000)
-        by (rewrite <- rd_get in Ry |- *; sia).
+      assert (Hy : (φ ((snd x.[k]) - 2000)) = rd_second x (φ k) - 2000).
+      { transitivity (φ (snd x.[k]) - φ 2000).
+        - apply project_sub. exact (eq_ind_r (fun z => 2000 <= z) (proj1 Ry) (rd_second_get x k)).
+        - exact (f_equal (fun z => z - 2000) (rd_second_get x k)). }
       set (p0 := SS x ex u0 + c0) in *.
       assert (Hp0b : 0 <= p0 < M).
-      { unfold p0. pose proof (SS_mono 0 u0 ltac:(lia)). rewrite SS_0 in H0.
-        pose proof (cZ_bounds (own_p x ex u0) (φ k) Pk). fold c0 in H1. lia. }
+      { pose proof (SS_mono 0 u0 ltac:(clear - Hu0r; lia)) as Hstart.
+        rewrite SS_0 in Hstart.
+        unfold p0. clear - Hstart Hc0n Hc0 HS1 HSb. lia. }
       (* the range of u, extended by one step *)
       assert (Ext : forall u, 0 <= u < 1000 ->
                 cZ (own_p x ex u) ((φ k) + 1) = cZ (own_p x ex u) (φ k) + (if Z.eq_dec u u0 then 1 else 0)).
@@ -857,52 +886,61 @@ Proof.
       assert (Rng : forall u p, 0 <= u < 1000 ->
                 SS x ex u <= p < SS x ex u + cZ (own_p x ex u) ((φ k) + 1) ->
                 SS x ex u <= p < SS x ex (u + 1)).
-      { intros u p Hu Hp. rewrite SS_S by lia.
-        pose proof (own_le_dg ((φ k) + 1) u ltac:(lia)). lia. }
+      { intros u p Hu Hp. rewrite SS_S by (clear - Hu; lia).
+        pose proof (own_le_dg ((φ k) + 1) u ltac:(clear - Pk Hk''; lia)) as Hdegree.
+        clear - Hp Hdegree. lia. }
       assert (Rng0 : SS x ex u0 <= p0 < SS x ex (u0 + 1))
-        by (unfold p0; lia).
-      eapply IH; [ | reflexivity | lia | | | | | ].
+        by (unfold p0; clear - Hc0n Hc0 HS1; lia).
+      assert (HMbound : M <= 4194303) by apply project_length_bound.
+      eapply IH; [ | reflexivity | clear - Hk1 Hk''; lia | | | | | ].
       * rewrite <- Hz. apply dec_step. exact Hk'.
       * rewrite len_set. exact Hpl.
       * rewrite len_set. exact Htl.
       * intros u Hu. rewrite Hk1, Ext by exact Hu.
-        rewrite rd_set by (rewrite ?Hpl, ?Hu0; rewrite ?wB_val; lia).
+        rewrite rd_set by (rewrite ?Hpl, ?Hu0; rewrite ?wB_val; clear - Hu Hu0r; lia).
         rewrite Hu0. destruct (Z.eq_dec u u0) as [E|E].
         -- subst u. rewrite add_spec, Hp0. change (φ 1) with 1.
-           rewrite Z.mod_small; [lia|]. rewrite wB_val. pose proof (len_bound x). lia.
-        -- rewrite F1 by exact Hu. lia.
+           rewrite Z.mod_small; [unfold p0; clear; lia|].
+           rewrite wB_val. clear - Hp0b HMbound. unfold p0 in Hp0b. lia.
+        -- rewrite F1 by exact Hu. now rewrite Z.add_0_r.
       * intros u p Hu Hp. rewrite Hk1 in Hp.
         pose proof (Rng u p Hu Hp) as Hr.
-        pose proof (SS_nonneg u ltac:(lia)). pose proof (SS_bound (u + 1) ltac:(lia)).
-        rewrite rd_set by (rewrite ?Htl, ?Hp0; rewrite ?wB_val; pose proof (len_bound x); lia).
+        pose proof (SS_nonneg u (proj1 Hu)) as HSu.
+        pose proof (SS_bound (u + 1) ltac:(clear - Hu; lia)) as HSu1.
+        rewrite rd_set by (rewrite ?Htl, ?Hp0; rewrite ?wB_val;
+          clear - Hr HSu HSu1 Hp0b HMbound; fold p0; lia).
         rewrite Hp0. fold p0. destruct (Z.eq_dec p p0) as [E|E].
         -- subst p. destruct (Z.eq_dec u u0) as [Eu|Eu];
              [| exfalso; exact (SS_disj u u0 p0 Hu Hu0r Eu Hr Rng0)].
-           subst u. rewrite Hy. split; [lia|].
-           exists (φ k). repeat split; try lia; exact Ea.
+           subst u. rewrite Hy. split; [clear - Ry; lia|].
+           exists (φ k). repeat split; try (clear - Pk Hk''; lia); try reflexivity; exact Ea.
         -- apply F2; [exact Hu|]. rewrite Ext in Hp by exact Hu.
-           destruct (Z.eq_dec u u0); [subst u; unfold p0 in E; lia | lia].
+           destruct (Z.eq_dec u u0); [subst u; unfold p0 in E; clear - E Hp; lia | clear - Hp; lia].
       * intros j Hj Hjx. rewrite Hk1 in Hj |- *.
         destruct (Z.eq_dec j (φ k)) as [E|E].
         -- subst j. fold u0. exists p0. split.
            ++ rewrite Ext by exact Hu0r. destruct (Z.eq_dec u0 u0) as [_|F]; [|congruence].
-              unfold p0. lia.
-           ++ rewrite rd_set by (rewrite ?Htl, ?Hp0; rewrite ?wB_val; pose proof (len_bound x); lia).
+              unfold p0. clear - Hc0n. lia.
+           ++ rewrite rd_set by (rewrite ?Htl, ?Hp0; rewrite ?wB_val; clear - Hp0b HMbound; fold p0; lia).
               rewrite Hp0. fold p0. destruct (Z.eq_dec p0 p0) as [_|F]; [|congruence].
               exact Hy.
-        -- destruct (F3 j ltac:(lia) Hjx) as (p & Hp & Hv).
-           pose proof (Hrange j ltac:(lia)) as [Rxj _].
-           exists p. rewrite Ext by lia.
-           assert (Hp' : SS x ex (rd x j - 1000) <= p < SS x ex (rd x j - 1000 + 1)).
-           { rewrite SS_S by lia. pose proof (own_le_dg (φ k) (rd x j - 1000) ltac:(lia)). lia. }
+        -- assert (Hjlt : 0 <= j < φ k) by (clear - Hj E; lia).
+           destruct (F3 j Hjlt Hjx) as (p & Hp & Hv).
+           pose proof (Hrange j ltac:(clear - Hjlt Hk''; lia)) as [Rxj _].
+           exists p. rewrite Ext by (clear - Rxj; lia).
+           assert (Hp' : SS x ex (rd_first x j - 1000) <= p < SS x ex (rd_first x j - 1000 + 1)).
+           { rewrite SS_S by (clear - Rxj; lia).
+             pose proof (own_le_dg (φ k) (rd_first x j - 1000) ltac:(clear - Pk Hk; lia)) as HD.
+             clear - Hp HD. lia. }
            assert (Hne : p <> p0).
-           { intro Ep. subst p. destruct (Z.eq_dec (rd x j - 1000) u0) as [Eu|Eu].
-             - rewrite Eu in Hp. unfold p0 in Hp. lia.
-             - exact (SS_disj (rd x j - 1000) u0 p0 ltac:(lia) Hu0r Eu Hp' Rng0). }
-           split; [destruct (Z.eq_dec (rd x j - 1000) u0); lia|].
-           pose proof (SS_nonneg (rd x j - 1000) ltac:(lia)).
-           pose proof (SS_bound (rd x j - 1000 + 1) ltac:(lia)).
-           rewrite rd_set by (rewrite ?Htl, ?Hp0; rewrite ?wB_val; pose proof (len_bound x); lia).
+           { intro Ep. subst p. destruct (Z.eq_dec (rd_first x j - 1000) u0) as [Eu|Eu].
+             - rewrite Eu in Hp. unfold p0 in Hp. clear - Hp. lia.
+             - exact (SS_disj (rd_first x j - 1000) u0 p0 ltac:(clear - Rxj; lia) Hu0r Eu Hp' Rng0). }
+           split; [destruct (Z.eq_dec (rd_first x j - 1000) u0); clear - Hp; lia|].
+           pose proof (SS_nonneg (rd_first x j - 1000) ltac:(clear - Rxj; lia)) as HSj.
+           pose proof (SS_bound (rd_first x j - 1000 + 1) ltac:(clear - Rxj; lia)) as HSj1.
+           rewrite rd_set by (rewrite ?Htl, ?Hp0; rewrite ?wB_val;
+             clear - Hp0b HMbound Hp' HSj HSj1; fold p0; lia).
            rewrite Hp0. fold p0. destruct (Z.eq_dec p p0) as [F|_]; [congruence|]. exact Hv.
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hk'.
     assert (Ek : (φ k) = M) by lia.
@@ -1620,18 +1658,17 @@ Proof.
     split; [exact Hl|]. intros j Hj. apply Hinv. lia.
 Qed.
 
-Lemma engine_spec : forall x y ex, PArray.length y = PArray.length x ->
-  (forall j, 0 <= j < (φ (PArray.length x)) -> 1000 <= rd x j <= 1999 /\ 2000 <= rd y j <= 2999) ->
-  (φ (PArray.length (engine x y ex))) = 2000 /\
-  (forall u v, Gx x y ex u v ->
-     In (1000 + u) (ml (mkb (engine x y ex)) 2000) \/ In (2000 + v) (ml (mkb (engine x y ex)) 2000)) /\
-  (forall c, NoDup c -> (forall u v, Gx x y ex u v -> In (1000 + u) c \/ In (2000 + v) c) ->
-     (List.length (ml (mkb (engine x y ex)) 2000) <= List.length c)%nat).
+Lemma engine_spec : forall x ex, (forall j, 0 <= j < (φ (PArray.length x)) -> 1000 <= rd_first x j <= 1999 /\ 2000 <= rd_second x j <= 2999) ->
+  (φ (PArray.length (engine x ex))) = 2000 /\
+  (forall u v, Gx x ex u v ->
+     In (1000 + u) (ml (mkb (engine x ex)) 2000) \/ In (2000 + v) (ml (mkb (engine x ex)) 2000)) /\
+  (forall c, NoDup c -> (forall u v, Gx x ex u v -> In (1000 + u) c \/ In (2000 + v) c) ->
+     (List.length (ml (mkb (engine x ex)) 2000) <= List.length c)%nat).
 Proof.
-  intros x y ex Hlen Hrange.
-  pose proof (len_bound x) as Bx.
+  intros x ex Hrange.
+  pose proof (project_length_bound x) as Bx.
   unfold engine. cbv zeta.
-  pose proof (deg_loop_spec x y ex Hlen Hrange _ 0%uint63 (PArray.make NV 0%uint63)
+  pose proof (deg_loop_spec x ex Hrange _ 0%uint63 (PArray.make NV 0%uint63)
     (Zwf_well_founded 0 (gap (PArray.length x) 0%uint63)) eq_refl
     ltac:(change ((φ 0)%uint63) with 0; pose proof (phi_nonneg (PArray.length x)); lia)
     ltac:(rewrite len_make by (rewrite phi_NV; lia); reflexivity)
@@ -1641,38 +1678,38 @@ Proof.
   assert (Ho0 : forall u', 0 <= u' <= (φ 0)%uint63 -> rd (PArray.make NP 0%uint63) u' = SS x ex u').
   { intros u' Hu'. change ((φ 0)%uint63) with 0 in Hu'. replace u' with 0 by lia.
     rewrite rd_make, SS_0. reflexivity. }
-  destruct (off_loop_spec x y ex Hlen d Hd _ 0%uint63 (PArray.make NP 0%uint63)
+  destruct (off_loop_spec x ex d Hd _ 0%uint63 (PArray.make NP 0%uint63)
     (Zwf_well_founded 0 (gap NV 0%uint63)) eq_refl ltac:(change ((φ 0)%uint63) with 0; lia)
     ltac:(rewrite len_make by (rewrite phi_NP; lia); reflexivity) Ho0) as [Hlo Hoff].
   set (off := off_loop d 0%uint63 (PArray.make NP 0%uint63) (Zwf_well_founded 0 (gap NV 0%uint63))) in *.
-  pose proof (fill_loop_spec x y ex Hlen Hrange _ 0%uint63 off (PArray.make (PArray.length x) 0%uint63)
+  pose proof (fill_loop_spec x ex Hrange _ 0%uint63 off (PArray.make (PArray.length x) 0%uint63)
     (Zwf_well_founded 0 (gap (PArray.length x) 0%uint63)) eq_refl
     ltac:(change ((φ 0)%uint63) with 0; pose proof (phi_nonneg (PArray.length x)); lia)
     Hlo ltac:(rewrite len_make by lia; reflexivity)
     ltac:(intros u Hu; rewrite Hoff by lia; change ((φ 0)%uint63) with 0; rewrite cZ_0; lia)
     ltac:(intros u p Hu Hp; change ((φ 0)%uint63) with 0 in Hp; rewrite cZ_0 in Hp; lia)
     ltac:(intros j Hj; change ((φ 0)%uint63) with 0 in Hj; lia)) as HF.
-  set (tg := fill_loop x y ex (PArray.length x) 0%uint63 off (PArray.make (PArray.length x) 0%uint63)
+  set (tg := fill_loop x ex (PArray.length x) 0%uint63 off (PArray.make (PArray.length x) 0%uint63)
                (Zwf_well_founded 0 (gap (PArray.length x) 0%uint63))) in *.
   destruct HF as (Htl & FS & FC).
   assert (C1 : forall u, 0 <= u < 1000 ->
      0 <= rd off u <= rd off (u + 1) /\ rd off (u + 1) <= (φ (PArray.length tg))).
   { intros u Hu. rewrite !Hoff by lia. rewrite Htl.
-    pose proof (SS_nonneg x y ex Hlen u ltac:(lia)). pose proof (SS_S x ex u ltac:(lia)).
-    pose proof (dg_nonneg x y ex Hlen u). pose proof (SS_bound x y ex Hlen (u + 1) ltac:(lia)).
+    pose proof (SS_nonneg x ex u ltac:(lia)). pose proof (SS_S x ex u ltac:(lia)).
+    pose proof (dg_nonneg x ex u). pose proof (SS_bound x ex (u + 1) ltac:(lia)).
     lia. }
   assert (C2 : forall u p, 0 <= u < 1000 -> rd off u <= p < rd off (u + 1) ->
-     0 <= rd tg p < 1000 /\ Gx x y ex u (rd tg p)).
+     0 <= rd tg p < 1000 /\ Gx x ex u (rd tg p)).
   { intros u p Hu Hp. rewrite !Hoff in Hp by lia. apply FS; auto. }
-  assert (C3 : forall u v, Gx x y ex u v ->
+  assert (C3 : forall u v, Gx x ex u v ->
      0 <= u < 1000 /\ 0 <= v < 1000 /\ exists p, rd off u <= p < rd off (u + 1) /\ rd tg p = v).
   { intros u v HG. pose proof HG as (j & Hj & Hk & Hxu & Hyv).
     destruct (Hrange j Hj) as [Rx Ry].
     split; [lia|]. split; [lia|].
     destruct (FC j Hj Hk) as (p & Hp & Hv).
-    exists p. rewrite !Hoff by lia. replace (rd x j - 1000) with u in Hp by lia.
+    exists p. rewrite !Hoff by lia. replace (rd_first x j - 1000) with u in Hp by lia.
     split; [exact Hp | lia]. }
-  assert (HM0 : Mat (Gx x y ex) (PArray.make NV NV) (PArray.make NV NV)).
+  assert (HM0 : Mat (Gx x ex) (PArray.make NV NV) (PArray.make NV NV)).
   { split; [rewrite len_make by (rewrite phi_NV; lia); reflexivity|].
     split; [rewrite len_make by (rewrite phi_NV; lia); reflexivity|].
     split.
@@ -1680,7 +1717,7 @@ Proof.
     - intros w _ F. rewrite rd_make, phi_NV in F. lia. }
   assert (HS0 : sizeL (PArray.make NV NV) = (φ 0)%uint63).
   { unfold sizeL. apply cZ_false; [lia|]. intros y0 _. unfold matb. rewrite rd_make, phi_NV. reflexivity. }
-  pose proof (phases_spec (Gx x y ex) off tg C1 C2 C3 _ 0%uint63 (PArray.make NV NV) (PArray.make NV NV)
+  pose proof (phases_spec (Gx x ex) off tg C1 C2 C3 _ 0%uint63 (PArray.make NV NV) (PArray.make NV NV)
     (Zwf_well_founded 0 (gap NP 0%uint63)) eq_refl HM0 HS0) as Hph.
   revert Hph.
   destruct (phases off tg 0%uint63 (PArray.make NV NV) (PArray.make NV NV)
@@ -1693,7 +1730,7 @@ Proof.
     ltac:(intros j Hj; change ((φ 0)%uint63) with 0 in Hj; lia)
     ltac:(intros j _; apply rd_make)) as [Hlm Hm].
   split; [exact Hlm|].
-  apply (konig (Gx x y ex) off tg C3 mL mR qp pr HM HFl).
+  apply (konig (Gx x ex) off tg C3 mL mR qp pr HM HFl).
   intros i Hi. unfold mkb. rewrite Bool.negb_true_iff, Z.eqb_neq. apply Hm. exact Hi.
 Qed.
 
@@ -1859,21 +1896,34 @@ Proof.
   intro F. apply in_remove in F. tauto.
 Qed.
 
-Lemma repr_in : forall (x : array@{Set} uint) (l : list N), repr x l ->
-  (φ (PArray.length@{Set} x)) = Z.of_nat (List.length l) /\
-  forall k, (k < List.length l)%nat -> rd x (Z.of_nat k) = Z.of_N (nth k l 0%N).
+Lemma project_field (x : project_array) (rows : list (N * N))
+    (f : uint * uint -> uint) (g : N * N -> N) :
+  repr x rows -> (forall c r, repr c r -> repr (f c) (g r)) ->
+  forall k, (k < List.length (map g rows))%nat ->
+    φ (f x.[of_Z (Z.of_nat k)]) = Z.of_N (nth k (map g rows) 0%N).
 Proof.
-  intros x l [Hl Hc]. split; [exact (eq_sym Hl)|].
-  intros k Hk. destruct (Hc k Hk) as (m & Hm & Hr).
-  rewrite (nth_error_nth l k 0%N Hm). rewrite <- Hr.
-  unfold rd. rewrite Z2N.id; [reflexivity|]. apply phi_nonneg.
+  intros [_ H] F k K. rewrite length_map in K.
+  destruct (H _ K) as (r & E & R).
+  pose proof (F _ _ R) as V. unfold repr, repr_uint in V.
+  pose proof (eq_trans (nth_error_map g k rows) (f_equal (option_map g) E)) as G.
+  rewrite (nth_error_nth _ _ 0%N G), <- V. symmetry. apply Z2N.id, phi_nonneg.
 Qed.
 
 Section Final.
-Variables (st lo : list N) (x y : array uint).
-Hypothesis Hv : valid_input st lo.
-Hypothesis Hx : repr x st.
-Hypothesis Hy : repr y lo.
+Variables (rows : list (N * N)) (x : project_array).
+Let st := map fst rows.
+Let lo := map snd rows.
+Hypothesis Hv : valid_input rows.
+Hypothesis Hx : repr x rows.
+
+Lemma project_length : φ (PArray.length x) = Z.of_nat (List.length st).
+Proof. unfold st; rewrite length_map; symmetry; exact (proj1 Hx). Qed.
+
+Lemma stock_get k : (k < List.length st)%nat -> rd_first x (Z.of_nat k) = Z.of_N (nth k st 0%N).
+Proof. exact (project_field x rows fst fst Hx (fun _ _ H => proj1 H) k). Qed.
+
+Lemma london_get k : (k < List.length lo)%nat -> rd_second x (Z.of_nat k) = Z.of_N (nth k lo 0%N).
+Proof. exact (project_field x rows snd snd Hx (fun _ _ H => proj2 H) k). Qed.
 
 (* The covering condition on the teams not owned by ex. *)
 Definition covers (ex : Z) (c : list N) : Prop :=
@@ -1881,41 +1931,39 @@ Definition covers (ex : Z) (c : list N) : Prop :=
     In (nth k st 0%N) c \/ In (nth k lo 0%N) c.
 
 Lemma lens : List.length lo = List.length st.
-Proof. destruct Hv as [_ Hp _ _ _]. unfold len in Hp. lia. Qed.
+Proof. unfold lo, st. now rewrite !length_map. Qed.
 
-Lemma st_range : forall k, (k < List.length st)%nat -> (1000 <= nth k st 0%N <= 1999)%N.
+Lemma project_ranges : forall k, (k < List.length st)%nat ->
+  (1000 <= nth k st 0%N <= 1999)%N /\ (2000 <= nth k lo 0%N <= 2999)%N.
 Proof.
-  intros k Hk. destruct Hv as [_ _ Hs _ _]. rewrite Forall_forall in Hs.
-  apply Hs. apply nth_In. exact Hk.
+  intros k Hk. destruct Hv as [_ R _]. rewrite Forall_forall in R.
+  unfold st in Hk. rewrite length_map in Hk.
+  specialize (R _ (nth_In rows (0%N, 0%N) Hk)).
+  unfold st, lo. rewrite (map_nth fst rows (0%N, 0%N)), (map_nth snd rows (0%N, 0%N)).
+  destruct (nth k rows (0%N, 0%N)). exact R.
 Qed.
 
-Lemma lo_range : forall k, (k < List.length st)%nat -> (2000 <= nth k lo 0%N <= 2999)%N.
-Proof.
-  intros k Hk. destruct Hv as [_ _ _ Hs _]. rewrite Forall_forall in Hs.
-  apply Hs. apply nth_In. rewrite lens. exact Hk.
-Qed.
+Lemma st_range k (Hk : (k < List.length st)%nat) : (1000 <= nth k st 0%N <= 1999)%N.
+Proof. exact (proj1 (project_ranges k Hk)). Qed.
 
-Lemma Hlen_xy : PArray.length y = PArray.length x.
-Proof.
-  destruct (repr_in x st Hx) as [Lx _]. destruct (repr_in y lo Hy) as [Ly _].
-  apply to_Z_inj. rewrite Lx, Ly, lens. reflexivity.
-Qed.
+Lemma lo_range k (Hk : (k < List.length st)%nat) : (2000 <= nth k lo 0%N <= 2999)%N.
+Proof. exact (proj2 (project_ranges k Hk)). Qed.
 
 Lemma Hrange_xy : forall j, 0 <= j < (φ (PArray.length x)) ->
-  1000 <= rd x j <= 1999 /\ 2000 <= rd y j <= 2999.
+  1000 <= rd_first x j <= 1999 /\ 2000 <= rd_second x j <= 2999.
 Proof.
-  intros j Hj. destruct (repr_in x st Hx) as [Lx Rx]. destruct (repr_in y lo Hy) as [Ly Ry].
+  intros j Hj. pose proof project_length as Lx. pose proof stock_get as Rx. pose proof london_get as Ry.
   rewrite Lx in Hj. replace j with (Z.of_nat (Z.to_nat j)) by lia.
   rewrite Rx, Ry by (rewrite ?lens; lia).
   pose proof (st_range (Z.to_nat j) ltac:(lia)). pose proof (lo_range (Z.to_nat j) ltac:(lia)).
   lia.
 Qed.
 
-Lemma Gx_team : forall (ex : int) u v, Gx x y ex u v <->
+Lemma Gx_team : forall (ex : int) u v, Gx x ex u v <->
   exists k, (k < List.length st)%nat /\ Z.of_N (nth k st 0%N) <> (φ ex) /\
             Z.of_N (nth k st 0%N) = 1000 + u /\ Z.of_N (nth k lo 0%N) = 2000 + v.
 Proof.
-  intros ex u v. destruct (repr_in x st Hx) as [Lx Rx]. destruct (repr_in y lo Hy) as [Ly Ry].
+  intros ex u v. pose proof project_length as Lx. pose proof stock_get as Rx. pose proof london_get as Ry.
   split.
   - intros (j & Hj0 & Hk & Hu & Hw).
     assert (Hj : 0 <= j < Z.of_nat (List.length st)) by (rewrite <- Lx; exact Hj0).
@@ -1925,21 +1973,21 @@ Proof.
     split; [lia|]. auto.
   - intros (k & Hk & Hne & Hu & Hw). exists (Z.of_nat k).
     rewrite Rx by exact Hk. rewrite Ry by (rewrite lens; exact Hk).
-    split; [assert (0 <= Z.of_nat k < (φ (PArray.length@{Set} x))) by (rewrite Lx; lia); assumption|]. auto.
+    split; [assert (0 <= Z.of_nat k < (φ (PArray.length x))) by (rewrite Lx; lia); assumption|]. auto.
 Qed.
 
 Lemma engine_N : forall ex : int,
-  covers (φ ex) (outN (engine x y ex)) /\
+  covers (φ ex) (outN (engine x ex)) /\
   (forall c', NoDup c' -> covers (φ ex) c' ->
-     (List.length (outN (engine x y ex)) <= List.length c')%nat) /\
-  (φ (PArray.length (engine x y ex))) = 2000.
+     (List.length (outN (engine x ex)) <= List.length c')%nat) /\
+  (φ (PArray.length (engine x ex))) = 2000.
 Proof.
   intros ex.
-  destruct (engine_spec x y ex Hlen_xy Hrange_xy) as (Hl & Hcov & Hmin).
+  destruct (engine_spec x ex Hrange_xy) as (Hl & Hcov & Hmin).
   split; [|split; [|exact Hl]].
   - intros k Hk Hne.
     pose proof (st_range k Hk). pose proof (lo_range k Hk).
-    assert (HG : Gx x y ex (Z.of_N (nth k st 0%N) - 1000) (Z.of_N (nth k lo 0%N) - 2000)).
+    assert (HG : Gx x ex (Z.of_N (nth k st 0%N) - 1000) (Z.of_N (nth k lo 0%N) - 2000)).
     { apply Gx_team. exists k. split; [exact Hk|]. split; [exact Hne|]. split; lia. }
     destruct (Hcov _ _ HG) as [I|I]; [left|right]; apply outN_In;
       [replace (Z.of_N (nth k st 0%N)) with (1000 + (Z.of_N (nth k st 0%N) - 1000)) by lia
@@ -1954,9 +2002,23 @@ Proof.
         [rewrite <- Hu | rewrite <- Hw]; apply in_map; exact I.
 Qed.
 
-Lemma invitation_covers : forall c, invitation st lo c <-> NoDup c /\ covers 0 c.
+Lemma invitation_fields c :
+  Forall (fun '(a, b) => In a c \/ In b c) rows <->
+  forall k, (k < List.length st)%nat -> In (nth k st 0%N) c \/ In (nth k lo 0%N) c.
 Proof.
-  intros c. unfold invitation, teams. rewrite Forall_combine_iff by (symmetry; exact lens).
+  unfold st, lo. rewrite length_map, Forall_forall. split.
+  - intros H k Hk. specialize (H _ (nth_In rows (0%N, 0%N) Hk)).
+    rewrite (map_nth fst rows (0%N, 0%N)), (map_nth snd rows (0%N, 0%N)).
+    destruct (nth k rows (0%N, 0%N)). exact H.
+  - intros H team Hin. apply In_nth with (d := (0%N, 0%N)) in Hin as (k & Hk & <-).
+    specialize (H k Hk).
+    rewrite (map_nth fst rows (0%N, 0%N)), (map_nth snd rows (0%N, 0%N)) in H.
+    destruct (nth k rows (0%N, 0%N)). exact H.
+Qed.
+
+Lemma invitation_covers : forall c, invitation rows c <-> NoDup c /\ covers 0 c.
+Proof.
+  intros c. unfold invitation. rewrite invitation_fields.
   split.
   - intros [Hn Hc]. split; [exact Hn|]. intros k Hk _. exact (Hc k Hk).
   - intros [Hn Hc]. split; [exact Hn|]. intros k Hk. apply Hc; [exact Hk|].
@@ -1967,17 +2029,17 @@ Lemma len_le : forall (a b : list N), (List.length a <= List.length b)%nat -> (l
 Proof. intros a b H. unfold len. lia. Qed.
 
 Lemma main_correct :
-  exists c : list N, repr (bilateral_impl x y) c /\ bilateral_spec st lo c.
+  exists c : list N, repr (bilateral_impl x) c /\ bilateral_spec rows c.
 Proof.
   destruct (engine_N 1009%uint63) as (Cov1 & Min1 & L1).
   destruct (engine_N 0%uint63) as (Cov0 & Min0 & L0).
   change ((φ 1009)%uint63) with 1009 in Cov1, Min1.
   change ((φ 0)%uint63) with 0 in Cov0, Min0.
-  set (mk1 := engine x y 1009%uint63) in *.
-  set (mk0 := engine x y 0%uint63) in *.
-  assert (Inv0 : invitation st lo (outN mk0))
+  set (mk1 := engine x 1009%uint63) in *.
+  set (mk0 := engine x 0%uint63) in *.
+  assert (Inv0 : invitation rows (outN mk0))
     by (apply invitation_covers; split; [apply outN_NoDup | exact Cov0]).
-  assert (Small0 : forall c', invitation st lo c' -> (len (outN mk0) <= len c')%N).
+  assert (Small0 : forall c', invitation rows c' -> (len (outN mk0) <= len c')%N).
   { intros c' Hc'. apply invitation_covers in Hc'. destruct Hc' as [Hn Hc].
     apply len_le. apply Min0; assumption. }
   pose proof (count_marks_spec mk1) as K1. pose proof (count_marks_spec mk0) as K0.
@@ -2006,7 +2068,7 @@ Proof.
       rewrite !cZ_ml in U. apply Nat2Z.inj_le. rewrite Nat2Z.inj_add. apply U.
       intros i Hi Hne. unfold mkb. rewrite Rmk by lia. destruct (Z.eq_dec i 9); [contradiction|reflexivity]. }
     exists (outN mk). split; [apply build_spec|].
-    assert (InvM : invitation st lo (outN mk)).
+    assert (InvM : invitation rows (outN mk)).
     { apply invitation_covers. split; [apply outN_NoDup|].
       intros k Hk _. destruct (N.eq_dec (nth k st 0%N) 1009) as [E|E].
       - left. rewrite E. exact Fr.
@@ -2017,13 +2079,13 @@ Proof.
     split; [split; [exact Inv0 | exact Small0]|].
     intros (cs & (Ics & Scs) & Fcs). exfalso.
     rewrite <- Bool.not_true_iff_false, leb_spec, phi_add1 in Eb by lia. rewrite K1, K0 in Eb.
-    destruct Ics as [Ncs Ccs]. unfold teams in Ccs.
-    rewrite Forall_combine_iff in Ccs by (symmetry; exact lens).
+    destruct Ics as [Ncs Ccs].
+    pose proof (proj1 (invitation_fields cs) Ccs) as Covered.
     set (r := remove N.eq_dec friend cs).
     assert (Hr : (List.length (outN mk1) <= List.length r)%nat).
     { apply Min1; [apply NoDup_remove_N; exact Ncs|].
       intros k Hk Hne. pose proof (lo_range k Hk).
-      destruct (Ccs k Hk) as [I|I]; [left|right]; apply in_in_remove; auto; unfold friend; lia. }
+      destruct (Covered k Hk) as [I|I]; [left|right]; apply in_in_remove; auto; unfold friend; lia. }
     pose proof (remove_length_lt N.eq_dec cs friend Fcs) as Hlt. fold r in Hlt.
     pose proof (Scs (outN mk0) Inv0) as H0. unfold len in H0. lia.
 Qed.
@@ -2034,10 +2096,9 @@ End Final.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition bilateral : array uint -> array uint -> array uint := bilateral_impl.
+Definition bilateral : project_array -> array uint := bilateral_impl.
 
-Definition bilateral_correct :
-  forall (st lo : list N) (x y : array uint),
-  valid_input st lo -> repr x st -> repr y lo ->
-  exists c : list N, repr (bilateral x y) c /\ bilateral_spec st lo c
+Definition bilateral_correct : forall rows x,
+  valid_input rows -> repr x rows ->
+  exists c : list N, repr (bilateral x) c /\ bilateral_spec rows c
   := main_correct.

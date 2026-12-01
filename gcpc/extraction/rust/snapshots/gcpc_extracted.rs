@@ -29,6 +29,8 @@ impl Clone for tree {
 
 pub type uint = Int63;
 
+pub type event_array = Array<(Int63, Int63)>;
+
 // Rocq: Gcpc.gcpc_implem.K0
 pub fn K0() -> Int63 {
   int63!(2305825417027649536)
@@ -246,6 +248,20 @@ pub fn init_loop(n1: Int63, k: Int63, keys: Array<Int63>, T: Rc<tree>, _H: ()) -
   }
 }
 
+// Rocq: Corelib.Init.Datatypes.fst
+pub fn fst<A: Clone + 'static, B: 'static>(p: (A, B)) -> A {
+  let p_0_clone = Clone::clone(&p.0);
+  std::mem::drop(p);
+  p_0_clone
+}
+
+// Rocq: Corelib.Init.Datatypes.snd
+pub fn snd<A: 'static, B: Clone + 'static>(p: (A, B)) -> B {
+  let p_1_clone = Clone::clone(&p.1);
+  std::mem::drop(p);
+  p_1_clone
+}
+
 // Rocq: Gcpc.gcpc_implem.remove_min
 // Variant: uncurried
 pub fn remove_min_1(l: Rc<tree>, k: Int63, r: Rc<tree>) -> (Int63, Rc<tree>) {
@@ -366,31 +382,31 @@ pub fn count_lt(q: Int63, t: &Rc<tree>) -> Int63 {
 
 // Rocq: Gcpc.gcpc_implem.ev_loop
 // Variant: uncurried
-pub fn ev_loop_1(xt: Array<Int63>, xp: Array<Int63>, m: Int63, j: Int63, keys: Array<Int63>, T: Rc<tree>, out: Array<Int63>) -> Array<Int63> {
-  ev_loop(xt, xp, m, j, keys, T, out, ())
+pub fn ev_loop_1(xt: Array<(Int63, Int63)>, m: Int63, j: Int63, keys: Array<Int63>, T: Rc<tree>, out: Array<Int63>) -> Array<Int63> {
+  ev_loop(xt, m, j, keys, T, out, ())
 }
 
 // Rocq: Gcpc.gcpc_implem.ev_loop (local: ev_loop)
 // Variant: uncurried, lifted
-pub fn ev_loop(xt: Array<Int63>, xp: Array<Int63>, m: Int63, j: Int63, keys: Array<Int63>, T: Rc<tree>, out: Array<Int63>, _H: ()) -> Array<Int63> {
+pub fn ev_loop(xt: Array<(Int63, Int63)>, m: Int63, j: Int63, keys: Array<Int63>, T: Rc<tree>, out: Array<Int63>, _H: ()) -> Array<Int63> {
   let tmp = j < m;
   match bdec(tmp) {
     sumbool::left => {
-      let a_1 = xt.get_cloned(j);
+      let xt_ref = &xt;
+      let event = xt_ref.get_cloned(j);
+      let event_clone = Clone::clone(&event);
+      let a_1 = fst::<Int63, Int63>(event_clone);
       let old = keys.get_cloned(a_1);
-      let tmp_1 = old - __rocq_global_317;
-      let tmp_2 = xp.get_cloned(j);
-      let new = tmp_1 + tmp_2 * __rocq_global_334;
+      let new = old - __rocq_global_320 + snd::<Int63, Int63>(event) * __rocq_global_340;
       let keys_ = keys.set(a_1, new);
       let T_ = insert_1(new, delete_1(old, T));
-      let tmp_3 = keys_.get_cloned(int63!(1));
-      let tmp_4 = count_lt_1(tmp_3 - int63!(1), &T_);
-      let ans = tmp_4 + int63!(1);
-      ev_loop(xt, xp, m, j + int63!(1), keys_, T_, out.set(j, ans), ())
+      let tmp_1 = keys_.get_cloned(int63!(1));
+      let tmp_2 = count_lt_1(tmp_1 - int63!(1), &T_);
+      let ans = tmp_2 + int63!(1);
+      ev_loop(xt, m, j + int63!(1), keys_, T_, out.set(j, ans), ())
     },
     sumbool::right => {
       std::mem::drop(xt);
-      std::mem::drop(xp);
       std::mem::drop(keys);
       std::mem::drop(T);
       out
@@ -400,18 +416,18 @@ pub fn ev_loop(xt: Array<Int63>, xp: Array<Int63>, m: Int63, j: Int63, keys: Arr
 
 // Rocq: Gcpc.gcpc_implem.gcpc_impl
 // Variant: uncurried
-pub fn gcpc_impl(n: Int63, xt: Array<Int63>, xp: Array<Int63>) -> Array<Int63> {
+pub fn gcpc_impl(n: Int63, xt: Array<(Int63, Int63)>) -> Array<Int63> {
   let m = xt.length();
   let n1 = n + int63!(1);
   let tmp = Array::<Int63>::make(n1, int63!(0));
   let tmp_1 = init_loop_1(n1, int63!(1), tmp, Rc::new(tree::Leaf));
   match tmp_1 {
-    (v36, v38) => {
+    (v35, v37) => {
       let tmp_2 = Array::<Int63>::make(m, int63!(0));
-      ev_loop_1(xt, xp, m, int63!(0), v36, v38, tmp_2)
+      ev_loop_1(xt, m, int63!(0), v35, v37, tmp_2)
     },
   }
 }
 const __rocq_global_36: Int63 = int63!(2305825417027649536);
-const __rocq_global_317: Int63 = int63!(17592186044416);
-const __rocq_global_334: Int63 = int63!(131072);
+const __rocq_global_320: Int63 = int63!(17592186044416);
+const __rocq_global_340: Int63 = int63!(131072);

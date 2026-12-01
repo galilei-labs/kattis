@@ -74,8 +74,7 @@ Instance repr_literal A M `{Repr A M} : Repr (literal A)
   (literal M) :=
   fun machine_literal math_literal =>
     match machine_literal, math_literal with
-    | X machine_var, X math_var | NotX machine_var, NotX
-      math_var =>
+    | X machine_var, X math_var | NotX machine_var, NotX math_var =>
         repr machine_var math_var
     | _, _ => False
     end.
@@ -86,21 +85,21 @@ Elpi complexity literal.
 Instance witness_literal A AC `{Witness A AC} :
   Witness (literal A) (fun CM t => literal_cost CM A (AC CM) t) :=
   fun t => match t with
-           | X a => X_cost stepsCM A (AC stepsCM) a (witness a)
-           | NotX a => NotX_cost stepsCM A (AC stepsCM) a (witness a)
-           end.
+  | X a => X_cost stepsCM A (AC stepsCM) a (witness a)
+  | NotX a => NotX_cost stepsCM A (AC stepsCM) a (witness a)
+  end.
 (** [@hide] The nested arrays of literals, stated in the eta-expanded shape the
     translation gives the argument's family (instance search does not match
     the generic [witness_array] there, as [Cost] notes for arrays of words). *)
 Instance witness_array_literal :
-  Witness (array (literal uint))
-    (fun CM t => array_cost CM (literal uint) (literal_cost CM uint (int_cost CM)) t) :=
+  Witness (array (literal uint)) (fun CM t =>
+      array_cost CM (literal uint) (literal_cost CM uint (int_cost CM)) t) :=
   @witness_array (literal uint) (fun CM => literal_cost CM uint (int_cost CM))
     (@witness_literal uint int_cost _).
 Instance witness_array_array_literal :
   Witness (array (array (literal uint)))
     (fun CM t => array_cost CM (array (literal uint))
-                   (array_cost CM (literal uint) (literal_cost CM uint (int_cost CM))) t) :=
+      (array_cost CM (literal uint) (literal_cost CM uint (int_cost CM))) t) :=
   @witness_array (array (literal uint))
     (fun CM => array_cost CM (literal uint) (literal_cost CM uint (int_cost CM)))
     witness_array_literal.
@@ -116,8 +115,7 @@ Definition var (clause_literal : literal N) : N :=
 
 (** The literal evaluates to true under [assignment]. *)
 Definition lit_true (assignment : N -> bool)
-  (clause_literal : literal N)
-    : bool :=
+  (clause_literal : literal N) : bool :=
   match clause_literal with
   | X variable => assignment variable
   | NotX variable => negb (assignment variable)
@@ -125,8 +123,7 @@ Definition lit_true (assignment : N -> bool)
 
 (** At least one literal in the clause evaluates to true under [assignment]. *)
 Definition clause_true (assignment : N -> bool)
-  (clause : list (literal N))
-    : Prop :=
+  (clause : list (literal N)) : Prop :=
   exists clause_literal, In clause_literal clause /\
     lit_true assignment clause_literal = true.
 
@@ -138,8 +135,7 @@ Definition is_satisfiable
 
 (** [@inside satisfiable_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
 Record valid_input (variable_count : N)
-  (clauses : list (list (literal N)))
-    : Prop := {
+  (clauses : list (list (literal N))) : Prop := {
   (* 1 <= n <= 20 indicates the number of variables *)
   vi_n : 1 <= variable_count <= 20;
   (* 1 <= m <= 100 indicates the number of clauses *)
@@ -169,10 +165,8 @@ Definition lits (clauses_arr : array (array (literal uint))) : nat :=
 (** [@requirement]
     The output is true exactly when the Boolean formula has a satisfying assignment. *)
 Definition satisfiable_spec
-  (variable_count : N)
-  (clauses : list (list (literal N)))
-  (output : bool)
-  : Prop :=
+  (variable_count : N) (clauses : list (list (literal N)))
+  (output : bool) : Prop :=
   output = true <-> is_satisfiable clauses.
 
 (** ** Complexity *)
@@ -187,8 +181,8 @@ Definition satisfiable_time_spec (c1 c2 n_variable_count literals_clauses n_clau
     - Input [variable_count]: Number of Boolean variables.
     - Input [clauses]: Clauses of the formula, each containing signed literals.
     - Output [output]: The output is true exactly when the Boolean formula has a satisfying assignment. *)
-Program satisfiable : uint -> array (array (literal uint))
-  -> bool.
+Program satisfiable : uint -> array (array (literal uint)) ->
+  bool.
 
 (** [@example satisfiable]
     - Sample: 1
@@ -213,16 +207,13 @@ Program satisfiable : uint -> array (array (literal uint))
     the program returns a represented [output] satisfying
     [satisfiable_spec]. *)
 Specification satisfiable_correct :
-  forall (variable_count : N) (clauses : list (list (literal
-    N)))
-         (variable_count_int : uint)
-         (clauses_arr : array (array (literal uint))),
+  forall (variable_count : N) (clauses : list (list (literal N)))
+         (variable_count_int : uint) (clauses_arr : array (array (literal uint))),
   valid_input variable_count clauses ->
-  repr variable_count_int variable_count -> repr clauses_arr
-    clauses ->
+  repr variable_count_int variable_count ->
+  repr clauses_arr clauses ->
   exists output : bool,
-    repr (satisfiable variable_count_int clauses_arr) output
-      /\
+    repr (satisfiable variable_count_int clauses_arr) output /\
     satisfiable_spec variable_count clauses output.
 
 (** ** Complexity *)
@@ -235,10 +226,10 @@ Complexity satisfiable_cost for satisfiable.
     quantified before the inputs, on every valid input. [@requirement satisfiable_time_spec] *)
 Specification satisfiable_time : exists c1 c2 : nat,
   forall (variable_count : N) (clauses : list (list (literal N)))
-         (variable_count_int : uint)
-         (clauses_arr : array (array (literal uint))),
+         (variable_count_int : uint) (clauses_arr : array (array (literal uint))),
   valid_input variable_count clauses ->
-  repr variable_count_int variable_count -> repr clauses_arr clauses ->
+  repr variable_count_int variable_count ->
+  repr clauses_arr clauses ->
   satisfiable_time_spec c1 c2 (size variable_count_int) (lits clauses_arr) (size clauses_arr) (cost2 satisfiable_cost variable_count_int clauses_arr).
 
 (** [@hide] The permitted kernel primitives and their

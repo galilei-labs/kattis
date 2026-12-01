@@ -84,14 +84,12 @@ Fixpoint row_value (row : list Z) (dimensions : assignment)
   match row with
   | [] => 0%Q
   | entry :: rest =>
-      (inject_Z entry * dimensions j + row_value rest
-        dimensions (j + 1))%Q
+      (inject_Z entry * dimensions j + row_value rest dimensions (j + 1))%Q
   end.
 
 (** [dimensions] satisfies every equation: each row evaluates to zero. *)
 Definition satisfies (equations : list (list Z))
-  (dimensions : assignment)
-    : Prop :=
+  (dimensions : assignment) : Prop :=
   Forall (fun row =>
     (row_value row dimensions 0 == 0)%Q) equations.
 
@@ -111,9 +109,7 @@ Fixpoint abs_sum (row : list Z) : Z :=
   end.
 
 (** [@inside valid_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (quantity_count : N) (equations : list
-  (list Z))
-    : Prop := {
+Record valid_input (quantity_count : N) (equations : list (list Z)) : Prop := {
   (* 1 <= N <= 100 equations *)
   vi_equations : (1 <= len equations <= 100)%N;
   (* at most 100 unique physical quantities, one column each
@@ -132,8 +128,7 @@ Record valid_input (quantity_count : N) (equations : list
     The output is true exactly when no individual quantity is forced to be dimensionless
     by the equations. *)
 Definition valid_spec (quantity_count : N)
-  (equations : list (list Z))
-    (output : bool) : Prop :=
+  (equations : list (list Z)) (output : bool) : Prop :=
   output = true <->
     forall quantity, (quantity < quantity_count)%N ->
       free_quantity equations quantity.
@@ -163,11 +158,10 @@ Program valid : uint -> array (array sint) -> bool.
     [valid_spec]. *)
 Specification valid_correct :
   forall (quantity_count : N) (equations : list (list Z))
-         (quantity_count_int : uint) (equations_arr : array
-           (array sint)),
+         (quantity_count_int : uint) (equations_arr : array (array sint)),
   valid_input quantity_count equations ->
-  repr quantity_count_int quantity_count
-    -> repr equations_arr equations ->
+  repr quantity_count_int quantity_count ->
+  repr equations_arr equations ->
   exists output : bool,
     repr (valid quantity_count_int equations_arr) output /\
     valid_spec quantity_count equations output.

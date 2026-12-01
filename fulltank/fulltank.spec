@@ -38,22 +38,19 @@ impossible
 
 (** ** [@hide] Environment *)
 (* @function        fulltank
-   @signature       uint -> array uint -> array uint -> array uint ->
-                    array uint -> array uint -> array uint -> array uint ->
-                    array (option uint)
-   @math_signature  N -> list N -> list N -> list N -> list N -> list N ->
-                    list N -> list N -> list (option N)
-   @summary         [fulltank city_count prices road_starts road_ends
-                    road_lengths capacities starts goals]: city_count
-                    cities with fuel prices prices, the two-way roads
-                    road_starts_j -- road_ends_j of length road_lengths_j,
-                    and the queries i (capacity capacities_i, start
-                    starts_i, goal goals_i).  Answer i is Some price when
-                    price is the price of the cheapest trip from starts_i
-                    to goals_i with a car of tank capacity capacities_i
+   @signature       uint -> array uint -> array (uint * uint * uint) ->
+                    array uint -> array uint -> array uint -> array (option uint)
+   @math_signature  N -> list N -> list (N * N * N) -> list N -> list N -> list N -> list (option N)
+   @summary         [fulltank city_count prices roads capacities starts goals]: [city_count]
+                    cities with fuel prices [prices], the two-way roads
+                    given as [(u, v, fuel_used)] records,
+                    and the queries whose capacities, starts and goals are given
+                    at corresponding indices in [capacities], [starts] and
+                    [goals]. An answer is [Some price] when [price] is the
+                    cheapest trip cost for that query with a car
                     that starts empty, burns one unit of fuel per unit of
                     distance and buys whole units of fuel at the price of
-                    the city it is in; None ("impossible") when there is
+                    the city it is in; [None] ("impossible") when there is
                     no such trip.
 *)
 
@@ -72,127 +69,92 @@ Definition len {A} (l : list A) : N :=
 Definition get (l : list N) (j : N) : N :=
   nth (N.to_nat j) l 0.
 
-(** Some road joins [from_city] and [to_city] (in either direction) and has length
-    [distance]. *)
-Definition road
-  (road_starts road_ends road_lengths : list N)
-    (from_city to_city distance : N) : Prop :=
-  exists j, j < len road_starts /\
-    ((get road_starts j = from_city /\ get road_ends j =
-      to_city) \/
-     (get road_starts j = to_city /\ get road_ends j =
-       from_city)) /\
-    distance = get road_lengths j.
+(** A road [(u, v, fuel)] between two cities, with [fuel] units consumed in
+    either direction. *)
+Definition road_record := (N * N * N)%type.
 
-(** [trip prices road_starts road_ends road_lengths capacity goal city fuel price]
-    means that, starting in [city] with [fuel] units of fuel, a sequence of
-    purchases and road journeys reaches [goal] at total additional cost [price].
-    The road lists describe the network, and [prices] gives fuel prices by city.
-    Purchases respect [capacity], and each road journey requires sufficient fuel. *)
+(** A road from [u] to [v] consumes [distance] units of fuel. Either endpoint
+    order in the input represents the same connection. *)
+Definition road (roads : list road_record)
+  (u v distance : N) : Prop :=
+  In (u,v,distance) roads \/ In (v,u,distance) roads.
+
+(** The three indices of [trip] are the starting city, the fuel already in
+    the tank, and the total additional cost of reaching [goal]. The trip buys
+    fuel and follows roads without exceeding capacity or running out of fuel. *)
 Inductive trip
-  (prices road_starts road_ends road_lengths : list N)
-    (capacity goal : N) : N -> N -> N -> Prop :=
+  (prices : list N) (roads : list road_record)
+  (capacity goal : N) : N -> N -> N -> Prop :=
   | trip_arrive : forall fuel,
-      trip prices road_starts road_ends road_lengths
-        capacity goal goal fuel
-        0
-  | trip_drive : forall city fuel bought next_city distance
-    price,
+      trip prices roads
+        capacity goal goal fuel 0
+  | trip_drive : forall city fuel bought next_city distance price,
       fuel + bought <= capacity ->
-      road road_starts road_ends road_lengths city next_city
-        distance ->
+      road roads city next_city distance ->
       distance <= fuel + bought ->
-      trip prices road_starts road_ends road_lengths
+      trip prices roads
         capacity goal next_city
         (fuel + bought - distance) price ->
-      trip prices road_starts road_ends road_lengths
+      trip prices roads
         capacity goal city fuel
         (get prices city * bought + price).
 
 (** [price] is the minimum cost of a trip from [start] to [goal], starting with an
     empty tank. *)
 Definition cheapest
-  (prices road_starts road_ends road_lengths : list N)
-    (capacity start goal price : N) : Prop :=
-  trip prices road_starts road_ends road_lengths capacity
-    goal start 0
-    price /\
+  (prices : list N) (roads : list road_record)
+  (capacity start goal price : N) : Prop :=
+  trip prices roads capacity goal start 0 price /\
   forall price',
-    trip prices road_starts road_ends road_lengths capacity
-      goal start 0
+    trip prices roads capacity goal start 0
       price' ->
     price <= price'.
 
-(** [@inside fulltank_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
+(** [@inside fulltank_correct] Bounds on cities, fuel prices, roads, and queries. *)
 Record valid_input (city_count : N)
-    (prices road_starts road_ends road_lengths capacities
-      starts goals
-       : list N) : Prop := {
-  (* 1 <= n <= 10^3, the number of cities (city_count) *)
+  (prices : list N) (roads : list road_record)
+  (capacities starts goals : list N) : Prop := {
   vi_n : 1 <= city_count <= 1000;
-  (* a line with n integers 1 <= p_i <= 100, the fuel
-     price in city i (prices) *)
   vi_p_len : len prices = city_count;
   vi_p : Forall (fun price => 1 <= price <= 100) prices;
-  (* 0 <= m <= 10^4, the number of roads *)
-  vi_m : len road_starts <= 10000;
-  (* m lines with three integers u, v, d (road_starts,
-     road_ends, road_lengths) *)
-  vi_v_len : len road_ends = len road_starts;
-  vi_d_len : len road_lengths = len road_starts;
-  (* 0 <= u, v < n *)
-  vi_u : Forall (fun city => city < city_count) road_starts;
-  vi_v : Forall (fun city => city < city_count) road_ends;
-  (* 1 <= d <= 100, the length of the road *)
-  vi_d : Forall (fun distance => 1 <= distance <= 100)
-    road_lengths;
-  (* 1 <= q <= 100, the number of queries *)
+  vi_m : len roads <= 10000;
+  vi_roads : Forall (fun '(u,v,d) => u < city_count /\ v < city_count /\ 1 <= d <= 100) roads;
   vi_q : 1 <= len capacities <= 100;
-  (* q lines with three integers c, s, e (capacities,
-     starts, goals) *)
   vi_s_len : len starts = len capacities;
   vi_e_len : len goals = len capacities;
-  (* 1 <= c <= 100, the fuel capacity of the vehicle *)
-  vi_c : Forall (fun capacity => 1 <= capacity <= 100)
-    capacities;
-  (* s is the starting city, and e is the goal (cities are
-     0 .. city_count-1) *)
+  vi_c : Forall (fun capacity => 1 <= capacity <= 100) capacities;
   vi_s : Forall (fun city => city < city_count) starts;
   vi_e : Forall (fun city => city < city_count) goals;
 }.
 
 (** A minimum feasible trip cost, or [None] exactly when no feasible trip exists. *)
 Definition answer
-  (prices road_starts road_ends road_lengths : list N)
-    (capacity start goal : N) (result : option N) : Prop :=
+  (prices : list N) (roads : list road_record)
+  (capacity start goal : N) (result : option N) : Prop :=
   match result with
   | Some price =>
-      cheapest prices road_starts road_ends road_lengths
+      cheapest prices roads
         capacity start goal
         price
   | None =>
       ~ exists price,
-          trip prices road_starts road_ends road_lengths
-            capacity goal start
-            0 price
+          trip prices roads
+            capacity goal start 0
+            price
   end.
 
 (** ** Correctness *)
 
 (** [@requirement]
     Each output entry is the minimum fuel cost of a feasible trip with the requested
-    capacity and endpoints, starting with an empty tank, or None if no trip exists. *)
+    capacity and endpoints, starting with an empty tank, or [None] if no trip exists. *)
 Definition fulltank_spec (city_count : N)
-    (prices road_starts road_ends road_lengths capacities
-      starts goals
-       : list N)
-    (output : list (option N)) : Prop :=
+  (prices : list N) (roads : list road_record) (capacities starts goals : list N)
+  (output : list (option N)) : Prop :=
   len output = len capacities /\
   forall i, i < len capacities ->
-    answer prices road_starts road_ends road_lengths (get
-      capacities i)
-      (get starts i) (get goals i) (nth (N.to_nat i) output
-        None).
+    answer prices roads (get capacities i)
+      (get starts i) (get goals i) (nth (N.to_nat i) output None).
 
 (** ** Interface *)
 
@@ -201,25 +163,19 @@ Definition fulltank_spec (city_count : N)
     one unit per unit of distance.
     - Input [city_count]: Number of vertices in the road network.
     - Input [prices]: Fuel price per unit at each vertex.
-    - Input [road_starts]: First endpoint of each undirected road.
-    - Input [road_ends]: Second endpoint of each undirected road.
-    - Input [road_lengths]: Fuel consumed along each road.
+    - Input [roads]: Undirected roads, each with two endpoints and fuel consumed.
     - Input [capacities]: Tank capacity for each query.
     - Input [starts]: Starting vertex for each query.
     - Input [goals]: Destination vertex for each query.
-    - Output [output]: Each output entry is the minimum fuel cost of a feasible trip with the requested capacity and endpoints, starting with an empty tank, or None if no trip exists. *)
-Program fulltank : uint -> array uint -> array uint -> array
-  uint ->
-  array uint -> array uint -> array uint -> array uint ->
-  array (option uint).
+    - Output [output]: Each output entry is the minimum fuel cost of a feasible trip with the requested capacity and endpoints, starting with an empty tank, or [None] if no trip exists. *)
+Program fulltank : uint -> array uint -> array (uint * uint * uint) ->
+  array uint -> array uint -> array uint -> array (option uint).
 
 (** [@example fulltank]
     - Sample: 1
     - Input [city_count]: 5
     - Input [prices]: [10; 10; 20; 12; 13]
-    - Input [road_starts]: [0; 0; 1; 1; 2]
-    - Input [road_ends]: [1; 2; 2; 3; 3]
-    - Input [road_lengths]: [9; 8; 1; 11; 7]
+    - Input [roads]: [(0, 1, 9); (0, 2, 8); (1, 2, 1); (1, 3, 11); (2, 3, 7)]%N
     - Input [capacities]: [10; 20]
     - Input [starts]: [0; 1]
     - Input [goals]: [3; 4]
@@ -233,33 +189,20 @@ Program fulltank : uint -> array uint -> array uint -> array
     output satisfying [fulltank_spec]. *)
 Specification fulltank_correct :
   forall (city_count : N)
-         (prices road_starts road_ends road_lengths
-           capacities starts goals
-            : list N)
+         (prices : list N) (roads : list road_record)
+         (capacities starts goals : list N)
          (city_count_int : uint)
-         (prices_arr road_starts_arr road_ends_arr
-           road_lengths_arr
-            capacities_arr starts_arr goals_arr : array
-              uint),
-  valid_input city_count prices road_starts road_ends
-    road_lengths
-    capacities starts goals ->
+         (prices_arr : array uint) (roads_arr : array (uint * uint * uint))
+         (capacities_arr starts_arr goals_arr : array uint),
+  valid_input city_count prices roads capacities starts goals ->
   repr city_count_int city_count ->
-    repr prices_arr prices ->
-  repr road_starts_arr road_starts ->
-    repr road_ends_arr road_ends ->
-  repr road_lengths_arr road_lengths ->
-    repr capacities_arr capacities ->
-  repr starts_arr starts -> repr goals_arr goals ->
+  repr prices_arr prices -> repr roads_arr roads ->
+  repr capacities_arr capacities ->
+  repr starts_arr starts ->
+  repr goals_arr goals ->
   exists output : list (option N),
-    repr (fulltank city_count_int prices_arr road_starts_arr
-      road_ends_arr
-            road_lengths_arr capacities_arr starts_arr
-              goals_arr)
-      output /\
-    fulltank_spec city_count prices road_starts road_ends
-      road_lengths
-      capacities starts goals output.
+    repr (fulltank city_count_int prices_arr roads_arr capacities_arr starts_arr goals_arr) output /\
+    fulltank_spec city_count prices roads capacities starts goals output.
 
 (** [@hide] The kernel primitives (int, array, float, string) and their
     axioms. *)

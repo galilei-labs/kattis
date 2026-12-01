@@ -685,6 +685,7 @@ Arguments andb_cost : simpl never.
 Elpi complexity orb.
 Arguments orb_cost : simpl never.
 Elpi complexity fst.
+Elpi complexity snd.
 Arguments fst_cost : simpl never.
 
 Definition gap (m j : int) : Z := (to_Z m - to_Z j)%Z.
@@ -907,9 +908,14 @@ Definition fzero : float := of_uint63 0.
 Elpi complexity fzero.
 Arguments fzero_cost : simpl never.
 
-Definition largest_triangle_impl (x y : array uint) : float :=
+Definition key_step (x : array (uint * uint)) (i : int) (K : array int) :=
+  let p := x.[i] in K.[i <- fst p * SH + snd p].
+Elpi complexity key_step.
+Arguments key_step_cost : simpl never.
+
+Definition largest_triangle_impl (x : array (uint * uint)) : float :=
   let n := PArray.length x in
-  let K := loop n (fun _ _ => true) (fun i K => K.[i <- x.[i] * SH + y.[i]]) 0 (PArray.make n 0) in
+  let K := loop n (fun _ _ => true) (key_step x) 0 (PArray.make n 0) in
   let S := sort K n in
   let '(D, m) := loop n (fun _ _ => true) (dedup_step S) 0 (PArray.make n 0, 0) in
   if m <? 3 then fzero else
@@ -1006,11 +1012,14 @@ Lemma ilength_make : forall (n v : int),
   PArray.length (PArray.make n v) = if n <=? max_length then n else max_length.
 Proof. intros n v. exact (length_make int n v). Qed.
 
-Lemma ilength_bound : forall (t : array int), (to_Z (PArray.length t) <= 4194303)%Z.
+Lemma array_length_bound {A} : forall (t : array A), (to_Z (PArray.length t) <= 4194303)%Z.
 Proof.
-  intros t. pose proof (leb_length int t) as H. rewrite Uint63.leb_spec in H.
+  intros t. pose proof (leb_length A t) as H. rewrite Uint63.leb_spec in H.
   exact H.
 Qed.
+
+Lemma ilength_bound : forall (t : array int), (to_Z (PArray.length t) <= 4194303)%Z.
+Proof. exact array_length_bound. Qed.
 
 Lemma iget_make : forall (m i v : int), (PArray.make m v : array int).[i] = v.
 Proof. intros. exact (get_make int v m i). Qed.
@@ -2012,50 +2021,52 @@ Proof. exact (repr_of_uint63_exact 0 eq_refl). Qed.
 (* The input                                                           *)
 (* ------------------------------------------------------------------ *)
 
+(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
+Definition get_list_N (l : list N) (k : N) : N :=
+  nth (N.to_nat k) l 0%N.
+
 Section Main.
-Variables (xs ys : list N) (x y : array uint).
-Hypothesis Hv : valid_input xs ys.
-Hypothesis Hx : repr x xs.
-Hypothesis Hy : repr y ys.
+Variables (points : list (N * N)) (x : array (uint * uint)).
+Hypothesis Hv : valid_input points.
+Hypothesis Hx : repr x points.
+Local Notation xs := (map fst points).
+Local Notation ys := (map snd points).
 
 Definition n : int := PArray.length x.
 
-(* the k-th point of the statement *)
 Definition Pin (k : Z) : Z * Z :=
   (Z.of_N (get_list_N xs (Z.to_N k)), Z.of_N (get_list_N ys (Z.to_N k))).
 
 Lemma len_x : Z.of_nat (List.length xs) = to_Z n.
-Proof. exact (proj1 Hx). Qed.
-
-Lemma len_y : Z.of_nat (List.length ys) = to_Z (PArray.length y).
-Proof. exact (proj1 Hy). Qed.
+Proof. rewrite length_map. exact (proj1 Hx). Qed.
 
 Lemma n_bounds : (3 <= to_Z n <= 5000)%Z.
-Proof. pose proof (vi_n _ _ Hv) as H. unfold len in H. rewrite <- len_x. lia. Qed.
+Proof. pose proof (vi_n _ Hv) as H. unfold len in H. rewrite <- len_x, length_map. lia. Qed.
 
-Lemma ny : to_Z (PArray.length y) = to_Z n.
-Proof. rewrite <- len_y, <- len_x. pose proof (vi_ys _ _ Hv) as E. unfold len in E. lia. Qed.
-
-Lemma read_uint : forall (l : list N) (t : array uint) (a : int), repr t l ->
-  (to_Z a < Z.of_nat (List.length l))%Z ->
-  to_Z t.[a] = Z.of_N (get_list_N l (Z.to_N (to_Z a))) /\ List.In (get_list_N l (Z.to_N (to_Z a))) l.
+Lemma read_point : forall a, (to_Z a < to_Z n)%Z ->
+  to_Z (fst x.[a]) = fst (Pin (to_Z a)) /\ to_Z (snd x.[a]) = snd (Pin (to_Z a)).
 Proof.
-  intros l t a [_ H] Ha. destruct (H (Z.to_nat (to_Z a)) ltac:(lia)) as (m & E & R).
-  unfold repr, repr_uint in R.
-  rewrite Z2Nat.id in R by (pose proof (to_Z_bounded a); lia). rewrite of_to_Z in R.
-  unfold get_list_N. rewrite Z_N_nat. rewrite (nth_error_nth _ _ _ E).
-  split; [pose proof (to_Z_bounded t.[a]); lia |]. eapply nth_error_In. exact E.
+  intros a Ha. pose proof (proj1 Hx) as L.
+  change (Z.of_nat (List.length points) = to_Z n) in L.
+  pose proof (to_Z_bounded a).
+  destruct (proj2 Hx (Z.to_nat (to_Z a)) ltac:(lia)) as [p [E R]].
+  rewrite Z2Nat.id, of_to_Z in R by lia.
+  unfold Pin, get_list_N. simpl fst. simpl snd. rewrite !Z_N_nat. split.
+  - pose proof (nth_error_map fst (Z.to_nat (to_Z a)) points) as M.
+    rewrite E in M. rewrite (nth_error_nth _ _ _ M).
+    pose proof (proj1 R) as F. change (Z.to_N (to_Z (fst x.[a])) = fst p) in F.
+    rewrite <- F, Z2N.id by (pose proof (to_Z_bounded (fst x.[a])); lia). reflexivity.
+  - pose proof (nth_error_map snd (Z.to_nat (to_Z a)) points) as M.
+    rewrite E in M. rewrite (nth_error_nth _ _ _ M).
+    pose proof (proj2 R) as F. change (Z.to_N (to_Z (snd x.[a])) = snd p) in F.
+    rewrite <- F, Z2N.id by (pose proof (to_Z_bounded (snd x.[a])); lia). reflexivity.
 Qed.
 
-Lemma x_val : forall a : int, (to_Z a < to_Z n)%Z -> to_Z x.[a] = fst (Pin (to_Z a)).
-Proof.
-  intros a Ha. destruct (read_uint xs x a Hx ltac:(rewrite len_x; exact Ha)) as [E I]. exact E.
-Qed.
+Lemma x_val a (Ha : (to_Z a < to_Z n)%Z) : to_Z (fst x.[a]) = fst (Pin (to_Z a)).
+Proof. exact (proj1 (read_point a Ha)). Qed.
 
-Lemma y_val : forall a : int, (to_Z a < to_Z n)%Z -> to_Z y.[a] = snd (Pin (to_Z a)).
-Proof.
-  intros a Ha. destruct (read_uint ys y a Hy ltac:(rewrite len_y, ny; exact Ha)) as [E I]. exact E.
-Qed.
+Lemma y_val a (Ha : (to_Z a < to_Z n)%Z) : to_Z (snd x.[a]) = snd (Pin (to_Z a)).
+Proof. exact (proj2 (read_point a Ha)). Qed.
 
 Lemma get_bound : forall (l : list N) k, Forall (fun c => (c <= 4 * 10 ^ 7)%N) l ->
   (0 <= Z.of_N (get_list_N l k) <= 40000000)%Z.
@@ -2068,18 +2079,20 @@ Qed.
 
 Lemma Pin_bound : forall k, (0 <= fst (Pin k) <= 40000000 /\ 0 <= snd (Pin k) <= 40000000)%Z.
 Proof.
-  intros k. unfold Pin; simpl. split; apply get_bound; [exact (vi_x _ _ Hv) | exact (vi_y _ _ Hv)].
+  intros k. unfold Pin; simpl. split; apply get_bound; rewrite Forall_map;
+    eapply Forall_impl; [|exact (vi_coordinates _ Hv)| |exact (vi_coordinates _ Hv)];
+    intros p Hp; [exact (proj1 Hp)|exact (proj2 Hp)].
 Qed.
 
 (* -- the keys -- *)
 
 Definition Kf : array int :=
-  loop n (fun _ _ => true) (fun i K => K.[i <- x.[i] * SH + y.[i]]) 0 (PArray.make n 0).
+  loop n (fun _ _ => true) (key_step x) 0 (PArray.make n 0).
 
 Lemma Kf_spec : PArray.length Kf = n /\
   forall i : int, (to_Z i < to_Z n)%Z -> to_Z Kf.[i] = (fst (Pin (to_Z i)) * C26 + snd (Pin (to_Z i)))%Z.
 Proof.
-  pose proof n_bounds as Hn. unfold Kf.
+  pose proof n_bounds as Hn. unfold Kf, key_step.
   apply (for_inv (fun k (K : array int) => PArray.length K = n /\
      forall i : int, (to_Z i < to_Z k)%Z -> to_Z K.[i] = (fst (Pin (to_Z i)) * C26 + snd (Pin (to_Z i)))%Z)).
   - change (to_Z 0) with 0%Z. lia.
@@ -2358,7 +2371,7 @@ Qed.
 End Many.
 
 Theorem core : exists M : Z, (0 <= M < 9007199254740992)%Z /\
-  repr (largest_triangle_impl x y) (IZR M / 2)%R /\
+  repr (largest_triangle_impl x) (IZR M / 2)%R /\
   (forall i j k, (0 <= i < to_Z n)%Z -> (0 <= j < to_Z n)%Z -> (0 <= k < to_Z n)%Z ->
      (Z.abs (cross (Pin i) (Pin j) (Pin k)) <= M)%Z) /\
   (M = 0%Z \/ exists i j k, (0 <= i < to_Z n)%Z /\ (0 <= j < to_Z n)%Z /\ (0 <= k < to_Z n)%Z /\
@@ -2386,28 +2399,31 @@ Qed.
 
 End Main.
 
-Lemma area_eq : forall xs ys (i j k : N),
-  area xs ys i j k = (Rabs (IZR (cross (Pin xs ys (Z.of_N i)) (Pin xs ys (Z.of_N j)) (Pin xs ys (Z.of_N k)))) / 2)%R.
-Proof. intros. unfold area, Pin, cross; simpl. rewrite !N2Z.id. reflexivity. Qed.
+Lemma area_eq : forall points (i j k : N),
+  area points i j k = (Rabs (IZR (cross (Pin points (Z.of_N i)) (Pin points (Z.of_N j)) (Pin points (Z.of_N k)))) / 2)%R.
+Proof. intros. unfold area, Pin, cross, get_list_N; simpl. rewrite !N2Z.id.
+  rewrite !(map_nth fst points (0%N, 0%N)), !(map_nth snd points (0%N, 0%N)). reflexivity. Qed.
 
-Lemma largest_triangle_correct_main : forall (xs ys : list N) (x y : array uint),
-  valid_input xs ys -> repr x xs -> repr y ys ->
-  exists r : R, repr (largest_triangle_impl x y) r /\ largest_triangle_spec xs ys r.
+Lemma largest_triangle_correct_main : forall (points : list (N * N)) (x : array (uint * uint)),
+  valid_input points -> repr x points ->
+  exists r : R, repr (largest_triangle_impl x) r /\ largest_triangle_spec points r.
 Proof.
-  intros xs ys x y Hv Hx Hy.
-  destruct (core xs ys x y Hv Hx Hy) as (M & HM & R & Bd & Ex).
-  pose proof (len_x xs x Hx) as Lx. pose proof (n_bounds xs ys x Hv Hx) as Hn.
+  intros points x Hv Hx.
+  destruct (core points x Hv Hx) as (M & HM & R & Bd & Ex).
+  pose proof (len_x points x Hx) as Lx. pose proof (n_bounds points x Hv Hx) as Hn.
   exists (IZR M / 2)%R. split; [exact R |].
   exists (IZR M / 2)%R. split.
   2: { unfold Rminus. rewrite Rplus_opp_r, Rabs_R0. lra. }
-  assert (Tr : forall i, (i < len xs)%N <-> (0 <= Z.of_N i < to_Z (n x))%Z) by (intros i; unfold len; lia).
+  assert (Tr : forall i, (i < len points)%N <-> (0 <= Z.of_N i < to_Z (n x))%Z).
+  { intros i. unfold len. rewrite <- Lx, length_map. lia. }
+  unfold is_largest_area.
   split.
   - destruct Ex as [E0 | (i & j & k & Hi & Hj & Hk & Nij & Njk & Nik & E)].
     + exists 0%N, 1%N, 2%N. split.
       * unfold is_triple. rewrite !Tr. simpl. lia.
       * rewrite area_eq. simpl Z.of_N.
         pose proof (Bd 0%Z 1%Z 2%Z ltac:(lia) ltac:(lia) ltac:(lia)) as B. subst M.
-        assert (C0 : cross (Pin xs ys 0) (Pin xs ys 1) (Pin xs ys 2) = 0%Z) by lia.
+        assert (C0 : cross (Pin points 0) (Pin points 1) (Pin points 2) = 0%Z) by lia.
         rewrite C0. simpl. rewrite Rabs_R0. lra.
     + exists (Z.to_N i), (Z.to_N j), (Z.to_N k). split.
       * unfold is_triple. rewrite !Tr. lia.
@@ -2418,14 +2434,14 @@ Proof.
     rewrite <- abs_IZR. unfold Rdiv. apply Rmult_le_compat_r; [lra |]. apply IZR_le. exact B.
 Qed.
 
-Definition largest_triangle : array uint -> array uint -> float := largest_triangle_impl.
+Definition largest_triangle : array (uint * uint) -> float := largest_triangle_impl.
 Elpi complexity largest_triangle.
 Arguments largest_triangle_cost : simpl never.
 
 Lemma largest_triangle_correct :
-  forall (xs ys : list N) (x y : array uint),
-    valid_input xs ys -> repr x xs -> repr y ys ->
-    exists r : R, repr (largest_triangle x y) r /\ largest_triangle_spec xs ys r.
+  forall (points : list (N * N)) (x : array (uint * uint)),
+    valid_input points -> repr x points ->
+    exists r : R, repr (largest_triangle x) r /\ largest_triangle_spec points r.
 Proof. exact largest_triangle_correct_main. Qed.
 
 (* ================================================================== *)
@@ -3095,9 +3111,18 @@ Ltac finish x :=
   match goal with |- (_ <= Fb ?N)%nat => pose proof (Fb_ge N) end;
   lia.
 
-Lemma main_time x y : (cost2 largest_triangle_cost x y <= Fb (size x))%nat.
+Lemma key_step_time x xC i iC K KC :
+  (cost (extract (key_step_cost stepsCM x xC) i iC) +
+   cost (extract (extract (key_step_cost stepsCM x xC) i iC) K KC) <= 40)%nat.
 Proof.
-  unfold cost2, largest_triangle_cost. cost_simpl.
+  unfold key_step_cost, fst_cost, snd_cost. cost_simpl.
+  generalize (array_elems xC i). generalize x.[i].
+  intros p w. destruct w. cost_simpl. prim_costs. lia.
+Qed.
+
+Lemma main_time x : (cost1 largest_triangle_cost x <= Fb (size x))%nat.
+Proof.
+  unfold cost1, largest_triangle_cost. cost_simpl.
   unfold largest_triangle_impl_cost. fix_cost_types. cost_simpl. zero_partials. prim_costs.
   rewrite cost_bind. cost_simpl. zero_partials. prim_costs.
   (* the key loop *)
@@ -3107,7 +3132,9 @@ Proof.
       let H := fresh "Hc" in let c := fresh "cc" in
       pose proof (loop_time_gen StC (fun _ _ => True) (fun _ => 0%nat) 40 hi hiC cont contC f fC
          ltac:(intros; cbn; lia)
-         ltac:(intros j jC t tC _ _ _; cbv beta; cost_simpl; prim_costs; lia)
+         ltac:(intros j jC t tC _ _ _; cbv beta;
+           match goal with |- context [key_step_cost stepsCM ?a ?aC] =>
+             pose proof (key_step_time a aC j jC t tC) as HH; cost_align HH; lia end)
          ltac:(intros; exact I) i iC s sC I : (@cost TT XX <= _)%nat) as H;
       revert H; generalize (@cost TT XX); intros c H
     end end.
@@ -3129,11 +3156,11 @@ Proof.
          ltac:(intros; exact I) i iC s sC I : (@cost TT XX <= _)%nat) as H;
       revert H; generalize (@cost TT XX); intros c H
     end end.
-  pose proof (ilength_bound x) as Hn.
+  pose proof (array_length_bound x) as Hn.
   match goal with |- context [loop ?n ?c (dedup_step ?S0) ?z ?s0] =>
     pose proof (dedup_m S0 n Hn) as Hm; revert Hm; split_pair (loop n c (dedup_step S0) z s0) D DC m mC end.
   cbn [snd] in Hm.
-  match type of Hm with (_ <= φ ?L)%Z => assert (Hn' : (φ L <= 4194303)%Z) by (exact (ilength_bound x)) end.
+  match type of Hm with (_ <= φ ?L)%Z => assert (Hn' : (φ L <= 4194303)%Z) by (exact (array_length_bound x)) end.
   cost_simpl.
   cost_destruct_eqn (m <? 3) Em3; cost_simpl.
   1: { unfold fzero_cost. cost_simpl. finish x. }
@@ -3185,14 +3212,11 @@ Proof.
 Qed.
 
 Theorem largest_triangle_time : exists c1 c2 : nat,
-  forall (x_coordinates y_coordinates : list N)
-  (x_coordinates_arr y_coordinates_arr : array uint),
-  valid_input x_coordinates y_coordinates ->
-  repr x_coordinates_arr x_coordinates ->
-  repr y_coordinates_arr y_coordinates ->
-  (cost2 largest_triangle_cost x_coordinates_arr y_coordinates_arr <= c1 * ((size x_coordinates_arr + 1) * (size x_coordinates_arr + Nat.log2 (size x_coordinates_arr) + 1)) + c2)%nat.
+  forall (points : list (N * N)) (points_arr : array (uint * uint)),
+    valid_input points -> repr points_arr points ->
+    largest_triangle_time_spec c1 c2 (size points_arr) (cost1 largest_triangle_cost points_arr).
 Proof.
-  exists 20000%nat, 20000%nat. intros xs ys x y _ _ _.
-  pose proof (main_time x y) as H. unfold Fb in H.
+  exists 20000%nat, 20000%nat. intros points x _ _.
+  pose proof (main_time x) as H. unfold Fb in H. unfold largest_triangle_time_spec.
   change 20000%nat with (100 * 200)%nat. lia.
 Qed.

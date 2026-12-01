@@ -94,12 +94,14 @@ Definition rng_draw (st : int) : int := ((st >> 17) mod (prime - 1)) + 1.
 (* ------------------------------------------------------------------ *)
 
 (* Level-1 bucket of every key i in [i, n): bk[i] and the counts. *)
-Fixpoint count_loop (a nb : int) (f : array pstr) (n i : int)
+Definition dictionary_array := array (pstr * pstr).
+
+Fixpoint count_loop (a nb : int) (f : dictionary_array) (n i : int)
     (cnt bk : array int) (H : Acc (Zwf 0) (gap n i)) {struct H}
     : array int * array int :=
   match bdec (i <? n) with
   | left Hi =>
-      let b := hash a f.[i] mod nb in
+      let b := hash a (snd f.[i]) mod nb in
       count_loop a nb f n (i + 1) cnt.[b <- cnt.[b] + 1] bk.[i <- b]
         (Acc_inv H (dec_step n i Hi))
   | right _ => (cnt, bk)
@@ -116,7 +118,7 @@ Fixpoint sumsq_loop (cnt : array int) (nb b acc : int)
   end.
 
 (* Draw the level-1 parameter until sum cnt^2 <= 4n (draws t .. tries). *)
-Fixpoint level1 (f : array pstr) (n nb tries t st : int) (bk : array int)
+Fixpoint level1 (f : dictionary_array) (n nb tries t st : int) (bk : array int)
     (H : Acc (Zwf 0) (gap tries t)) {struct H}
     : int * int * array int * array int :=
   let st' := rng_next st in
@@ -159,13 +161,13 @@ Fixpoint distribute (bk : array int) (n i : int) (cur order : array int)
 
 (* Place the keys order[i .. e) in slot[off .. off+sz) with parameter a;
    false at the first collision. *)
-Fixpoint place_loop (f : array pstr) (order : array int) (a off sz e i : int)
+Fixpoint place_loop (f : dictionary_array) (order : array int) (a off sz e i : int)
     (slot : array int) (H : Acc (Zwf 0) (gap e i)) {struct H}
     : array int * bool :=
   match bdec (i <? e) with
   | left Hi =>
       let k := order.[i] in
-      let s := off + hash a f.[k] mod sz in
+      let s := off + hash a (snd f.[k]) mod sz in
       if slot.[s] =? 0
       then place_loop f order a off sz e (i + 1) slot.[s <- k + 1]
              (Acc_inv H (dec_step e i Hi))
@@ -183,7 +185,7 @@ Fixpoint clear_loop (e i : int) (slot : array int)
 
 (* Draw the level-2 parameter of one bucket until its keys order[st ..
    st+c) land in distinct cells (draws t .. tries). *)
-Fixpoint level2 (f : array pstr) (order : array int) (st c off sz tries t rng : int)
+Fixpoint level2 (f : dictionary_array) (order : array int) (st c off sz tries t rng : int)
     (slot : array int) (H : Acc (Zwf 0) (gap tries t)) {struct H}
     : array int * int * int :=
   let rng' := rng_next rng in
@@ -203,7 +205,7 @@ Fixpoint level2 (f : array pstr) (order : array int) (st c off sz tries t rng : 
 
 (* The second-level tables of the buckets b .. nb-1; st is the position of
    bucket b in [order]. *)
-Fixpoint buckets_loop (f : array pstr) (order cnt : array int) (nb b st rng : int)
+Fixpoint buckets_loop (f : dictionary_array) (order cnt : array int) (nb b st rng : int)
     (meta slot : array int) (H : Acc (Zwf 0) (gap nb b)) {struct H}
     : array int * array int :=
   match bdec (b <? nb) with
@@ -229,7 +231,7 @@ Record tables := mk_tables {
   t_slot : array int     (* the second-level tables, key index + 1 *)
 }.
 
-Definition build (f : array pstr) (n : int) : tables :=
+Definition build (f : dictionary_array) (n : int) : tables :=
   let nb := if n =? 0 then 1 else n in
   let '(a1, rng, cnt, bk) :=
     level1 f n nb 32 0 seed (PArray.make n 0) (Zwf_well_founded 0 (gap 32 0)) in
@@ -252,11 +254,11 @@ Definition pos (t : tables) (x : pstr) : int :=
   else meta.[3 * b] + hash meta.[3 * b + 2] x mod sz.
 
 (* Every key i in [i, n) sits at its own cell. *)
-Fixpoint check_loop (t : tables) (f : array pstr) (n i : int)
+Fixpoint check_loop (t : tables) (f : dictionary_array) (n i : int)
     (H : Acc (Zwf 0) (gap n i)) {struct H} : bool :=
   match bdec (i <? n) with
   | left Hi =>
-      if (t_slot t).[pos t f.[i]] =? i + 1
+      if (t_slot t).[pos t (snd f.[i])] =? i + 1
       then check_loop t f n (i + 1) (Acc_inv H (dec_step n i Hi))
       else false
   | right _ => true
@@ -267,44 +269,44 @@ Fixpoint check_loop (t : tables) (f : array pstr) (n i : int)
 (* ------------------------------------------------------------------ *)
 
 (* Fallback: the first index in [i, n) holding x, n if none. *)
-Fixpoint scan_loop (f : array pstr) (x : pstr) (n i : int)
+Fixpoint scan_loop (f : dictionary_array) (x : pstr) (n i : int)
     (H : Acc (Zwf 0) (gap n i)) {struct H} : int :=
   match bdec (i <? n) with
   | left Hi =>
-      match PrimString.compare f.[i] x with
+      match PrimString.compare (snd f.[i]) x with
       | Eq => i
       | _ => scan_loop f x n (i + 1) (Acc_inv H (dec_step n i Hi))
       end
   | right _ => n
   end.
 
-Definition query (e f : array pstr) (n : int) (ok : bool) (t : tables) (x : pstr)
+Definition query (f : dictionary_array) (n : int) (ok : bool) (t : tables) (x : pstr)
     : option pstr :=
   let i := if ok then (t_slot t).[pos t x] - 1
            else scan_loop f x n 0 (Zwf_well_founded 0 (gap n 0)) in
   if i <? n then
-    match PrimString.compare f.[i] x with
-    | Eq => Some e.[i]
+    match PrimString.compare (snd f.[i]) x with
+    | Eq => Some (fst f.[i])
     | _ => None
     end
   else None.
 
-Fixpoint fill_loop (e f m : array pstr) (n : int) (ok : bool) (t : tables) (L k : int)
+Fixpoint fill_loop (f : dictionary_array) (m : array pstr) (n : int) (ok : bool) (t : tables) (L k : int)
     (out : array (option pstr)) (H : Acc (Zwf 0) (gap L k)) {struct H}
     : array (option pstr) :=
   match bdec (k <? L) with
   | left Hk =>
-      fill_loop e f m n ok t L (k + 1) out.[k <- query e f n ok t m.[k]]
+      fill_loop f m n ok t L (k + 1) out.[k <- query f n ok t m.[k]]
         (Acc_inv H (dec_step L k Hk))
   | right _ => out
   end.
 
-Definition babelfish_impl (e f m : array pstr) : array (option pstr) :=
+Definition babelfish_impl (f : dictionary_array) (m : array pstr) : array (option pstr) :=
   let n := PArray.length f in
   let t := build f n in
   let ok := check_loop t f n 0 (Zwf_well_founded 0 (gap n 0)) in
   let L := PArray.length m in
-  fill_loop e f m n ok t L 0 (PArray.make L None) (Zwf_well_founded 0 (gap L 0)).
+  fill_loop f m n ok t L 0 (PArray.make L None) (Zwf_well_founded 0 (gap L 0)).
 
 (* ------------------------------------------------------------------ *)
 (* Prop side                                                           *)
@@ -315,7 +317,7 @@ Lemma check_loop_eq : forall t f n i H,
   check_loop t f n i H =
   match bdec (i <? n) with
   | left Hi =>
-      if (t_slot t).[pos t f.[i]] =? i + 1
+      if (t_slot t).[pos t (snd f.[i])] =? i + 1
       then check_loop t f n (i + 1) (Acc_inv H (dec_step n i Hi))
       else false
   | right _ => true
@@ -326,7 +328,7 @@ Lemma scan_loop_eq : forall f x n i H,
   scan_loop f x n i H =
   match bdec (i <? n) with
   | left Hi =>
-      match PrimString.compare f.[i] x with
+      match PrimString.compare (snd f.[i]) x with
       | Eq => i
       | _ => scan_loop f x n (i + 1) (Acc_inv H (dec_step n i Hi))
       end
@@ -334,11 +336,11 @@ Lemma scan_loop_eq : forall f x n i H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma fill_loop_eq : forall e f m n ok t L k out H,
-  fill_loop e f m n ok t L k out H =
+Lemma fill_loop_eq : forall f m n ok t L k out H,
+  fill_loop f m n ok t L k out H =
   match bdec (k <? L) with
   | left Hk =>
-      fill_loop e f m n ok t L (k + 1) out.[k <- query e f n ok t m.[k]]
+      fill_loop f m n ok t L (k + 1) out.[k <- query f n ok t m.[k]]
         (Acc_inv H (dec_step L k Hk))
   | right _ => out
   end.
@@ -360,13 +362,13 @@ Proof. reflexivity. Qed.
 (* The verification pass. *)
 Lemma check_loop_spec : forall t f n z i H,
   gap n i = z -> check_loop t f n i H = true ->
-  forall j, ((φ i) <= (φ j) < (φ n))%Z -> (t_slot t).[pos t f.[j]] = j + 1.
+  forall j, ((φ i) <= (φ j) < (φ n))%Z -> (t_slot t).[pos t (snd f.[j])] = j + 1.
 Proof.
   intros t f n z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i H Hz Hc j Hj. rewrite check_loop_eq in Hc.
   destruct (bdec (i <? n)) as [Hi | Hi].
-  - destruct ((t_slot t).[pos t f.[i]] =? i + 1) eqn:E; [| discriminate].
+  - destruct ((t_slot t).[pos t (snd f.[i])] =? i + 1) eqn:E; [| discriminate].
     destruct (Z.eq_dec (φ j) (φ i)) as [Ej | Ej].
     + apply to_Z_inj in Ej. subst j. apply eqb_spec in E. exact E.
     + pose proof Hi as Hi'. rewrite ltb_spec in Hi'.
@@ -379,8 +381,8 @@ Qed.
 (* The fallback scan. *)
 Lemma scan_loop_spec : forall f x n z i H,
   gap n i = z ->
-  ((scan_loop f x n i H <? n) = true /\ f.[scan_loop f x n i H] = x)
-  \/ (forall j, ((φ i) <= (φ j) < (φ n))%Z -> f.[j] <> x).
+  ((scan_loop f x n i H <? n) = true /\ (snd f.[scan_loop f x n i H]) = x)
+  \/ (forall j, ((φ i) <= (φ j) < (φ n))%Z -> (snd f.[j]) <> x).
 Proof.
   intros f x n z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
@@ -389,7 +391,7 @@ Proof.
   - pose proof Hi as Hi'. rewrite ltb_spec in Hi'.
     assert (Hi1 : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
     assert (Hd : Zwf 0 (gap n (i + 1)) z) by (rewrite <- Hz; apply dec_step; exact Hi).
-    destruct (PrimString.compare f.[i] x) eqn:C.
+    destruct (PrimString.compare (snd f.[i]) x) eqn:C.
     + left. split; [exact Hi |]. apply PString.compare_eq. exact C.
     + destruct (IH _ Hd (i + 1) (Acc_inv H (dec_step n i Hi)) eq_refl) as [L | R];
         [left; exact L | right].
@@ -407,68 +409,68 @@ Proof.
 Qed.
 
 (* The answer read at a candidate index. *)
-Lemma query_unfold : forall e f n ok t x,
-  query e f n ok t x =
+Lemma query_unfold : forall f n ok t x,
+  query f n ok t x =
   let i := if ok then (t_slot t).[pos t x] - 1
            else scan_loop f x n 0 (Zwf_well_founded 0 (gap n 0)) in
   if i <? n then
-    match PrimString.compare f.[i] x with
-    | Eq => Some e.[i]
+    match PrimString.compare (snd f.[i]) x with
+    | Eq => Some (fst f.[i])
     | _ => None
     end
   else None.
 Proof. reflexivity. Qed.
 
-Lemma answer_at_some : forall (e f : array pstr) n i x y,
+Lemma answer_at_some : forall (f : dictionary_array) n i x y,
   (if i <? n then
-     match PrimString.compare f.[i] x with Eq => Some e.[i] | _ => None end
+     match PrimString.compare (snd f.[i]) x with Eq => Some (fst f.[i]) | _ => None end
    else None) = Some y ->
-  ((φ i) < (φ n))%Z /\ f.[i] = x /\ y = e.[i].
+  ((φ i) < (φ n))%Z /\ (snd f.[i]) = x /\ y = (fst f.[i]).
 Proof.
-  intros e f n i x y H.
+  intros f n i x y H.
   destruct (i <? n) eqn:Hi; [| discriminate].
   rewrite ltb_spec in Hi.
-  destruct (PrimString.compare f.[i] x) eqn:C; try discriminate.
+  destruct (PrimString.compare (snd f.[i]) x) eqn:C; try discriminate.
   injection H as <-. split; [exact Hi |]. split; [| reflexivity].
   apply PString.compare_eq. exact C.
 Qed.
 
-Lemma answer_at_found : forall (e f : array pstr) n i x,
-  ((φ i) < (φ n))%Z -> f.[i] = x ->
+Lemma answer_at_found : forall (f : dictionary_array) n i x,
+  ((φ i) < (φ n))%Z -> (snd f.[i]) = x ->
   (if i <? n then
-     match PrimString.compare f.[i] x with Eq => Some e.[i] | _ => None end
-   else None) = Some e.[i].
+     match PrimString.compare (snd f.[i]) x with Eq => Some (fst f.[i]) | _ => None end
+   else None) = Some (fst f.[i]).
 Proof.
-  intros e f n i x Hi E.
+  intros f n i x Hi E.
   replace (i <? n) with true by (symmetry; rewrite ltb_spec; exact Hi).
   rewrite E, PString.compare_refl. reflexivity.
 Qed.
 
-Lemma query_some : forall e f n ok t x y,
-  query e f n ok t x = Some y ->
-  exists i, ((φ i) < (φ n))%Z /\ f.[i] = x /\ y = e.[i].
+Lemma query_some : forall f n ok t x y,
+  query f n ok t x = Some y ->
+  exists i, ((φ i) < (φ n))%Z /\ (snd f.[i]) = x /\ y = (fst f.[i]).
 Proof.
-  intros e f n ok t x y H. rewrite query_unfold in H. cbv zeta in H.
-  eexists. exact (answer_at_some _ _ _ _ _ _ H).
+  intros f n ok t x y H. rewrite query_unfold in H. cbv zeta in H.
+  eexists. exact (answer_at_some _ _ _ _ _ H).
 Qed.
 
 (* Under a successful verification pass (or on the fallback path), a
    None answer means x is no key. *)
-Lemma query_none : forall e f n ok t x,
-  query e f n ok t x = None ->
-  (ok = true -> forall j, ((φ j) < (φ n))%Z -> (t_slot t).[pos t f.[j]] = j + 1) ->
-  forall j, ((φ j) < (φ n))%Z -> f.[j] <> x.
+Lemma query_none : forall f n ok t x,
+  query f n ok t x = None ->
+  (ok = true -> forall j, ((φ j) < (φ n))%Z -> (t_slot t).[pos t (snd f.[j])] = j + 1) ->
+  forall j, ((φ j) < (φ n))%Z -> (snd f.[j]) <> x.
 Proof.
-  intros e f n ok t x Hq Hinv j Hj Ej.
+  intros f n ok t x Hq Hinv j Hj Ej.
   rewrite query_unfold in Hq. cbv zeta in Hq.
   destruct ok.
   - specialize (Hinv eq_refl j Hj). rewrite Ej in Hinv. rewrite Hinv in Hq.
     replace (j + 1 - 1) with j in Hq by (apply to_Z_inj; sia).
-    rewrite (answer_at_found e f n j x Hj Ej) in Hq. discriminate.
+    rewrite (answer_at_found f n j x Hj Ej) in Hq. discriminate.
   - destruct (scan_loop_spec f x n _ 0 (Zwf_well_founded 0 (gap n 0)) eq_refl)
       as [[L E] | R].
     + rewrite ltb_spec in L.
-      rewrite (answer_at_found e f n _ x L E) in Hq. discriminate.
+      rewrite (answer_at_found f n _ x L E) in Hq. discriminate.
     + apply (R j); [change (φ 0) with 0%Z; pose proof (to_Z_bounded j); lia | exact Ej].
 Qed.
 
@@ -485,14 +487,14 @@ Lemma oget_set_other : forall (t : array (option pstr)) (i j : int) b,
   i <> j -> t.[i <- b].[j] = t.[j].
 Proof. intros t i j b H. exact (get_set_other _ t i j b H). Qed.
 
-Lemma fill_loop_spec : forall e f m n ok t L z k out H,
+Lemma fill_loop_spec : forall f m n ok t L z k out H,
   gap L k = z -> PArray.length out = L -> ((φ k) <= (φ L))%Z ->
-  (forall k', ((φ k') < (φ k))%Z -> out.[k'] = query e f n ok t m.[k']) ->
-  PArray.length (fill_loop e f m n ok t L k out H) = L
+  (forall k', ((φ k') < (φ k))%Z -> out.[k'] = query f n ok t m.[k']) ->
+  PArray.length (fill_loop f m n ok t L k out H) = L
   /\ forall k', ((φ k') < (φ L))%Z ->
-     (fill_loop e f m n ok t L k out H).[k'] = query e f n ok t m.[k'].
+     (fill_loop f m n ok t L k out H).[k'] = query f n ok t m.[k'].
 Proof.
-  intros e f m n ok t L z.
+  intros f m n ok t L z.
   induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros k out H Hz Hlen Hkl Hinv.
   rewrite fill_loop_eq.
@@ -569,22 +571,62 @@ Proof.
   rewrite of_nat_to_nat in Hr. exact Hr.
 Qed.
 
-(* One query: its result represents an answer accepted by the spec. *)
-Lemma query_answer : forall (english foreign : list String.string)
-    (e f : array pstr) ok t (x : pstr) (xm : String.string),
-  NoDup foreign -> List.length english = List.length foreign ->
-  repr e english -> repr f foreign -> repr x xm ->
-  (ok = true -> forall j, ((φ j) < (φ (PArray.length f)))%Z ->
-     (t_slot t).[pos t f.[j]] = j + 1) ->
-  exists o, repr (query e f (PArray.length f) ok t x) o
-            /\ answer foreign english xm o.
+Lemma dictionary_field (f : dictionary_array) (rows : list (String.string * String.string))
+    (p : pstr * pstr -> pstr) (g : String.string * String.string -> String.string) :
+  repr f rows -> (forall c r, repr c r -> repr (p c) (g r)) ->
+  forall i : int, (φ i < Z.of_nat (List.length (map g rows)))%Z ->
+    exists w, nth_error (map g rows) (Z.to_nat (φ i)) = Some w /\ repr (p f.[i]) w.
 Proof.
-  intros english foreign e f ok t x xm Hnd Hlen He Hf Hx Hinv.
-  pose proof (repr_len f foreign Hf) as Ln.
-  destruct (query e f (PArray.length f) ok t x) as [y |] eqn:Q.
-  - destruct (query_some _ _ _ _ _ _ _ Q) as (i & Hi & Fi & Ey).
-    destruct (repr_cell e english He i ltac:(lia)) as (we & Ge & Re).
-    destruct (repr_cell f foreign Hf i ltac:(lia)) as (wf & Gf & Rf).
+  intros [_ H] F i B. rewrite length_map in B.
+  pose proof (to_Z_bounded i) as I.
+  destruct (H (Z.to_nat (φ i)) ltac:(lia)) as (r & E & R).
+  exists (g r). split.
+  - rewrite nth_error_map, E. reflexivity.
+  - rewrite of_nat_to_nat in R. exact (F _ _ R).
+Qed.
+
+(* One query: its result represents an answer accepted by the spec. *)
+(** The entry at zero-based index [i] in [l], if any. *)
+Definition at_ {A} (l : list A) (i : N) : option A :=
+  nth_error l (N.to_nat i).
+
+Local Definition column_answer (foreign english : list String.string)
+    (query : String.string) (translation : option String.string) : Prop :=
+  forall word, translation = Some word <->
+    exists i, at_ foreign i = Some query /\ at_ english i = Some word.
+
+Lemma dictionary_answer dictionary query translation :
+  column_answer (map snd dictionary) (map fst dictionary) query translation ->
+  answer dictionary query translation.
+Proof.
+  intros H word. etransitivity; [exact (H word)|]. unfold translates, at_. split.
+  - intros (i & A & B). rewrite nth_error_map in A, B.
+    destruct (nth_error dictionary (N.to_nat i)) as [[eng foreign]|] eqn:E;
+      cbn in A, B; try discriminate. injection A as ->. injection B as ->.
+    eapply nth_error_In. exact E.
+  - intro Hin. apply In_nth_error in Hin. destruct Hin as [i E].
+    exists (N.of_nat i). rewrite Nat2N.id, !nth_error_map, E. auto.
+Qed.
+
+Lemma query_answer : forall (english foreign : list String.string)
+    (f : dictionary_array) ok t (x : pstr) (xm : String.string),
+  NoDup foreign -> List.length english = List.length foreign ->
+  φ (PArray.length f) = Z.of_nat (List.length foreign) ->
+  (forall i : int, (φ i < Z.of_nat (List.length english))%Z ->
+    exists w, nth_error english (Z.to_nat (φ i)) = Some w /\ repr (fst f.[i]) w) ->
+  (forall i : int, (φ i < Z.of_nat (List.length foreign))%Z ->
+    exists w, nth_error foreign (Z.to_nat (φ i)) = Some w /\ repr (snd f.[i]) w) ->
+  repr x xm ->
+  (ok = true -> forall j, ((φ j) < (φ (PArray.length f)))%Z ->
+     (t_slot t).[pos t (snd f.[j])] = j + 1) ->
+  exists o, repr (query f (PArray.length f) ok t x) o
+            /\ column_answer foreign english xm o.
+Proof.
+  intros english foreign f ok t x xm Hnd Hlen Ln He Hf Hx Hinv.
+  destruct (query f (PArray.length f) ok t x) as [y |] eqn:Q.
+  - destruct (query_some _ _ _ _ _ _ Q) as (i & Hi & Fi & Ey).
+    destruct (He i ltac:(lia)) as (we & Ge & Re).
+    destruct (Hf i ltac:(lia)) as (wf & Gf & Rf).
     exists (Some we). split; [subst y; exact Re |].
     assert (Rf' : repr x wf) by (rewrite <- Fi; exact Rf).
     assert (wf = xm) by exact (repr_str_fun _ _ _ Rf' Hx).
@@ -606,10 +648,10 @@ Proof.
     pose proof (to_Z_bounded (PArray.length f)) as Bf.
     assert (Hj : (φ (of_Z (Z.of_nat (N.to_nat i')))) = Z.of_nat (N.to_nat i'))
       by (apply phi_of_nat; lia).
-    destruct (repr_cell f foreign Hf (of_Z (Z.of_nat (N.to_nat i'))) ltac:(lia))
+    destruct (Hf (of_Z (Z.of_nat (N.to_nat i'))) ltac:(lia))
       as (wf & Gf & Rf).
     rewrite Hj, Nat2Z.id, G1 in Gf. injection Gf as <-.
-    apply (query_none e f (PArray.length f) ok t x Q Hinv
+    apply (query_none f (PArray.length f) ok t x Q Hinv
              (of_Z (Z.of_nat (N.to_nat i')))); [lia |].
     exact (repr_str_inj _ _ _ Rf Hx).
 Qed.
@@ -644,16 +686,23 @@ Proof.
 Qed.
 
 Lemma babelfish_impl_correct :
-  forall (english foreign message : list String.string)
-         (e f m : array pstr),
-  valid_input english foreign message ->
-  repr e english -> repr f foreign -> repr m message ->
+  forall (dictionary : list (String.string * String.string)) (message : list String.string)
+         (f : dictionary_array) (m : array pstr),
+  valid_input dictionary message -> repr f dictionary -> repr m message ->
   exists out : list (option String.string),
-    repr (babelfish_impl e f m) out /\ babelfish_spec english foreign message out.
+    repr (babelfish_impl f m) out /\ babelfish_spec dictionary message out.
 Proof.
-  intros english foreign message e f m Hv He Hf Hm.
-  destruct Hv as [Hen _ _ _ _ _ Hnd].
-  unfold len in Hen. apply Nat2N.inj in Hen.
+  intros dictionary message f m Hv Hd Hm.
+  unfold babelfish_spec.
+  set (english := map fst dictionary) in *. set (foreign := map snd dictionary) in *.
+  pose proof (dictionary_field f dictionary fst fst Hd (fun _ _ H => proj1 H)) as He.
+  pose proof (dictionary_field f dictionary snd snd Hd (fun _ _ H => proj2 H)) as Hf.
+  fold english in He. fold foreign in Hf.
+  assert (Ln : φ (PArray.length f) = Z.of_nat (List.length foreign))
+    by (unfold foreign; rewrite length_map; symmetry; exact (proj1 Hd)).
+  destruct Hv as [_ _ _ _ Hnd].
+  assert (Hen : List.length english = List.length foreign)
+    by (unfold english, foreign; now rewrite !length_map).
   pose proof (repr_len m message Hm) as Lm.
   unfold babelfish_impl.
   set (n := PArray.length f).
@@ -662,26 +711,26 @@ Proof.
   set (L := PArray.length m).
   assert (LmL : (φ L) = Z.of_nat (List.length message)) by exact Lm.
   assert (Hok : ok = true -> forall j, ((φ j) < (φ (PArray.length f)))%Z ->
-                  (t_slot t).[pos t f.[j]] = j + 1).
+                  (t_slot t).[pos t (snd f.[j])] = j + 1).
   { intros E j Hj.
     apply (check_loop_spec t f n _ 0 (Zwf_well_founded 0 (gap n 0)) eq_refl E).
-    change (φ 0) with 0%Z. pose proof (to_Z_bounded j). fold n in Hj. lia. }
+    split; [exact (proj1 (to_Z_bounded j)) | exact Hj]. }
   assert (HmL : PArray.length (PArray.make L (@None pstr)) = L).
   { rewrite length_make. pose proof (leb_length _ m) as B. fold L in B.
     replace (L <=? max_length) with true by (symmetry; exact B).
     reflexivity. }
-  destruct (fill_loop_spec e f m n ok t L _ 0 (PArray.make L None)
+  destruct (fill_loop_spec f m n ok t L _ 0 (PArray.make L None)
               (Zwf_well_founded 0 (gap L 0)) eq_refl HmL
               ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded L); lia)
               ltac:(intros k' Hk'; change (φ 0) with 0%Z in Hk';
                     pose proof (to_Z_bounded k'); lia))
     as [Hrl Hrc].
-  set (r := fill_loop e f m n ok t L 0 (PArray.make L None)
+  set (r := fill_loop f m n ok t L 0 (PArray.make L None)
               (Zwf_well_founded 0 (gap L 0))) in *.
   destruct (build_list
               (fun k o => repr r.[of_Z (Z.of_nat k)] o /\
                  forall xm, nth_error message k = Some xm ->
-                   answer foreign english xm o)
+                   column_answer foreign english xm o)
               (List.length message)) as (outl & Hol & Hon).
   { intros k Hk.
     pose proof (to_Z_bounded L) as BL.
@@ -690,7 +739,7 @@ Proof.
       as (xm & Gm & Rm).
     rewrite Hkk, Nat2Z.id in Gm.
     rewrite Hrc by lia.
-    destruct (query_answer english foreign e f ok t _ xm Hnd Hen He Hf Rm Hok)
+    destruct (query_answer english foreign f ok t _ xm Hnd Hen Ln He Hf Rm Hok)
       as (o & Ro & Ao).
     exists o. split; [exact Ro |].
     intros xm' G'. rewrite Gm in G'. injection G' as <-. exact Ao. }
@@ -702,28 +751,17 @@ Proof.
     { intros k Hk. rewrite Hol in Hk. destruct (Hon k Hk) as (o & G & Ro & _).
       exists o. split; assumption. }
     exact (conj A1 A2).
-  - unfold babelfish_spec. apply Forall2_nth_intro; [symmetry; exact Hol |].
+  - apply Forall2_nth_intro; [symmetry; exact Hol |].
     intros k xm o Gm Go.
     assert (Hk : (k < List.length message)%nat)
       by (apply nth_error_Some; congruence).
     destruct (Hon k Hk) as (o' & G & _ & Ao).
-    rewrite Go in G. injection G as <-. exact (Ao xm Gm).
+    rewrite Go in G. injection G as <-. apply dictionary_answer. exact (Ao xm Gm).
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition babelfish :
-  array PrimString.string -> array PrimString.string ->
-  array PrimString.string -> array (option PrimString.string)
-  := babelfish_impl.
-
-Definition babelfish_correct :
-  forall (english foreign message : list String.string)
-         (e f m : array PrimString.string),
-  valid_input english foreign message ->
-  repr e english -> repr f foreign -> repr m message ->
-  exists out : list (option String.string),
-    repr (babelfish e f m) out /\ babelfish_spec english foreign message out
-  := babelfish_impl_correct.
+Definition babelfish : dictionary_array -> array pstr -> array (option pstr) := babelfish_impl.
+Definition babelfish_correct := babelfish_impl_correct.

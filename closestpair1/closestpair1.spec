@@ -40,16 +40,15 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        closestpair
-   @signature       array float -> array float -> uint * uint
-   @math_signature  list R -> list R -> N * N
-   @summary         One test case: [closestpair x_coordinates y_coordinates]
-                    takes the n >= 2 points (x_coordinates_k, y_coordinates_k)
-                    of the case and returns the indices i, j of two distinct
+   @signature       array (float * float) -> uint * uint
+   @math_signature  list (R * R) -> N * N
+   @summary         One test case: [closestpair points]
+                    takes the $n \ge 2$ points $(x,y)$
+                    of the case and returns the indices $i$ and $j$ of two distinct
                     points that no pair of distinct points is strictly closer
                     than, exactly over the reals the floats denote; any such
                     pair, in either order. The harness prints
-                    x_coordinates_i y_coordinates_i x_coordinates_j
-                    y_coordinates_j.
+                    the coordinates of points $i$ and $j$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray
@@ -58,101 +57,65 @@ From StdGalilei Require Import repr.
 Import ListNotations.
 Open Scope N_scope.
 
-(* The points are two parallel lists, one per
-  column of the
-   input lines "x y"; a coordinate is the real its float
-     denotes. *)
-
 (** ** Definitions *)
 
 (** The number of elements of [l]. *)
 Definition len {A} (l : list A) : N :=
   N.of_nat (List.length l).
 
-(** The entry at zero-based index [k] in [l], or zero beyond the end. *)
-Definition get_list_R (l : list R) (k : N) : R :=
-  nth (N.to_nat k) l 0%R.
+(** The indices identify distinct positions, even if the points coincide. *)
+Definition point_pair (points : list (R * R)) (i j : N) : Prop :=
+  (i < len points /\ j < len points)%N /\ i <> j.
 
-(** [i] and [j] are distinct valid input indices. Their coordinates may coincide,
-    giving distance zero. *)
-Definition point_pair (x_coordinates : list R)
-  (i j : N) : Prop :=
-  i < len x_coordinates /\ j < len x_coordinates /\ i <> j.
+(** Squared Euclidean distance between two input positions. *)
+Definition dist2 (points : list (R * R)) (i j : N) : R :=
+  let p := nth (N.to_nat i) points (0, 0)%R in
+  let q := nth (N.to_nat j) points (0, 0)%R in
+  let dx := (fst p - fst q)%R in
+  let dy := (snd p - snd q)%R in
+  (dx * dx + dy * dy)%R.
 
-(** The squared Euclidean distance between the points at indices [i] and [j]. *)
-Definition dist2 (x_coordinates y_coordinates : list R)
-  (i j : N) : R :=
-  let delta_x :=
-    (get_list_R x_coordinates i - get_list_R x_coordinates
-      j)%R in
-  let delta_y :=
-    (get_list_R y_coordinates i - get_list_R y_coordinates
-      j)%R in
-  (delta_x * delta_x + delta_y * delta_y)%R.
-
-(** [@inside closestpair_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input
-  (x_coordinates y_coordinates : list R) : Prop := {
-  (* 2 <= n <= 10^5 *)
-  vi_n : 2 <= len x_coordinates <= 100000;
-  (* n points, each of the form x y *)
-  vi_ys : len y_coordinates = len x_coordinates;
-  (* coordinates ... absolute value bounded by 10^5 *)
-  vi_x : Forall (fun coordinate =>
-    (Rabs coordinate <= 100000)%R)
-           x_coordinates;
-  vi_y : Forall (fun coordinate =>
-    (Rabs coordinate <= 100000)%R)
-           y_coordinates;
+(** [@inside closestpair_correct] Input constraints based on the Kattis problem bounds. *)
+Record valid_input (points : list (R * R)) : Prop := {
+  vi_n : (2 <= len points <= 100000)%N;
+  vi_points : Forall (fun '(x, y) =>
+    (Rabs x <= 100000)%R /\ (Rabs y <= 100000)%R) points;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output identifies two distinct input positions attaining the minimum Euclidean
-    distance, evaluated on the exact real values of the coordinates. *)
-Definition closestpair_spec
-  (x_coordinates y_coordinates : list R)
-  (output : N * N) : Prop :=
-  match output with
-  | (first, second) =>
-      point_pair x_coordinates first second /\
-      forall i j, point_pair x_coordinates i j ->
-        (dist2 x_coordinates y_coordinates first second
-         <= dist2 x_coordinates y_coordinates i j)%R
-  end.
+(** [@requirement] The output gives distinct positions with minimum Euclidean distance. *)
+Definition closestpair_spec (points : list (R * R)) (output : N * N) : Prop :=
+  let '(first, second) := output in
+  point_pair points first second /\
+  forall i j, point_pair points i j -> (dist2 points first second <= dist2 points i j)%R.
 
 (** ** Interface *)
 
 (** Find two distinct points with minimum Euclidean distance, comparing the exact real
     values represented by their floating-point coordinates.
-    - Input [x_coordinates]: Horizontal coordinates of the input points.
-    - Input [y_coordinates]: Vertical coordinates of the corresponding points.
+    - Input [points]: Points as [(x, y)] coordinate pairs, in input order.
     - Output [output]: The output identifies two distinct input positions attaining the minimum Euclidean distance, evaluated on the exact real values of the coordinates. *)
-Program closestpair : array float -> array float
-  -> uint * uint.
+Program closestpair : array (float * float) -> uint * uint.
 
 (** [@example closestpair]
     - Sample: 1
     - Case: 1
-    - Input [x_coordinates]: [fval 1.12%float; 0]%R
-    - Input [y_coordinates]: [0; fval 0.51%float]%R
+    - Input [points]: [(fval 1.12%float, 0); (0, fval 0.51%float)]%R
     - Output [output]: (1, 0)
 *)
 
 (** [@example closestpair]
     - Sample: 1
     - Case: 2
-    - Input [x_coordinates]: [158; 123; 1859]%R
-    - Input [y_coordinates]: [12; 15; -1489]%R
+    - Input [points]: [(158, 12); (123, 15); (1859, -1489)]%R
     - Output [output]: (1, 0)
 *)
 
 (** [@example closestpair]
     - Sample: 1
     - Case: 3
-    - Input [x_coordinates]: [fval 21.12%float; fval 18.18%float; fval 21.12%float]
-    - Input [y_coordinates]: [fval (-884.2)%float; fval 43.34%float; fval (-884.2)%float]
+    - Input [points]: [(fval 21.12%float, fval (-884.2)%float); (fval 18.18%float, fval 43.34%float); (fval 21.12%float, fval (-884.2)%float)]
     - Output [output]: (0, 2)
 *)
 
@@ -163,16 +126,12 @@ Program closestpair : array float -> array float
     the program returns a represented output satisfying
     [closestpair_spec]. *)
 Specification closestpair_correct :
-  forall (x_coordinates y_coordinates : list R)
-         (x_coordinates_arr y_coordinates_arr : array
-           float),
-    valid_input x_coordinates y_coordinates ->
-    repr x_coordinates_arr x_coordinates ->
-    repr y_coordinates_arr y_coordinates ->
-    exists output : N * N,
-      repr (closestpair x_coordinates_arr y_coordinates_arr)
-        output /\
-      closestpair_spec x_coordinates y_coordinates output.
+  forall (points : list (R * R)) (points_arr : array (float * float)),
+  valid_input points ->
+  repr points_arr points ->
+  exists output : N * N,
+    repr (closestpair points_arr) output /\
+    closestpair_spec points output.
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

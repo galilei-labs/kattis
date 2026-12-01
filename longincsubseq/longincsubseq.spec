@@ -79,19 +79,16 @@ Definition indices_ascending (positions : list N) : Prop :=
 
 (** The values at the listed positions strictly increase. *)
 Definition values_increasing (sequence : list Z)
-  (positions : list N)
-    : Prop :=
+  (positions : list N) : Prop :=
   forall t u, t < u < len positions ->
-    (get_list_Z sequence (get_list_N positions t) <
-     get_list_Z sequence (get_list_N positions u))%Z.
+    (get_list_Z sequence (get_list_N positions t) < get_list_Z sequence
+      (get_list_N positions u))%Z.
 
 (** [positions] lists strictly increasing valid indices whose values in [sequence]
     also strictly increase. *)
 Definition increasing_subseq (sequence : list Z)
-  (positions : list N)
-    : Prop :=
-  indices_valid sequence positions /\ indices_ascending
-    positions /\
+  (positions : list N) : Prop :=
+  indices_valid sequence positions /\ indices_ascending positions /\
   values_increasing sequence positions.
 
 (** [@inside lis_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
@@ -99,8 +96,7 @@ Record valid_input (sequence : list Z) : Prop := {
   (* 1 <= n <= 10^5 *)
   vi_length : 1 <= len sequence <= 10 ^ 5;
   (* every value x satisfies -2^31 <= x < 2^31 *)
-  vi_values : Forall (fun value => (- 2 ^ 31 <= value < 2 ^
-    31)%Z) sequence;
+  vi_values : Forall (fun value => (- 2 ^ 31 <= value < 2 ^ 31)%Z) sequence;
 }.
 
 (** ** Correctness *)
@@ -111,8 +107,7 @@ Record valid_input (sequence : list Z) : Prop := {
 Definition lis_spec (sequence : list Z)
   (output : list N) : Prop :=
   increasing_subseq sequence output /\
-  forall subsequence', increasing_subseq sequence
-    subsequence' ->
+  forall subsequence', increasing_subseq sequence subsequence' ->
     len subsequence' <= len output.
 
 (** ** Complexity *)
@@ -156,10 +151,11 @@ Program lis : array sint -> array uint.
     satisfying [lis_spec]. *)
 Specification lis_correct :
   forall (sequence : list Z) (sequence_arr : array sint),
-  valid_input sequence -> repr sequence_arr sequence ->
+  valid_input sequence ->
+  repr sequence_arr sequence ->
   exists output : list N,
-    repr (lis sequence_arr) output /\ lis_spec sequence
-      output.
+    repr (lis sequence_arr) output /\
+    lis_spec sequence output.
 
 (** ** Complexity *)
 

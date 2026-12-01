@@ -31,21 +31,18 @@ RUBEN
 (** ** [@hide] Environment *)
 
 (* @function        winner
-   @signature       player -> array uint -> array uint -> array uint -> player
-   @math_signature  player -> list N -> list N -> list N -> player
-   @summary         [winner first_player x_lengths y_lengths z_lengths] is
-                    the player who wins the Cuboid Slicing Game when
-                    [first_player] moves first from the cuboids
-                    x_lengths_i x y_lengths_i x z_lengths_i and both play
-                    optimally. A move cuts one cuboid along three planes
-                    through it, leaving up to 8 smaller cuboids; the player
-                    who removes the last cuboid wins.
-                    It runs in at most c1 * ((M + 1)^6 + N) + c2 steps of
-                    the cost model on a valid input, M the largest side
-                    ([max_size] over the three columns) and N the number of
+   @signature       player -> array (uint * uint * uint) -> player
+   @math_signature  player -> list (N * N * N) -> player
+   @summary         [winner first_player cuboids] returns the winner under optimal
+                    play when [first_player] moves first. Each cuboid is given
+                    by its three side lengths. A move cuts one cuboid along
+                    three planes through it, leaving up to eight smaller
+                    cuboids; the player who removes the last cuboid wins.
+                    It runs in at most $c_1 ((M + 1)^6 + N) + c_2$ steps of
+                    the cost model on a valid input, $M$ the largest side
+                    ([largest_side] of the cuboids) and $N$ the number of
                     cuboids (the Grundy table over the canonical cuboids up
-                    to M, M^3 of them with at most M^3 cuts each, then one
-                    fold over the input), for two constants c1, c2.
+                    to M, $M^3$ of them with at most $M^3$ cuts each, and two folds over the input), for two constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray.
@@ -62,17 +59,16 @@ Inductive player := Ruben | Albert.
 (** [@hide] Machine and mathematical player values are
     identical. *)
 Instance repr_player : Repr player player :=
-  fun machine_player math_player => machine_player =
-    math_player.
+  fun machine_player math_player => machine_player = math_player.
 
 (** [@hide] The cost translation of [player] and the witness of a machine
     player (the vocabulary of [KattisLib.Cost]), for the bound below. *)
 Elpi complexity player.
 Instance witness_player : Witness player (fun CM p => player_cost CM p) :=
   fun p => match p with
-           | Ruben => Ruben_cost stepsCM
-           | Albert => Albert_cost stepsCM
-           end.
+  | Ruben => Ruben_cost stepsCM
+  | Albert => Albert_cost stepsCM
+  end.
 
 (** The other player. *)
 Definition opponent (who : player) : player :=
@@ -98,25 +94,23 @@ Definition sides (side cut : N) : list N :=
 Definition pieces
   (x_side y_side z_side x_cut y_cut z_cut : N) : position :=
   filter (fun '(x_rest, y_rest, z_rest) =>
-            ((0 <? x_rest) && (0 <? y_rest) &&
-              (0 <? z_rest))%bool)
-    (flat_map (fun x_rest => flat_map (fun y_rest =>
-       map (fun z_rest => (x_rest, y_rest, z_rest))
-       (sides z_side z_cut)) (sides y_side y_cut))
-         (sides x_side x_cut)).
+    ((0 <? x_rest) && (0 <? y_rest) && (0 <? z_rest))%bool)
+    (flat_map (fun x_rest =>
+      flat_map (fun y_rest =>
+        map (fun z_rest => (x_rest, y_rest, z_rest)) (sides z_side z_cut))
+        (sides y_side y_cut))
+      (sides x_side x_cut)).
 
 (** [move position_before position_after] means that a legal move transforms
     [position_before] into [position_after]: choose a cuboid and three cutting
     planes, and replace that cuboid by its pieces. *)
 Inductive move : position -> position -> Prop :=
   | move_cut :
-    forall before after x_side y_side z_side x_cut y_cut
-    z_cut,
-      1 <= x_cut <= x_side -> 1 <= y_cut <= y_side
-        -> 1 <= z_cut <= z_side ->
+    forall before after x_side y_side z_side x_cut y_cut z_cut,
+      1 <= x_cut <= x_side -> 1 <= y_cut <= y_side ->
+        1 <= z_cut <= z_side ->
       move (before ++ (x_side, y_side, z_side) :: after)
-           (before ++ pieces x_side y_side z_side x_cut
-             y_cut z_cut ++ after).
+        (before ++ pieces x_side y_side z_side x_cut y_cut z_cut ++ after).
 
 (** [wins state] means that the player to move in [state] has a winning strategy;
     [loses state] means that every legal move leaves the next player a winning
@@ -124,36 +118,19 @@ Inductive move : position -> position -> Prop :=
     position. A position with no legal move is losing. *)
 Inductive wins : position -> Prop :=
   | wins_move : forall state next_state,
-      move state next_state -> loses next_state
-        -> wins state
+      move state next_state -> loses next_state ->
+        wins state
 with loses : position -> Prop :=
   | loses_all : forall state,
-      (forall next_state, move state next_state
-        -> wins next_state) ->
+      (forall next_state, move state next_state ->
+        wins next_state) ->
       loses state.
 
-(** The starting cuboids, with side lengths taken from the corresponding entries of
-    [x_lengths], [y_lengths], and [z_lengths]. *)
-Definition initial
-  (x_lengths y_lengths z_lengths : list N) : position :=
-  combine (combine x_lengths y_lengths) z_lengths.
-
-(** [@inside winner_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input
-  (x_lengths y_lengths z_lengths : list N) : Prop := {
-  (* 1 <= N <= 100 *)
-  vi_n : 1 <= len x_lengths <= 100;
-  (* each of the N lines holds the three numbers x, y and z
-    *)
-  vi_ys_len : len y_lengths = len x_lengths;
-  vi_zs_len : len z_lengths = len x_lengths;
-  (* 1 <= x, y, z <= 30 *)
-  vi_xs : Forall
-    (fun x_length => 1 <= x_length <= 30) x_lengths;
-  vi_ys : Forall
-    (fun y_length => 1 <= y_length <= 30) y_lengths;
-  vi_zs : Forall
-    (fun z_length => 1 <= z_length <= 30) z_lengths;
+(** [@inside winner_correct] Input constraints from the Kattis statement. *)
+Record valid_input (first_player : player) (cuboids : position) : Prop := {
+  vi_n : 1 <= len cuboids <= 100;
+  vi_sides : Forall (fun c => 1 <= fst (fst c) <= 30 /\
+    1 <= snd (fst c) <= 30 /\ 1 <= snd c <= 30) cuboids;
 }.
 
 (** ** Correctness *)
@@ -162,19 +139,27 @@ Record valid_input
     The output identifies the winner under optimal play from the initial cuboid
     configuration and starting player. *)
 Definition winner_spec (first_player : player)
-    (x_lengths y_lengths z_lengths : list N)
-      (output : player)
-    : Prop :=
-  (output = first_player <->
-     wins (initial x_lengths y_lengths z_lengths)) /\
-  (output = opponent first_player <->
-     loses (initial x_lengths y_lengths z_lengths)).
+  (cuboids : position) (output : player) : Prop :=
+  (output = first_player <-> wins cuboids) /\
+  (output = opponent first_player <-> loses cuboids).
 
 (** ** Complexity *)
 
-(** [@requirement] Runs in $O((X+Y+Z+1)^6+n)$ steps, where $X$, $Y$, and $Z$ are the maximum side lengths in each dimension and $n$ is the number of cuboids. *)
-Definition winner_time_spec (c1 c2 max_x_lengths max_y_lengths max_z_lengths n_x_lengths steps : nat) : Prop :=
-  (steps <= c1 * ((max_x_lengths + max_y_lengths + max_z_lengths + 1) ^ 6 + n_x_lengths) + c2)%nat.
+(** The longest side of [c], independent of the order of its dimensions. *)
+Definition cuboid_max_side (c : cuboid) : nat :=
+  let '(x, y, z) := c in N.to_nat (N.max x (N.max y z)).
+
+(** The largest dimension of any cuboid in the position, or $0$ for an
+    empty position. This bounds the dimensions needed in the Grundy table. *)
+Fixpoint largest_side (cuboids : position) : nat :=
+  match cuboids with
+  | [] => 0%nat
+  | c :: rest => Nat.max (cuboid_max_side c) (largest_side rest)
+  end.
+
+(** [@requirement] Runs in $O((M+1)^6+n)$ steps for $n$ cuboids with largest side $M$. *)
+Definition winner_time_spec (c1 c2 m n steps : nat) : Prop :=
+  (steps <= c1 * ((m + 1) ^ 6 + n) + c2)%nat.
 
 (** ** Interface *)
 
@@ -182,19 +167,14 @@ Definition winner_time_spec (c1 c2 max_x_lengths max_y_lengths max_z_lengths n_x
     removes one unit-thick slice perpendicular to each axis from one cuboid, leaving up
     to eight smaller cuboids. The player making the last move wins.
     - Input [first_player]: Player making the first move.
-    - Input [x_lengths]: First side length of each cuboid.
-    - Input [y_lengths]: Second side length of each cuboid.
-    - Input [z_lengths]: Third side length of each cuboid.
+    - Input [cuboids]: Side lengths of each cuboid, as [((x, y), z)].
     - Output [output]: The output identifies the winner under optimal play from the initial cuboid configuration and starting player. *)
-Program winner : player -> array uint -> array uint
-  -> array uint -> player.
+Program winner : player -> array (uint * uint * uint) -> player.
 
 (** [@example winner]
     - Sample: 1
     - Input [first_player]: Ruben
-    - Input [x_lengths]: [4]
-    - Input [y_lengths]: [1]
-    - Input [z_lengths]: [7]
+    - Input [cuboids]: [(4, 1, 7)]%N
     - Output [output]: Ruben
 *)
 
@@ -205,22 +185,11 @@ Program winner : player -> array uint -> array uint
     returns a represented output satisfying
     [winner_spec]. *)
 Specification winner_correct :
-  forall (first_player : player)
-    (x_lengths y_lengths z_lengths : list N)
-         (first_player_arg : player)
-         (x_lengths_arr y_lengths_arr z_lengths_arr : array
-           uint),
-  valid_input x_lengths y_lengths z_lengths ->
-  repr first_player_arg first_player ->
-  repr x_lengths_arr x_lengths
-    -> repr y_lengths_arr y_lengths ->
-  repr z_lengths_arr z_lengths ->
-  exists output : player,
-    repr (winner first_player_arg x_lengths_arr
-      y_lengths_arr z_lengths_arr)
-      output /\
-    winner_spec first_player x_lengths y_lengths z_lengths
-      output.
+  forall (first_player : player) (cuboids : position)
+    (first_player_arg : player) (cuboids_arr : array (uint * uint * uint)),
+  valid_input first_player cuboids -> repr first_player_arg first_player -> repr cuboids_arr cuboids ->
+  exists output : player, repr (winner first_player_arg cuboids_arr) output /\
+    winner_spec first_player cuboids output.
 
 (** ** Complexity *)
 
@@ -228,20 +197,15 @@ Specification winner_correct :
     recomputes it and compares) ... *)
 Complexity winner_cost for winner.
 
-(** [@fold complexity bound] ... and runs in at most c1 * ((M + 1)^6 + N) + c2 steps of the cost model on a valid input, M the largest side ([max_size] over the three columns) and N the number of cuboids (the Grundy table over the canonical cuboids up to M, M^3 of them with at most M^3 cuts each, then one fold over the input), for two constants
+(** [@fold complexity bound] ... and runs in at most $c_1 ((M + 1)^6 + N) + c_2$ steps of the cost model on a valid input, $M$ the largest side ([largest_side] of the cuboids) and $N$ the number of cuboids (the Grundy table over the canonical cuboids up to $M$, $M^3$ of them with at most $M^3$ cuts each, and two folds over the input), for two constants
     quantified before the inputs, on every valid input. [@requirement winner_time_spec] *)
 Specification winner_time : exists c1 c2 : nat,
-  forall (first_player : player)
-  (x_lengths y_lengths z_lengths : list N)
-  (first_player_arg : player)
-  (x_lengths_arr y_lengths_arr z_lengths_arr : array
-  uint),
-  valid_input x_lengths y_lengths z_lengths ->
-  repr first_player_arg first_player ->
-  repr x_lengths_arr x_lengths
-  -> repr y_lengths_arr y_lengths ->
-  repr z_lengths_arr z_lengths ->
-  winner_time_spec c1 c2 (max_size x_lengths_arr) (max_size y_lengths_arr) (max_size z_lengths_arr) (size x_lengths_arr) (cost4 winner_cost first_player_arg x_lengths_arr y_lengths_arr z_lengths_arr).
+  forall (first_player : player) (cuboids : position)
+         (first_player_arg : player)
+         (cuboids_arr : array (uint * uint * uint)),
+  valid_input first_player cuboids -> repr first_player_arg first_player -> repr cuboids_arr cuboids ->
+  winner_time_spec c1 c2 (largest_side cuboids) (size cuboids_arr)
+    (cost2 winner_cost first_player_arg cuboids_arr).
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

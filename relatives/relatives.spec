@@ -54,24 +54,21 @@ Definition len {A} (l : list A) : N :=
 (** The two integers have no common integer divisor greater than one. *)
 Definition relatively_prime (first second : N) : Prop :=
   ~ exists common_factor first_cofactor second_cofactor,
-      2 <= common_factor /\ 1 <= first_cofactor /\ 1 <=
-        second_cofactor /\
+      2 <= common_factor /\ 1 <= first_cofactor /\ 1 <= second_cofactor /\
       first = common_factor * first_cofactor /\
       second = common_factor * second_cofactor.
 
 (** [candidate] is a positive integer smaller than [number] and relatively prime
     to [number]. *)
 Definition relative (number candidate : N) : Prop :=
-  1 <= candidate < number /\ relatively_prime candidate
-    number.
+  1 <= candidate < number /\ relatively_prime candidate number.
 
 (** Exactly [count] distinct natural numbers satisfy [property]. *)
 Definition count_of (property : N -> Prop) (count : N) :
   Prop :=
   exists members : list N,
     NoDup members /\
-    (forall candidate, In candidate members <-> property
-      candidate) /\
+    (forall candidate, In candidate members <-> property candidate) /\
     len members = count.
 
 (** [@inside relatives_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
@@ -85,9 +82,7 @@ Record valid_input (number : N) : Prop := {
 (** [@requirement]
     The output counts positive integers smaller than the input that are coprime to it. *)
 Definition relatives_spec
-  (number : N)
-  (output : N)
-  : Prop :=
+  (number : N) (output : N) : Prop :=
   count_of (relative number) output.
 
 (** ** Complexity *)
@@ -125,8 +120,9 @@ Program relatives : uint -> uint.
     returns a represented [output] satisfying
     [relatives_spec]. *)
 Specification relatives_correct : forall (number : N)
-  (number_int : uint),
-  valid_input number -> repr number_int number ->
+                                         (number_int : uint),
+  valid_input number ->
+  repr number_int number ->
   exists output : N,
     repr (relatives number_int) output /\
     relatives_spec number output.

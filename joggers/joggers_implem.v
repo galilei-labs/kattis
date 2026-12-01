@@ -14,6 +14,116 @@ Open Scope bool_scope.
 Open Scope uint63_scope.
 Open Scope array_scope.
 
+Local Open Scope N_scope.
+Definition trail_start (t : trail_record) := fst (fst t).
+Definition trail_end (t : trail_record) := snd (fst t).
+Definition trail_length (t : trail_record) := snd t.
+Fixpoint column_chain (trail_starts trail_ends : list N)
+  (from_node : N)
+    (trails : list N) (to_node : N) : Prop :=
+  match trails with
+  | [] => from_node = to_node
+  | j :: trails' => j < len trail_starts /\
+      ((Prelude.get trail_starts j = from_node /\
+        column_chain trail_starts trail_ends (Prelude.get trail_ends j)
+          trails' to_node) \/
+       (Prelude.get trail_ends j = from_node /\
+        column_chain trail_starts trail_ends (Prelude.get trail_starts j)
+          trails' to_node))
+  end.
+
+Definition column_route (trail_starts trail_ends : list N)
+  (from_node : N)
+    (trails : list N) (to_node : N) : Prop :=
+  column_chain trail_starts trail_ends from_node trails to_node /\
+    NoDup trails.
+
+Definition column_in_woods (trail_lengths : list N)
+  (spot : place) : Prop :=
+  fst spot < len trail_lengths /\
+  (0 <= snd spot <= rN (Prelude.get trail_lengths (fst spot)))%R.
+
+Definition column_at_inter
+  (trail_starts trail_ends trail_lengths : list N)
+    (spot : place) (intersection : N) : Prop :=
+  (snd spot = 0%R /\ Prelude.get trail_starts (fst spot) =
+    intersection) \/
+  (snd spot = rN (Prelude.get trail_lengths (fst spot)) /\
+   Prelude.get trail_ends (fst spot) = intersection).
+
+Definition column_leg_ok
+  (trail_starts trail_ends trail_lengths : list N)
+    (spot next_spot : place) : Prop :=
+  fst spot = fst next_spot \/
+  exists intersection,
+    column_at_inter trail_starts trail_ends trail_lengths spot
+      intersection /\
+    column_at_inter trail_starts trail_ends trail_lengths next_spot
+      intersection.
+
+Fixpoint column_legs_ok
+  (trail_starts trail_ends trail_lengths : list N)
+    (spot : place) (turns : list place) : Prop :=
+  match turns with
+  | [] => True
+  | next_spot :: turns' =>
+      column_leg_ok trail_starts trail_ends trail_lengths spot
+        next_spot /\
+      column_legs_ok trail_starts trail_ends trail_lengths
+        next_spot turns'
+  end.
+
+Definition column_jog
+  (trail_starts trail_ends trail_lengths : list N)
+    (jog_distance : N) (spot : place) (turns : list place) :
+      Prop :=
+  Forall (column_in_woods trail_lengths) (spot :: turns) /\
+  column_at_inter trail_starts trail_ends trail_lengths spot 1 /\
+  column_at_inter trail_starts trail_ends trail_lengths (last turns
+    spot) 1 /\
+  column_legs_ok trail_starts trail_ends trail_lengths spot turns
+    /\
+  run_len spot turns = rN jog_distance.
+
+Definition column_used
+  (trail_starts trail_ends trail_lengths : list N)
+    (jog_distance j : N) : Prop :=
+  exists spot turns,
+    column_jog trail_starts trail_ends trail_lengths jog_distance
+      spot turns /\
+    runs_on j spot turns.
+
+Definition column_safe (jog_distance : N)
+    (trail_starts trail_ends trail_lengths lamps new_lamps :
+      list N)
+    : Prop :=
+  forall j, j < len trail_starts ->
+    column_used trail_starts trail_ends trail_lengths jog_distance
+      j ->
+    lit lamps new_lamps (Prelude.get trail_starts j) \/
+    lit lamps new_lamps (Prelude.get trail_ends j).
+
+
+Definition joggers_columns_spec
+  (intersection_count jog_distance : N)
+    (trail_starts trail_ends trail_lengths lamps : list N)
+    (output : N) : Prop :=
+  (exists new_lamps, placement intersection_count new_lamps
+    /\
+     column_safe jog_distance trail_starts trail_ends trail_lengths
+       lamps
+       new_lamps /\
+     len new_lamps = output) /\
+  (forall new_lamps, placement intersection_count new_lamps
+    ->
+     column_safe jog_distance trail_starts trail_ends trail_lengths
+       lamps
+       new_lamps ->
+     output <= len new_lamps).
+
+Local Close Scope N_scope.
+
+
 Unset Lia Cache.
 
 Ltac sia := zify; Z.to_euclidean_division_equations; lia.
@@ -113,12 +223,25 @@ Qed.
 (* Half-edge k (0 <= k < 2m): trail k seen from a_k when k < m, trail
    k - m seen from b_{k-m} otherwise.  [ep] is its tail, [oth] its head,
    [eid] its trail. *)
-Definition ep (xa xb : array int) (m k : int) : int :=
-  if k <? m then xa.[k] else xb.[k - m].
+Definition trail_array := array (uint * uint * uint).
+Definition start_at (xe : trail_array) i : int := fst (fst xe.[i]).
+Definition end_at (xe : trail_array) i : int := snd (fst xe.[i]).
+Definition length_at (xe : trail_array) i : int := snd xe.[i].
+Elpi complexity fst.
+Elpi complexity snd.
+Elpi complexity start_at.
+Elpi complexity end_at.
+Elpi complexity length_at.
+#[global] Arguments start_at_cost : simpl never.
+#[global] Arguments end_at_cost : simpl never.
+#[global] Arguments length_at_cost : simpl never.
+
+Definition ep (xe : trail_array) (m k : int) : int :=
+  if k <? m then (start_at xe (k)) else (end_at xe (k - m)).
 Elpi complexity ep.
 #[global] Arguments ep_cost : simpl never.
-Definition oth (xa xb : array int) (m k : int) : int :=
-  if k <? m then xb.[k] else xa.[k - m].
+Definition oth (xe : trail_array) (m k : int) : int :=
+  if k <? m then (end_at xe (k)) else (start_at xe (k - m)).
 Elpi complexity oth.
 #[global] Arguments oth_cost : simpl never.
 Definition eid (m k : int) : int := if k <? m then k else k - m.
@@ -137,12 +260,12 @@ Elpi complexity lamp_loop.
 #[global] Arguments lamp_loop_cost : simpl never.
 
 (* degree count: cnt.[w] = number of half-edges with tail w *)
-Fixpoint cnt_loop (xa xb : array int) (m K i : int) (cnt : array int)
+Fixpoint cnt_loop (xe : trail_array) (m K i : int) (cnt : array int)
     (H : Acc (Zwf 0) (gap K i)) {struct H} : array int :=
   match bdec (i <? K) with
   | left Hi =>
-      let w := ep xa xb m i in
-      cnt_loop xa xb m K (i + 1) cnt.[w <- cnt.[w] + 1]
+      let w := ep xe m i in
+      cnt_loop xe m K (i + 1) cnt.[w <- cnt.[w] + 1]
         (Acc_inv H (dec_step K i Hi))
   | right _ => cnt
   end.
@@ -163,13 +286,13 @@ Elpi complexity off_loop.
 #[global] Arguments off_loop_cost : simpl never.
 
 (* CSR targets: the half-edges of w at slots off.[w] .. off.[w+1]-1 *)
-Fixpoint fill_loop (xa xb : array int) (m K i : int) (cur adj : array int)
+Fixpoint fill_loop (xe : trail_array) (m K i : int) (cur adj : array int)
     (H : Acc (Zwf 0) (gap K i)) {struct H} : array int :=
   match bdec (i <? K) with
   | left Hi =>
-      let w := ep xa xb m i in
+      let w := ep xe m i in
       let c := cur.[w] in
-      fill_loop xa xb m K (i + 1) cur.[w <- c + 1] adj.[c <- i]
+      fill_loop xe m K (i + 1) cur.[w <- c + 1] adj.[c <- i]
         (Acc_inv H (dec_step K i Hi))
   | right _ => adj
   end.
@@ -194,34 +317,34 @@ Elpi complexity ord.
 Elpi complexity tl.
 
 (* Scan the slots i .. hi-1 of intersection u (at distance du). *)
-Fixpoint scan_loop (xa xb xd : array int) (m : int) (adj : array int)
+Fixpoint scan_loop (xe : trail_array) (m : int) (adj : array int)
     (u du hi i : int) (st : bst) (H : Acc (Zwf 0) (gap hi i)) {struct H} : bst :=
   match bdec (i <? hi) with
   | left Hi =>
       let k := adj.[i] in
-      let w := oth xa xb m k in
+      let w := oth xe m k in
       let st' :=
         if (vis st).[w] then st
         else
           let e := eid m k in
-          Bst ((vis st).[w <- true]) ((dst st).[w <- du + xd.[e]])
+          Bst ((vis st).[w <- true]) ((dst st).[w <- du + (length_at xe (e))])
               ((par st).[w <- u]) ((pe st).[w <- e])
               ((ord st).[tl st <- w]) (tl st + 1) in
-      scan_loop xa xb xd m adj u du hi (i + 1) st' (Acc_inv H (dec_step hi i Hi))
+      scan_loop xe m adj u du hi (i + 1) st' (Acc_inv H (dec_step hi i Hi))
   | right _ => st
   end.
 Elpi complexity scan_loop.
 #[global] Arguments scan_loop_cost : simpl never.
 
 (* Breadth-first traversal: pop the queue at h. *)
-Fixpoint bfs_loop (xa xb xd : array int) (m : int) (adj off : array int)
+Fixpoint bfs_loop (xe : trail_array) (m : int) (adj off : array int)
     (h : int) (st : bst) (H : Acc (Zwf 0) (gap max_int h)) {struct H} : bst :=
   match bdec (h <? tl st) with
   | left Hh =>
       let u := (ord st).[h] in
-      let st' := scan_loop xa xb xd m adj u ((dst st).[u]) off.[u + 1] off.[u] st
+      let st' := scan_loop xe m adj u ((dst st).[u]) off.[u + 1] off.[u] st
                    (Zwf_well_founded 0 _) in
-      bfs_loop xa xb xd m adj off (h + 1) st' (Acc_inv H (dec_lt h (tl st) Hh))
+      bfs_loop xe m adj off (h + 1) st' (Acc_inv H (dec_lt h (tl st) Hh))
   | right _ => st
   end.
 Elpi complexity bfs_loop.
@@ -230,10 +353,8 @@ Elpi complexity bfs_loop.
 Elpi complexity andb.
 Elpi complexity orb.
 Elpi complexity negb.
-Elpi complexity fst.
-Elpi complexity snd.
 
-(* Bottom-up sweep, in reverse visit order: a used trail from v to its
+(* Bottom-up sweep, in reverse visit order: a column_used trail from v to its
    parent p with neither end lit gets a new lamp at p. *)
 Fixpoint sweep_loop (s : int) (inl : array bool) (ord par dst : array int)
     (i : int) (ch : array bool) (c : int) (H : Acc (Zwf 0) (φ i)) {struct H} : int :=
@@ -251,21 +372,21 @@ Fixpoint sweep_loop (s : int) (inl : array bool) (ord par dst : array int)
 Elpi complexity sweep_loop.
 #[global] Arguments sweep_loop_cost : simpl never.
 
-Definition joggers_impl (n s : int) (xa xb xd xl : array int) : int :=
-  let m := PArray.length xa in
+Definition joggers_impl (n s : int) (xe : trail_array) (xl : array int) : int :=
+  let m := PArray.length xe in
   let K := m + m in
   let V := n + 1 in
   let inl := lamp_loop xl (PArray.length xl) 0 (PArray.make V false)
                (Zwf_well_founded 0 _) in
-  let cnt := cnt_loop xa xb m K 0 (PArray.make V 0) (Zwf_well_founded 0 _) in
+  let cnt := cnt_loop xe m K 0 (PArray.make V 0) (Zwf_well_founded 0 _) in
   let oc := off_loop cnt V 0 (PArray.make (V + 1) 0) (PArray.make V 0)
               (Zwf_well_founded 0 _) in
-  let adj := fill_loop xa xb m K 0 (snd oc) (PArray.make K 0)
+  let adj := fill_loop xe m K 0 (snd oc) (PArray.make K 0)
                (Zwf_well_founded 0 _) in
   let st0 := Bst ((PArray.make V false).[1 <- true]) (PArray.make V 0)
                  (PArray.make V 0) (PArray.make V 0)
                  ((PArray.make n 0).[0 <- 1]) 1 in
-  let st := bfs_loop xa xb xd m adj (fst oc) 0 st0 (Zwf_well_founded 0 _) in
+  let st := bfs_loop xe m adj (fst oc) 0 st0 (Zwf_well_founded 0 _) in
   sweep_loop s inl (ord st) (par st) (dst st) (tl st - 1) (PArray.make V false) 0
     (Zwf_well_founded 0 _).
 Elpi complexity joggers_impl.
@@ -281,12 +402,12 @@ Lemma lamp_loop_eq : forall xl L i inl H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma cnt_loop_eq : forall xa xb m K i cnt H,
-  cnt_loop xa xb m K i cnt H =
+Lemma cnt_loop_eq : forall xe m K i cnt H,
+  cnt_loop xe m K i cnt H =
   match bdec (i <? K) with
   | left Hi =>
-      let w := ep xa xb m i in
-      cnt_loop xa xb m K (i + 1) cnt.[w <- cnt.[w] + 1]
+      let w := ep xe m i in
+      cnt_loop xe m K (i + 1) cnt.[w <- cnt.[w] + 1]
         (Acc_inv H (dec_step K i Hi))
   | right _ => cnt
   end.
@@ -303,44 +424,44 @@ Lemma off_loop_eq : forall cnt V v off cur H,
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma fill_loop_eq : forall xa xb m K i cur adj H,
-  fill_loop xa xb m K i cur adj H =
+Lemma fill_loop_eq : forall xe m K i cur adj H,
+  fill_loop xe m K i cur adj H =
   match bdec (i <? K) with
   | left Hi =>
-      let w := ep xa xb m i in
+      let w := ep xe m i in
       let c := cur.[w] in
-      fill_loop xa xb m K (i + 1) cur.[w <- c + 1] adj.[c <- i]
+      fill_loop xe m K (i + 1) cur.[w <- c + 1] adj.[c <- i]
         (Acc_inv H (dec_step K i Hi))
   | right _ => adj
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma scan_loop_eq : forall xa xb xd m adj u du hi i st H,
-  scan_loop xa xb xd m adj u du hi i st H =
+Lemma scan_loop_eq : forall xe m adj u du hi i st H,
+  scan_loop xe m adj u du hi i st H =
   match bdec (i <? hi) with
   | left Hi =>
       let k := adj.[i] in
-      let w := oth xa xb m k in
+      let w := oth xe m k in
       let st' :=
         if (vis st).[w] then st
         else
           let e := eid m k in
-          Bst ((vis st).[w <- true]) ((dst st).[w <- du + xd.[e]])
+          Bst ((vis st).[w <- true]) ((dst st).[w <- du + (length_at xe (e))])
               ((par st).[w <- u]) ((pe st).[w <- e])
               ((ord st).[tl st <- w]) (tl st + 1) in
-      scan_loop xa xb xd m adj u du hi (i + 1) st' (Acc_inv H (dec_step hi i Hi))
+      scan_loop xe m adj u du hi (i + 1) st' (Acc_inv H (dec_step hi i Hi))
   | right _ => st
   end.
 Proof. intros. destruct H. reflexivity. Qed.
 
-Lemma bfs_loop_eq : forall xa xb xd m adj off h st H,
-  bfs_loop xa xb xd m adj off h st H =
+Lemma bfs_loop_eq : forall xe m adj off h st H,
+  bfs_loop xe m adj off h st H =
   match bdec (h <? tl st) with
   | left Hh =>
       let u := (ord st).[h] in
-      let st' := scan_loop xa xb xd m adj u ((dst st).[u]) off.[u + 1] off.[u] st
+      let st' := scan_loop xe m adj u ((dst st).[u]) off.[u + 1] off.[u] st
                    (Zwf_well_founded 0 _) in
-      bfs_loop xa xb xd m adj off (h + 1) st' (Acc_inv H (dec_lt h (tl st) Hh))
+      bfs_loop xe m adj off (h + 1) st' (Acc_inv H (dec_lt h (tl st) Hh))
   | right _ => st
   end.
 Proof. intros. destruct H. reflexivity. Qed.
@@ -411,19 +532,19 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Section CSR.
-Variables (xa xb : array int) (m V : int).
+Variables (xe : trail_array) (m V : int).
 Hypothesis Hm : ((φ m) <= 100000)%Z.
 Hypothesis HV : (1 <= (φ V) <= 100000)%Z.
 Hypothesis Hep : forall k : int, ((φ k) < 2 * (φ m))%Z ->
-  (1 <= (φ (ep xa xb m k)) < (φ V))%Z.
+  (1 <= (φ (ep xe m k)) < (φ V))%Z.
 
-Definition epz (i : nat) : Z := (φ (ep xa xb m (of_Z (Z.of_nat i)))).
+Definition epz (i : nat) : Z := (φ (ep xe m (of_Z (Z.of_nat i)))).
 Definition cntN (k : nat) (w : Z) : Z :=
   sumN (fun i => if Z.eqb (epz i) w then 1 else 0)%Z k.
 Definition K2 : nat := Z.to_nat (2 * (φ m)).
 Definition offZ (w : Z) : Z := sumN (fun v => cntN K2 (Z.of_nat v)) (Z.to_nat w).
 
-Lemma epz_int : forall i : int, epz (Z.to_nat (φ i)) = (φ (ep xa xb m i)).
+Lemma epz_int : forall i : int, epz (Z.to_nat (φ i)) = (φ (ep xe m i)).
 Proof.
   intros i. unfold epz. rewrite Z2Nat.id by (pose proof (to_Z_bounded i); lia).
   rewrite of_to_Z. reflexivity.
@@ -497,9 +618,9 @@ Lemma cnt_loop_spec : forall z (i : int) (cnt : array int) H,
   ((φ i) <= (φ (m + m)))%Z ->
   PArray.length cnt = V ->
   (forall w : int, ((φ w) < (φ V))%Z -> (φ (cnt.[w])) = cntN (Z.to_nat (φ i)) (φ w)) ->
-  PArray.length (cnt_loop xa xb m (m + m) i cnt H) = V /\
+  PArray.length (cnt_loop xe m (m + m) i cnt H) = V /\
   forall w : int, ((φ w) < (φ V))%Z ->
-    (φ ((cnt_loop xa xb m (m + m) i cnt H).[w])) = cntN K2 (φ w).
+    (φ ((cnt_loop xe m (m + m) i cnt H).[w])) = cntN K2 (φ w).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i cnt H Hz Hi Hl Hc.
@@ -514,14 +635,14 @@ Proof.
     + rewrite alength_set. exact Hl.
     + intros w Hw'. rewrite Hi1, Z2Nat.inj_add, Nat.add_1_r by lia.
       rewrite cntN_S, epz_int.
-      destruct (eqs (ep xa xb m i) w) as [E|E].
+      destruct (eqs (ep xe m i) w) as [E|E].
       * subst w. rewrite aget_set_same by (rewrite Hl; rewrite ltb_spec; lia).
         rewrite Z.eqb_refl.
-        pose proof (cntN_le (Z.to_nat (φ i)) (φ (ep xa xb m i))).
+        pose proof (cntN_le (Z.to_nat (φ i)) (φ (ep xe m i))).
         rewrite add_spec, Hc by lia. change (φ 1) with 1%Z.
         rewrite Z.mod_small; [lia|]. rewrite wB_val. lia.
       * rewrite aget_set_other by exact E. rewrite Hc by exact Hw'.
-        destruct (Z.eqb_spec (φ (ep xa xb m i)) (φ w)) as [E'|E'];
+        destruct (Z.eqb_spec (φ (ep xe m i)) (φ w)) as [E'|E'];
           [apply to_Z_inj in E'; contradiction | lia].
   - rewrite <- Bool.not_true_iff_false, ltb_spec in Hk.
     split; [exact Hl|]. intros w Hw. rewrite Hc by exact Hw.
@@ -592,15 +713,15 @@ Lemma fill_loop_spec : forall z (i : int) (cur adj : array int) H,
   (forall w : int, ((φ w) < (φ V))%Z ->
      (φ (cur.[w])) = (offZ (φ w) + cntN (Z.to_nat (φ i)) (φ w))%Z) ->
   (forall (w sl : int), ((φ w) < (φ V))%Z -> (offZ (φ w) <= (φ sl) < (φ (cur.[w])))%Z ->
-     ep xa xb m adj.[sl] = w /\ ((φ (adj.[sl])) < (φ i))%Z) ->
+     ep xe m adj.[sl] = w /\ ((φ (adj.[sl])) < (φ i))%Z) ->
   (forall k : int, ((φ k) < (φ i))%Z -> exists sl : int,
-     (offZ (φ (ep xa xb m k)) <= (φ sl) < (φ (cur.[ep xa xb m k])))%Z /\ adj.[sl] = k) ->
-  let r := fill_loop xa xb m (m + m) i cur adj H in
+     (offZ (φ (ep xe m k)) <= (φ sl) < (φ (cur.[ep xe m k])))%Z /\ adj.[sl] = k) ->
+  let r := fill_loop xe m (m + m) i cur adj H in
   (forall (w sl : int), ((φ w) < (φ V))%Z ->
      ((φ (off.[w])) <= (φ sl) < (φ (off.[w + 1])))%Z ->
-     ep xa xb m r.[sl] = w /\ ((φ (r.[sl])) < 2 * (φ m))%Z) /\
+     ep xe m r.[sl] = w /\ ((φ (r.[sl])) < 2 * (φ m))%Z) /\
   (forall k : int, ((φ k) < 2 * (φ m))%Z -> exists sl : int,
-     ((φ (off.[ep xa xb m k])) <= (φ sl) < (φ (off.[ep xa xb m k + 1])))%Z /\ r.[sl] = k).
+     ((φ (off.[ep xe m k])) <= (φ sl) < (φ (off.[ep xe m k + 1])))%Z /\ r.[sl] = k).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i cur adj H Hz Hi Hlc Hla Hcur Hsound Hcomp.
@@ -608,7 +729,7 @@ Proof.
   - pose proof Hk as Hk'. rewrite ltb_spec, K_val in Hk'.
     assert (Hi1 : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
     pose proof (to_Z_bounded i) as Bi.
-    set (w := ep xa xb m i).
+    set (w := ep xe m i).
     pose proof (Hep i ltac:(lia)) as Hw. fold w in Hw.
     (* the write position *)
     assert (Hc : (φ (cur.[w])) = (offZ (φ w) + cntN (Z.to_nat (φ i)) (φ w))%Z)
@@ -679,15 +800,15 @@ Proof.
         exists sl.
         assert (Es : sl <> cur.[w]).
         { intro F. subst sl.
-          destruct (eqs (ep xa xb m k) w) as [E|E].
+          destruct (eqs (ep xe m k) w) as [E|E].
           - rewrite E in Hsl. lia.
-          - pose proof (Hcb (ep xa xb m k) ltac:(lia)).
-            apply (slot_disj (φ w) (φ (ep xa xb m k)) (φ (cur.[w])) (φ (cur.[w])));
+          - pose proof (Hcb (ep xe m k) ltac:(lia)).
+            apply (slot_disj (φ w) (φ (ep xe m k)) (φ (cur.[w])) (φ (cur.[w])));
               try lia.
             all: try (intro F; apply E; apply to_Z_inj; auto). }
         rewrite (aget_set_other adj (cur.[w]) sl i) by (intro F; apply Es; auto).
         split; [|exact Ha].
-        destruct (eqs w (ep xa xb m k)) as [E|E].
+        destruct (eqs w (ep xe m k)) as [E|E].
         -- rewrite <- E in *. rewrite aget_set_same by (rewrite Hlc, ltb_spec; lia).
            lia.
         -- rewrite aget_set_other by exact E. exact Hsl.
@@ -799,27 +920,27 @@ Qed.
 (* ------------------------------------------------------------------ *)
 
 Section BFS.
-Variables (xa xb xd : array int) (m n : int) (adj off : array int).
+Variables (xe : trail_array) (m n : int) (adj off : array int).
 Hypothesis Hn : (2 <= (φ n) <= 50000)%Z.
 Hypothesis Hmn : (φ m) = ((φ n) - 1)%Z.
-Hypothesis HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xa.[k])) <= (φ n))%Z.
-Hypothesis HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xb.[k])) <= (φ n))%Z.
-Hypothesis HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xd.[k])) <= 100)%Z.
+Hypothesis HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((start_at xe (k)))) <= (φ n))%Z.
+Hypothesis HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((end_at xe (k)))) <= (φ n))%Z.
+Hypothesis HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((length_at xe (k)))) <= 100)%Z.
 Hypothesis HC1 : forall u sl : int, (1 <= (φ u) <= (φ n))%Z ->
   ((φ (off.[u])) <= (φ sl) < (φ (off.[u + 1])))%Z ->
-  ep xa xb m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
+  ep xe m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
 Hypothesis HC2 : forall k : int, ((φ k) < 2 * (φ m))%Z -> exists sl : int,
-  ((φ (off.[ep xa xb m k])) <= (φ sl) < (φ (off.[ep xa xb m k + 1])))%Z /\ adj.[sl] = k.
+  ((φ (off.[ep xe m k])) <= (φ sl) < (φ (off.[ep xe m k + 1])))%Z /\ adj.[sl] = k.
 
 Definition rel (e p w : int) : Prop :=
-  (xa.[e] = p /\ xb.[e] = w) \/ (xb.[e] = p /\ xa.[e] = w).
+  ((start_at xe (e)) = p /\ (end_at xe (e)) = w) \/ ((end_at xe (e)) = p /\ (start_at xe (e)) = w).
 
 Lemma n1_val : (φ (n + 1)) = ((φ n) + 1)%Z.
 Proof. sia. Qed.
 
 Lemma he_facts : forall k : int, ((φ k) < 2 * (φ m))%Z ->
-  ((φ (eid m k)) < (φ m))%Z /\ rel (eid m k) (ep xa xb m k) (oth xa xb m k) /\
-  (1 <= (φ (oth xa xb m k)) <= (φ n))%Z /\ (1 <= (φ (ep xa xb m k)) <= (φ n))%Z.
+  ((φ (eid m k)) < (φ m))%Z /\ rel (eid m k) (ep xe m k) (oth xe m k) /\
+  (1 <= (φ (oth xe m k)) <= (φ n))%Z /\ (1 <= (φ (ep xe m k)) <= (φ n))%Z.
 Proof.
   intros k Hk. unfold eid, oth, ep, rel.
   destruct (k <? m) eqn:E.
@@ -851,17 +972,17 @@ Record Inv (h : int) (st : bst) : Prop := {
      rel ((pe st).[(ord st).[t]]) ((par st).[(ord st).[t]]) ((ord st).[t]) /\
      (exists t' : int, ((φ t') < (φ t))%Z /\ (ord st).[t'] = (par st).[(ord st).[t]]) /\
      (φ ((dst st).[(ord st).[t]])) =
-       ((φ ((dst st).[(par st).[(ord st).[t]]])) + (φ (xd.[(pe st).[(ord st).[t]]])))%Z;
+       ((φ ((dst st).[(par st).[(ord st).[t]]])) + (φ (length_at xe ((pe st).[(ord st).[t]]))))%Z;
   iv_db : forall t : int, ((φ t) < (φ (tl st)))%Z ->
      ((φ ((dst st).[(ord st).[t]])) <= 100 * (φ t))%Z;
   iv_done : forall t : int, ((φ t) < (φ h))%Z -> forall k : int, ((φ k) < 2 * (φ m))%Z ->
-     ep xa xb m k = (ord st).[t] -> (vis st).[oth xa xb m k] = true
+     ep xe m k = (ord st).[t] -> (vis st).[oth xe m k] = true
 }.
 
 Lemma push_inv : forall h V0 D0 P0 E0 O0 T0 u du w e,
   Inv h (Bst V0 D0 P0 E0 O0 T0) -> ((φ h) < (φ T0))%Z -> O0.[h] = u -> D0.[u] = du ->
   (1 <= (φ w) <= (φ n))%Z -> V0.[w] = false -> ((φ e) < (φ m))%Z -> rel e u w ->
-  Inv h (Bst V0.[w <- true] D0.[w <- du + xd.[e]] P0.[w <- u] E0.[w <- e]
+  Inv h (Bst V0.[w <- true] D0.[w <- du + (length_at xe (e))] P0.[w <- u] E0.[w <- e]
              O0.[T0 <- w] (T0 + 1)).
 Proof.
   intros h V0 D0 P0 E0 O0 T0 u du w e Hinv Hh Hu Hdu Hw Hvw He Hrel.
@@ -903,7 +1024,7 @@ Proof.
   assert (Bw : (w <? n + 1) = true) by (rewrite ltb_spec; lia).
   assert (BT : (T0 <? n) = true) by (rewrite ltb_spec; lia).
   assert (Hdu_b : ((φ du) <= 100 * (φ h))%Z) by (rewrite <- Hdu, <- Hu; apply Db; lia).
-  assert (Hde : (φ (du + xd.[e])) = ((φ du) + (φ (xd.[e])))%Z).
+  assert (Hde : (φ (du + (length_at xe (e)))) = ((φ du) + (φ ((length_at xe (e)))))%Z).
   { pose proof (HD e He). rewrite add_spec. apply Z.mod_small. rewrite wB_val.
     pose proof (to_Z_bounded du). lia. }
   assert (O0T : forall t : int, ((φ t) < (φ T0))%Z -> O0.[T0 <- w].[t] = O0.[t]).
@@ -987,11 +1108,11 @@ Lemma scan_spec : forall h u du hi z i st H,
   gap hi i = z -> Inv h st -> ((φ h) < (φ (tl st)))%Z -> (ord st).[h] = u ->
   (dst st).[u] = du -> hi = off.[u + 1] -> ((φ (off.[u])) <= (φ i))%Z ->
   (forall sl : int, ((φ (off.[u])) <= (φ sl) < (φ i))%Z ->
-     (vis st).[oth xa xb m (adj.[sl])] = true) ->
-  let r := scan_loop xa xb xd m adj u du hi i st H in
+     (vis st).[oth xe m (adj.[sl])] = true) ->
+  let r := scan_loop xe m adj u du hi i st H in
   Inv h r /\ ((φ h) < (φ (tl r)))%Z /\ (ord r).[h] = u /\ (dst r).[u] = du /\
   (forall sl : int, ((φ (off.[u])) <= (φ sl) < (φ hi))%Z ->
-     (vis r).[oth xa xb m (adj.[sl])] = true).
+     (vis r).[oth xe m (adj.[sl])] = true).
 Proof.
   intros h u du hi z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i st H Hz Hinv Hh Hu Hdu Hhi Hi Hsl.
@@ -1004,7 +1125,7 @@ Proof.
     rewrite Hep in Hrel.
     cbv zeta.
     destruct st as [V0 D0 P0 E0 O0 T0]. cbn [vis dst par pe ord tl] in *.
-    destruct (V0.[oth xa xb m (adj.[i])]) eqn:Hv.
+    destruct (V0.[oth xe m (adj.[i])]) eqn:Hv.
     + eapply IH; [ | reflexivity | exact Hinv | exact Hh | exact Hu | exact Hdu
                  | exact Hhi | lia | ].
       * rewrite <- Hz. apply dec_step. exact Hk.
@@ -1012,7 +1133,7 @@ Proof.
         destruct (eqs sl i) as [E|E]; [subst sl; exact Hv|].
         apply Hsl. assert ((φ sl) <> (φ i)) by (intro F; apply E; apply to_Z_inj; exact F).
         lia.
-    + set (w := oth xa xb m (adj.[i])) in *.
+    + set (w := oth xe m (adj.[i])) in *.
       set (e := eid m (adj.[i])) in *.
       pose proof (push_inv h V0 D0 P0 E0 O0 T0 u du w e Hinv Hh Hu Hdu Hw Hv He Hrel)
         as Hinv'.
@@ -1041,7 +1162,7 @@ Qed.
 
 Lemma inv_next : forall h st u, Inv h st -> ((φ h) < (φ (tl st)))%Z -> (ord st).[h] = u ->
   (forall sl : int, ((φ (off.[u])) <= (φ sl) < (φ (off.[u + 1])))%Z ->
-     (vis st).[oth xa xb m (adj.[sl])] = true) ->
+     (vis st).[oth xe m (adj.[sl])] = true) ->
   Inv (h + 1) st.
 Proof.
   intros h st u Hinv Hh Hu Hsl.
@@ -1057,7 +1178,7 @@ Proof.
 Qed.
 
 Lemma bfs_spec : forall z h st H, gap max_int h = z -> Inv h st ->
-  Inv (tl (bfs_loop xa xb xd m adj off h st H)) (bfs_loop xa xb xd m adj off h st H).
+  Inv (tl (bfs_loop xe m adj off h st H)) (bfs_loop xe m adj off h st H).
 Proof.
   intros z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros h st H Hz Hinv.
@@ -1274,7 +1395,7 @@ Qed.
 End Sweep.
 
 (* ------------------------------------------------------------------ *)
-(* The joggers on the math side: a trail is used iff its end nearer    *)
+(* The joggers on the math side: a trail is column_used iff its end nearer    *)
 (* to the campus is less than s/2 away                                 *)
 (* ------------------------------------------------------------------ *)
 
@@ -1340,7 +1461,7 @@ Definition Dp (q : place) : R :=
   then rN (dist (getl a (fst q))) + snd q
   else rN (dist (getl a (fst q))) - snd q.
 
-Lemma Dp_inter : forall q v, in_woods d q -> at_inter a b d q v -> Dp q = rN (dist v).
+Lemma Dp_inter : forall q v, column_in_woods d q -> column_at_inter a b d q v -> Dp q = rN (dist v).
 Proof.
   intros [j x] v [Hj _] Hat. unfold Dp. cbn [fst snd] in *.
   rewrite Hld in Hj.
@@ -1355,7 +1476,7 @@ Qed.
 Lemma leg_len_nonneg : forall p q, 0 <= leg_len p q.
 Proof. intros. unfold leg_len. destruct (N.eqb _ _); [apply Rabs_pos | lra]. Qed.
 
-Lemma leg_D : forall p q, in_woods d p -> in_woods d q -> leg_ok a b d p q ->
+Lemma leg_D : forall p q, column_in_woods d p -> column_in_woods d q -> column_leg_ok a b d p q ->
   Rabs (Dp p - Dp q) <= leg_len p q.
 Proof.
   intros p q Hp Hq [E|(v & Hpv & Hqv)].
@@ -1370,12 +1491,12 @@ Proof.
     apply leg_len_nonneg.
 Qed.
 
-Lemma run_D : forall ps p, Forall (in_woods d) (p :: ps) -> legs_ok a b d p ps ->
+Lemma run_D : forall ps p, Forall (column_in_woods d) (p :: ps) -> column_legs_ok a b d p ps ->
   forall q, In q (p :: ps) -> 2 * Dp q - Dp p - Dp (last ps p) <= run_len p ps.
 Proof.
   induction ps as [|r ps IH]; intros p Hf Hl q Hq.
   - destruct Hq as [<-|[]]. simpl. lra.
-  - rewrite last_cons. cbn [run_len]. cbn [legs_ok] in Hl. destruct Hl as [Hpr Hl].
+  - rewrite last_cons. cbn [run_len]. cbn [column_legs_ok] in Hl. destruct Hl as [Hpr Hl].
     inversion Hf as [|? ? Hp Hf']. subst.
     inversion Hf' as [|? ? Hr _]. subst.
     pose proof (leg_D p r Hp Hr Hpr) as L.
@@ -1399,16 +1520,16 @@ Qed.
 Lemma used_nec : forall j pp c, (j < len a)%N ->
   ((getl a j = pp /\ getl b j = c) \/ (getl b j = pp /\ getl a j = c)) ->
   dist c = (dist pp + getl d j)%N ->
-  used a b d s j -> (2 * dist pp < s)%N.
+  column_used a b d s j -> (2 * dist pp < s)%N.
 Proof.
   intros j pp c Hj Hor Hc (p0 & ps & (Hf & H0 & Hlast & Hl & Hlen) & Hrun).
   destruct (runs_on_in j ps p0 Hrun) as (q & r & Iq & Ir & Fq & Fr & Nqr).
-  assert (Wq : in_woods d q) by (rewrite Forall_forall in Hf; apply Hf; exact Iq).
-  assert (Wr : in_woods d r) by (rewrite Forall_forall in Hf; apply Hf; exact Ir).
+  assert (Wq : column_in_woods d q) by (rewrite Forall_forall in Hf; apply Hf; exact Iq).
+  assert (Wr : column_in_woods d r) by (rewrite Forall_forall in Hf; apply Hf; exact Ir).
   pose proof (run_D ps p0 Hf Hl q Iq) as Rq.
   pose proof (run_D ps p0 Hf Hl r Ir) as Rr.
-  assert (W0 : in_woods d p0) by (rewrite Forall_forall in Hf; apply Hf; left; reflexivity).
-  assert (WL : in_woods d (last ps p0)).
+  assert (W0 : column_in_woods d p0) by (rewrite Forall_forall in Hf; apply Hf; left; reflexivity).
+  assert (WL : column_in_woods d (last ps p0)).
   { rewrite Forall_forall in Hf; apply Hf. destruct ps as [|x ps];
       [left; reflexivity | right; apply last_In; discriminate]. }
   assert (Z0 : rN (dist 1%N) = 0) by (rewrite Hd1; unfold rN; change (Z.of_N 0) with 0%Z; reflexivity).
@@ -1434,9 +1555,9 @@ Qed.
 (* ---- sufficiency: an explicit run ---- *)
 
 Lemma legs_ok_app : forall l1 l2 p,
-  legs_ok a b d p (l1 ++ l2) <-> legs_ok a b d p l1 /\ legs_ok a b d (last l1 p) l2.
+  column_legs_ok a b d p (l1 ++ l2) <-> column_legs_ok a b d p l1 /\ column_legs_ok a b d (last l1 p) l2.
 Proof.
-  induction l1 as [|x l1 IH]; intros l2 p; cbn [app legs_ok].
+  induction l1 as [|x l1 IH]; intros l2 p; cbn [app column_legs_ok].
   - simpl. tauto.
   - rewrite last_cons, IH. tauto.
 Qed.
@@ -1455,12 +1576,12 @@ Proof.
   destruct H as [H|H]; [left; exact H | right; apply IH; exact H].
 Qed.
 
-Lemma leg_len_inter0 : forall p q v, at_inter a b d p v -> at_inter a b d q v ->
+Lemma leg_len_inter0 : forall p q v, column_at_inter a b d p v -> column_at_inter a b d q v ->
   (fst p = fst q -> getl a (fst p) <> getl b (fst p)) -> leg_len p q = 0.
 Proof.
   intros p q v Hp Hq Hne. unfold leg_len.
   destruct (N.eqb_spec (fst p) (fst q)) as [E|E]; [|reflexivity].
-  specialize (Hne E). unfold at_inter in Hp, Hq. rewrite <- E in Hq.
+  specialize (Hne E). unfold column_at_inter in Hp, Hq. rewrite <- E in Hq.
   destruct Hp as [[P1 P2]|[P1 P2]]; destruct Hq as [[Q1 Q2]|[Q1 Q2]];
     try (exfalso; apply Hne; congruence);
     rewrite P1, Q1; replace (_ - _) with 0 by ring; apply Rabs_R0.
@@ -1468,13 +1589,13 @@ Qed.
 
 Lemma ends_of : forall e p v, (e < len a)%N ->
   ((getl a e = p /\ getl b e = v) \/ (getl b e = p /\ getl a e = v)) ->
-  exists xp xv, at_inter a b d (e, xp) p /\ at_inter a b d (e, xv) v /\
-    in_woods d (e, xp) /\ in_woods d (e, xv) /\ Rabs (xp - xv) = rN (getl d e).
+  exists xp xv, column_at_inter a b d (e, xp) p /\ column_at_inter a b d (e, xv) v /\
+    column_in_woods d (e, xp) /\ column_in_woods d (e, xv) /\ Rabs (xp - xv) = rN (getl d e).
 Proof.
   intros e p v He Hor.
-  assert (W0 : in_woods d (e, 0)).
+  assert (W0 : column_in_woods d (e, 0)).
   { split; cbn [fst snd]; [rewrite Hld; exact He|]. pose proof (rN_nonneg (getl d e)); lra. }
-  assert (Wd : in_woods d (e, rN (getl d e))).
+  assert (Wd : column_in_woods d (e, rN (getl d e))).
   { split; cbn [fst snd]; [rewrite Hld; exact He|]. pose proof (rN_nonneg (getl d e)); lra. }
   destruct Hor as [[Ea Eb]|[Eb Ea]].
   - exists 0, (rN (getl d e)). split; [left; split; [reflexivity | exact Ea]|].
@@ -1488,10 +1609,10 @@ Proof.
 Qed.
 
 Lemma climb : forall (k : nat) v, (N.to_nat (dist v) < k)%nat -> inter n v ->
-  forall j z ms, in_woods d z -> at_inter a b d z v -> Forall (in_woods d) ms ->
-  legs_ok a b d z ms -> at_inter a b d (last ms z) v ->
-  exists p0 ps, at_inter a b d p0 1%N /\ at_inter a b d (last ps p0) 1%N /\
-    Forall (in_woods d) (p0 :: ps) /\ legs_ok a b d p0 ps /\
+  forall j z ms, column_in_woods d z -> column_at_inter a b d z v -> Forall (column_in_woods d) ms ->
+  column_legs_ok a b d z ms -> column_at_inter a b d (last ms z) v ->
+  exists p0 ps, column_at_inter a b d p0 1%N /\ column_at_inter a b d (last ps p0) 1%N /\
+    Forall (column_in_woods d) (p0 :: ps) /\ column_legs_ok a b d p0 ps /\
     run_len p0 ps = 2 * rN (dist v) + run_len z ms /\
     (runs_on j z ms -> runs_on j p0 ps).
 Proof.
@@ -1516,7 +1637,7 @@ Proof.
     assert (L4 : leg_len (last ms z) zv = 0).
     { apply (leg_len_inter0 (last ms z) zv v Alast Av).
       intros F. rewrite F. exact Hne. }
-    assert (Hlast_ms : in_woods d (last ms z)).
+    assert (Hlast_ms : column_in_woods d (last ms z)).
     { destruct ms as [|x ms']; [exact Wz|].
       rewrite Forall_forall in Wms. apply Wms. apply last_In. discriminate. }
     set (ms' := zv :: z :: (ms ++ [zv; zp])).
@@ -1527,9 +1648,9 @@ Proof.
     + unfold ms'. constructor; [exact Wv|]. constructor; [exact Wz|].
       apply Forall_app. split; [exact Wms|].
       constructor; [exact Wv|]. constructor; [exact Wp | constructor].
-    + unfold ms'. cbn [legs_ok]. split; [left; reflexivity|].
+    + unfold ms'. cbn [column_legs_ok]. split; [left; reflexivity|].
       split; [right; exists v; split; assumption|].
-      apply legs_ok_app. split; [exact Lms|]. cbn [legs_ok].
+      apply legs_ok_app. split; [exact Lms|]. cbn [column_legs_ok].
       split; [right; exists v; split; assumption|].
       split; [left; reflexivity | exact I].
     + unfold ms'. rewrite !last_cons, last_app. simpl. exact Ap.
@@ -1543,23 +1664,23 @@ Qed.
 Fixpoint osc (q r : place) (k : nat) : list place :=
   match k with O => [] | S k' => r :: q :: osc q r k' end.
 
-Lemma osc_props : forall q r k, in_woods d q -> in_woods d r ->
-  leg_ok a b d q r -> leg_ok a b d r q ->
-  Forall (in_woods d) (osc q r k) /\ legs_ok a b d q (osc q r k) /\
+Lemma osc_props : forall q r k, column_in_woods d q -> column_in_woods d r ->
+  column_leg_ok a b d q r -> column_leg_ok a b d r q ->
+  Forall (column_in_woods d) (osc q r k) /\ column_legs_ok a b d q (osc q r k) /\
   last (osc q r k) q = q /\
   run_len q (osc q r k) = INR k * (leg_len q r + leg_len r q).
 Proof.
   intros q r k Wq Wr Lqr Lrq. induction k as [|k (IH1 & IH2 & IH3 & IH4)].
   - cbn. repeat split; [constructor | ring].
   - cbn [osc]. split; [constructor; [exact Wr|]; constructor; [exact Wq | exact IH1]|].
-    split; [cbn [legs_ok]; tauto|]. split.
+    split; [cbn [column_legs_ok]; tauto|]. split.
     + rewrite !last_cons. exact IH3.
     + cbn [run_len]. rewrite IH4, S_INR. ring.
 Qed.
 
 Lemma used_suf : forall j pp c, (j < len a)%N ->
   ((getl a j = pp /\ getl b j = c) \/ (getl b j = pp /\ getl a j = c)) ->
-  inter n pp -> (1 <= s)%N -> (2 * dist pp < s)%N -> used a b d s j.
+  inter n pp -> (1 <= s)%N -> (2 * dist pp < s)%N -> column_used a b d s j.
 Proof.
   intros j pp c Hj Hor Hpp Hs1 Hs.
   destruct (ends_of j pp c Hj Hor) as (xp & xc & Ap & _ & Wp & _ & _).
@@ -1585,8 +1706,8 @@ Proof.
       replace (rN (getl d j) - (rN (getl d j) - t)) with t by ring. apply Rabs_right. lra. }
   destruct Hy as (y & Wy & Hty).
   set (q := (j, xp)). set (r := (j, y)).
-  assert (Wq : in_woods d q) by (split; assumption).
-  assert (Wr : in_woods d r) by (split; assumption).
+  assert (Wq : column_in_woods d q) by (split; assumption).
+  assert (Wr : column_in_woods d r) by (split; assumption).
   destruct (osc_props q r (N.to_nat s) Wq Wr (or_introl eq_refl) (or_introl eq_refl))
     as (Wo & Lo & Lao & Ro).
   assert (Llen : leg_len q r = t /\ leg_len r q = t).
@@ -1695,27 +1816,118 @@ Qed.
 (* The main proof                                                      *)
 (* ------------------------------------------------------------------ *)
 
+Definition field_repr (g : trail_array -> int -> int) xe a :=
+  forall k, (φ k < Z.of_nat (List.length a))%Z -> φ (g xe k) = Z.of_N (getl a (toN k)).
+
+Lemma trail_field (xe : trail_array) (trails : list trail_record)
+    (f : trail_record -> N) (g : trail_array -> int -> int) :
+  (forall k r, repr xe.[k] r -> Z.to_N (φ (g xe k)) = f r) ->
+  repr xe trails -> field_repr g xe (map f trails).
+Proof.
+  intros F R k Hk. rewrite length_map in Hk.
+  pose proof (to_Z_bounded k) as B.
+  assert (Hnat : (Z.to_nat (φ k) < List.length trails)%nat).
+  { apply Nat2Z.inj_lt. rewrite Z2Nat.id by lia. exact Hk. }
+  destruct (proj2 R _ Hnat) as (r & E & Hr).
+  rewrite Z2Nat.id in Hr by lia. rewrite of_to_Z in Hr.
+  transitivity (Z.of_N (f r)).
+  { rewrite <- (F k r Hr). symmetry. apply Z2N.id, to_Z_bounded. }
+  unfold getl, Prelude.get, toN. rewrite Z_N_nat.
+  pose proof (nth_error_map f (Z.to_nat (φ k)) trails) as M.
+  rewrite E in M. simpl in M. f_equal. symmetry. apply nth_error_nth. exact M.
+Qed.
+
+Ltac trail_fields xe trails R :=
+  pose proof (trail_field xe trails trail_start start_at (fun _ _ H => proj1 (proj1 H)) R) as Ra;
+  pose proof (trail_field xe trails trail_end end_at (fun _ _ H => proj2 (proj1 H)) R) as Rb;
+  pose proof (trail_field xe trails trail_length length_at (fun _ _ H => proj2 H) R) as Rd;
+  assert (La : φ (PArray.length xe) = Z.of_nat (List.length (map trail_start trails)))
+    by (rewrite length_map; symmetry; exact (proj1 R)).
+
+Local Open Scope N_scope.
+Section TrailFields.
+Variable trails : list trail_record.
+Local Notation a := (map trail_start trails).
+Local Notation b := (map trail_end trails).
+Local Notation d := (map trail_length trails).
+Lemma trail_cells j : getl a j = fst (fst (trail_at trails j)) /\ getl b j = snd (fst (trail_at trails j)) /\ getl d j = snd (trail_at trails j).
+Proof.
+  unfold getl, trail_at, trail_start, trail_end, trail_length. generalize (N.to_nat j).
+  induction trails as [|[[x y] w] rows IH]; intros [|k]; cbn; try exact (IH k); repeat split.
+Qed.
+Lemma trail_count : len a = len trails.
+Proof. unfold len. now rewrite length_map. Qed.
+Lemma chain_fields indices u v : column_chain a b u indices v <-> chain trails u indices v.
+Proof.
+  revert u. induction indices as [|j rest IH]; intro u; [reflexivity|].
+  cbn [column_chain chain]. rewrite trail_count. destruct (trail_cells j) as (-> & -> & _).
+  now rewrite !IH.
+Qed.
+Lemma route_fields u v indices : column_route a b u indices v <-> route trails u indices v.
+Proof. unfold column_route, route. now rewrite chain_fields. Qed.
+Lemma woods_fields pos : column_in_woods d pos <-> in_woods trails pos.
+Proof.
+  unfold column_in_woods, in_woods. unfold len. rewrite length_map, (proj2 (proj2 (trail_cells (fst pos)))). reflexivity.
+Qed.
+Lemma inter_fields pos u : column_at_inter a b d pos u <-> at_inter trails pos u.
+Proof. unfold column_at_inter, at_inter. destruct (trail_cells (fst pos)) as (-> & -> & ->). reflexivity. Qed.
+Lemma leg_fields pos next : column_leg_ok a b d pos next <-> leg_ok trails pos next.
+Proof. unfold column_leg_ok, leg_ok. setoid_rewrite inter_fields. reflexivity. Qed.
+Lemma legs_fields turns pos : column_legs_ok a b d pos turns <-> legs_ok trails pos turns.
+Proof. revert pos. induction turns; intro pos; cbn; [reflexivity|now rewrite leg_fields, IHturns]. Qed.
+Lemma jog_fields s pos turns : column_jog a b d s pos turns <-> jog trails s pos turns.
+Proof.
+  unfold column_jog, jog. rewrite !inter_fields, legs_fields, !Forall_forall.
+  setoid_rewrite woods_fields. reflexivity.
+Qed.
+Lemma safe_fields s lamps added : column_safe s a b d lamps added <-> safe s trails lamps added.
+Proof.
+  unfold column_safe, safe, column_used, used. rewrite trail_count.
+  setoid_rewrite jog_fields. split; intros H j J U; specialize (H j J U);
+    destruct (trail_cells j) as (A & B & _); [now rewrite A, B in H|now rewrite A, B].
+Qed.
+Lemma start_bounds n s lamps : valid_input n s trails lamps -> Forall (inter n) a.
+Proof. intros [_ _ _ E _ _ _ _ _]. rewrite Forall_map. eapply Forall_impl; [|exact E]. intros [[x y] w] H. exact (proj1 H). Qed.
+Lemma end_bounds n s lamps : valid_input n s trails lamps -> Forall (inter n) b.
+Proof. intros [_ _ _ E _ _ _ _ _]. rewrite Forall_map. eapply Forall_impl; [|exact E]. intros [[x y] w] H. exact (proj1 (proj2 H)). Qed.
+Lemma length_bounds n s lamps : valid_input n s trails lamps -> Forall (fun w => 1 <= w <= 100) d.
+Proof. intros [_ _ _ E _ _ _ _ _]. rewrite Forall_map. eapply Forall_impl; [|exact E]. intros [[x y] w] H. exact (proj2 (proj2 H)). Qed.
+Lemma result_fields n s lamps o : joggers_columns_spec n s a b d lamps o -> joggers_spec n s trails lamps o.
+Proof. unfold joggers_columns_spec, joggers_spec. setoid_rewrite safe_fields. exact (fun H => H). Qed.
+End TrailFields.
+Local Close Scope N_scope.
+
 Section Main.
-Variables (n s : N) (a b d l : list N) (xn xs : int) (xa xb xd xl : array int).
-Hypothesis Hv : valid_input n s a b d l.
+Variables (n s : N) (trails : list trail_record) (l : list N) (xn xs : int) (xe : trail_array) (xl : array int).
+Local Notation a := (map trail_start trails).
+Local Notation b := (map trail_end trails).
+Local Notation d := (map trail_length trails).
+Hypothesis Hv : valid_input n s trails l.
+Let TrailCount : len a = (n - 1)%N := eq_trans (trail_count trails) (vi_trails _ _ _ _ Hv).
+Let T2 : len b = len a := ltac:(unfold len; now rewrite !length_map).
+Let T3 : len d = len a := ltac:(unfold len; now rewrite !length_map).
+Let Va := start_bounds trails n s l Hv.
+Let Vb := end_bounds trails n s l Hv.
+Let Vd := length_bounds trails n s l Hv.
 Hypothesis Rn : repr (xn : uint) n.
 Hypothesis Rs : repr (xs : uint) s.
-Hypothesis Ra : repr (xa : array uint) a.
-Hypothesis Rb : repr (xb : array uint) b.
-Hypothesis Rd : repr (xd : array uint) d.
+Hypothesis La : φ (PArray.length xe) = Z.of_nat (List.length a).
+Hypothesis Ra : field_repr start_at xe a.
+Hypothesis Rb : field_repr end_at xe b.
+Hypothesis Rd : field_repr length_at xe d.
 Hypothesis Rl : repr (xl : array uint) l.
 
-Let m := PArray.length xa.
+Let m := PArray.length xe.
 Let V := xn + 1.
 Let inl := lamp_loop xl (PArray.length xl) 0 (PArray.make V false) (Zwf_well_founded 0 _).
-Let cnt := cnt_loop xa xb m (m + m) 0 (PArray.make V 0) (Zwf_well_founded 0 _).
+Let cnt := cnt_loop xe m (m + m) 0 (PArray.make V 0) (Zwf_well_founded 0 _).
 Let oc := off_loop cnt V 0 (PArray.make (V + 1) 0) (PArray.make V 0) (Zwf_well_founded 0 _).
-Let adj := fill_loop xa xb m (m + m) 0 (snd oc) (PArray.make (m + m) 0)
+Let adj := fill_loop xe m (m + m) 0 (snd oc) (PArray.make (m + m) 0)
              (Zwf_well_founded 0 _).
 Let st0 := Bst ((PArray.make V false).[1 <- true]) (PArray.make V 0)
                (PArray.make V 0) (PArray.make V 0)
                ((PArray.make xn 0).[0 <- 1]) 1.
-Let st := bfs_loop xa xb xd m adj (fst oc) 0 st0 (Zwf_well_founded 0 _).
+Let st := bfs_loop xe m adj (fst oc) 0 st0 (Zwf_well_founded 0 _).
 
 Lemma M_n : (φ xn) = Z.of_N n.
 Proof. unfold repr, repr_uint in Rn. pose proof (to_Z_bounded xn). lia. Qed.
@@ -1724,68 +1936,52 @@ Lemma M_s : (φ xs) = Z.of_N s.
 Proof. unfold repr, repr_uint in Rs. pose proof (to_Z_bounded xs). lia. Qed.
 
 Lemma M_nb : (2 <= (φ xn) <= 50000)%Z.
-Proof. rewrite M_n. destruct Hv as [[H1 H2] _ _ _ _ _ _ _ _ _ _]. lia. Qed.
+Proof. rewrite M_n. destruct (vi_n _ _ _ _ Hv) as [H1 H2]. lia. Qed.
 
-Lemma M_lens : (φ m) = ((φ xn) - 1)%Z /\ (φ (PArray.length xb)) = (φ m) /\
-  (φ (PArray.length xd)) = (φ m) /\ Z.of_N (len a) = (φ m).
+Lemma M_lens : φ m = (φ xn - 1)%Z /\ Z.of_N (len a) = φ m.
 Proof.
-  destruct Hv as [[H1 H2] _ [T1 [T2 T3]] _ _ _ _ _ _ _ _].
-  pose proof (repr_len_u xa a Ra) as La. pose proof (repr_len_u xb b Rb) as Lb.
-  pose proof (repr_len_u xd d Rd) as Ld. unfold len in *. unfold m.
-  rewrite M_n. split; [|split; [|split]].
-  - transitivity (Z.of_nat (List.length a)); [exact La | lia].
-  - transitivity (Z.of_nat (List.length b)); [exact Lb|].
-    transitivity (Z.of_nat (List.length a)); [lia|]. symmetry; exact La.
-  - transitivity (Z.of_nat (List.length d)); [exact Ld|].
-    transitivity (Z.of_nat (List.length a)); [lia|]. symmetry; exact La.
-  - transitivity (Z.of_nat (List.length a)); [lia|]. symmetry; exact La.
+  destruct (vi_n _ _ _ _ Hv) as [H1 H2]. pose proof TrailCount as T1'.
+  unfold len in *. unfold m. rewrite M_n, nat_N_Z. lia.
 Qed.
 
-Lemma GA : forall k : int, ((φ k) < (φ m))%Z -> (φ (xa.[k])) = Z.of_N (getl a (toN k)).
+Lemma GA : forall k : int, (φ k < φ m)%Z -> φ (start_at xe k) = Z.of_N (getl a (toN k)).
+Proof. intros k Hk. apply Ra. unfold m in Hk. rewrite <- La. exact Hk. Qed.
+Lemma GB : forall k : int, (φ k < φ m)%Z -> φ (end_at xe k) = Z.of_N (getl b (toN k)).
 Proof.
-  intros k Hk. pose proof M_lens as (_ & _ & _ & L).
-  exact (repr_get_u xa a Ra k ltac:(unfold len in L; lia)).
+  intros k Hk. apply Rb. pose proof T2 as T2'.
+  unfold len in T2'. unfold m in Hk. lia.
 Qed.
-
-Lemma GB : forall k : int, ((φ k) < (φ m))%Z -> (φ (xb.[k])) = Z.of_N (getl b (toN k)).
+Lemma GD : forall k : int, (φ k < φ m)%Z -> φ (length_at xe k) = Z.of_N (getl d (toN k)).
 Proof.
-  intros k Hk. pose proof M_lens as (_ & _ & _ & L).
-  destruct Hv as [_ _ [_ [T2 _]] _ _ _ _ _ _ _ _].
-  exact (repr_get_u xb b Rb k ltac:(unfold len in *; lia)).
-Qed.
-
-Lemma GD : forall k : int, ((φ k) < (φ m))%Z -> (φ (xd.[k])) = Z.of_N (getl d (toN k)).
-Proof.
-  intros k Hk. pose proof M_lens as (_ & _ & _ & L).
-  destruct Hv as [_ _ [_ [_ T3]] _ _ _ _ _ _ _ _].
-  exact (repr_get_u xd d Rd k ltac:(unfold len in *; lia)).
+  intros k Hk. apply Rd. pose proof T3 as T3'.
+  unfold len in T3'. unfold m in Hk. lia.
 Qed.
 
 Lemma toN_lt : forall k : int, ((φ k) < Z.of_N (len a))%Z -> (toN k < len a)%N.
 Proof. intros k Hk. unfold toN. lia. Qed.
 
-Lemma HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xa.[k])) <= (φ xn))%Z.
+Lemma HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((start_at xe (k)))) <= (φ xn))%Z.
 Proof.
   intros k Hk. rewrite GA by exact Hk. rewrite M_n.
-  pose proof M_lens as (_ & _ & _ & L).
-  destruct Hv as [_ _ _ Va _ _ _ _ _ _ _].
+  pose proof M_lens as (_ & L).
+
   pose proof (Forall_getl _ a (toN k) Va (toN_lt k ltac:(lia))) as [I1 I2]. lia.
 Qed.
 
-Lemma HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xb.[k])) <= (φ xn))%Z.
+Lemma HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((end_at xe (k)))) <= (φ xn))%Z.
 Proof.
   intros k Hk. rewrite GB by exact Hk. rewrite M_n.
-  pose proof M_lens as (_ & _ & _ & L).
-  destruct Hv as [_ _ [_ [T2 _]] _ Vb _ _ _ _ _ _].
+  pose proof M_lens as (_ & L).
+  pose proof T2 as T2'.
   pose proof (Forall_getl _ b (toN k) Vb ltac:(rewrite T2; apply toN_lt; lia)) as [I1 I2].
   lia.
 Qed.
 
-Lemma HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xd.[k])) <= 100)%Z.
+Lemma HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((length_at xe (k)))) <= 100)%Z.
 Proof.
   intros k Hk. rewrite GD by exact Hk.
-  pose proof M_lens as (_ & _ & _ & L).
-  destruct Hv as [_ _ [_ [_ T3]] _ _ Vd _ _ _ _ _].
+  pose proof M_lens as (_ & L).
+  pose proof T3 as T3'.
   pose proof (Forall_getl _ d (toN k) Vd ltac:(rewrite T3; apply toN_lt; lia)) as [I1 I2].
   lia.
 Qed.
@@ -1794,7 +1990,7 @@ Lemma M_L : (φ (PArray.length xl)) = Z.of_nat (List.length l) /\
   (Z.of_nat (List.length l) <= (φ xn))%Z.
 Proof.
   pose proof (repr_len_u xl l Rl) as L. split; [exact L|].
-  destruct Hv as [_ _ _ _ _ _ _ _ VL _ _]. unfold len in VL. rewrite M_n. lia.
+  pose proof (vi_L _ _ _ _ Hv) as VL. unfold len in VL. rewrite M_n. lia.
 Qed.
 
 Lemma GL : forall t : int, ((φ t) < (φ (PArray.length xl)))%Z ->
@@ -1807,7 +2003,7 @@ Qed.
 Lemma HL : forall t : int, ((φ t) < (φ (PArray.length xl)))%Z -> (1 <= (φ (xl.[t])) <= (φ xn))%Z.
 Proof.
   intros t Ht. rewrite GL by exact Ht. rewrite M_n. pose proof M_L as [L _].
-  destruct Hv as [_ _ _ _ _ _ _ _ _ VL _].
+  pose proof (vi_l _ _ _ _ Hv) as VL.
   pose proof (Forall_getl _ l (toN t) VL ltac:(unfold len, toN; lia)) as [I1 I2]. lia.
 Qed.
 
@@ -1832,9 +2028,9 @@ Proof.
     intros (t & Ht & _). change (φ 0) with 0%Z in Ht. pose proof (to_Z_bounded t). lia.
 Qed.
 
-Lemma Hep : forall k : int, ((φ k) < 2 * (φ m))%Z -> (1 <= (φ (ep xa xb m k)) < (φ V))%Z.
+Lemma Hep : forall k : int, ((φ k) < 2 * (φ m))%Z -> (1 <= (φ (ep xe m k)) < (φ V))%Z.
 Proof.
-  intros k Hk. destruct (he_facts xa xb m xn HA HB k Hk) as (_ & _ & _ & H).
+  intros k Hk. destruct (he_facts xe m xn HA HB k Hk) as (_ & _ & _ & H).
   rewrite M_V. lia.
 Qed.
 
@@ -1845,21 +2041,21 @@ Lemma HVb : (1 <= (φ V) <= 100000)%Z.
 Proof. rewrite M_V. pose proof M_nb. lia. Qed.
 
 Lemma M_cnt : PArray.length cnt = V /\
-  forall w : int, ((φ w) < (φ V))%Z -> (φ (cnt.[w])) = cntN xa xb m (K2 m) (φ w).
+  forall w : int, ((φ w) < (φ V))%Z -> (φ (cnt.[w])) = cntN xe m (K2 m) (φ w).
 Proof.
   pose proof HVb as HV.
   assert (LV : PArray.length (PArray.make V 0) = V).
   { rewrite alength_make. replace (V <=? max_length) with true; [reflexivity|].
     symmetry. rewrite leb_spec, max_length_val. lia. }
-  apply (cnt_loop_spec xa xb m V Hm Hep _ 0 (PArray.make V 0) _ eq_refl).
+  apply (cnt_loop_spec xe m V Hm Hep _ 0 (PArray.make V 0) _ eq_refl).
   - change (φ 0) with 0%Z. pose proof (to_Z_bounded (m + m)). lia.
   - exact LV.
   - intros w _. rewrite aget_make. reflexivity.
 Qed.
 
 Lemma M_off : PArray.length (fst oc) = V + 1 /\ PArray.length (snd oc) = V /\
-  (forall w : int, ((φ w) <= (φ V))%Z -> (φ ((fst oc).[w])) = offZ xa xb m (φ w)) /\
-  (forall w : int, ((φ w) < (φ V))%Z -> (φ ((snd oc).[w])) = offZ xa xb m (φ w)).
+  (forall w : int, ((φ w) <= (φ V))%Z -> (φ ((fst oc).[w])) = offZ xe m (φ w)) /\
+  (forall w : int, ((φ w) < (φ V))%Z -> (φ ((snd oc).[w])) = offZ xe m (φ w)).
 Proof.
   pose proof HVb as HV. destruct M_cnt as [Lc Cc].
   assert (V1 : (φ (V + 1)) = ((φ V) + 1)%Z) by sia.
@@ -1869,7 +2065,7 @@ Proof.
   assert (LV1 : PArray.length (PArray.make (V + 1) 0) = V + 1).
   { rewrite alength_make. replace (V + 1 <=? max_length) with true; [reflexivity|].
     symmetry. rewrite leb_spec, max_length_val. lia. }
-  apply (off_loop_spec xa xb m V Hm HV cnt Lc Cc _ 0 _ _ _ eq_refl).
+  apply (off_loop_spec xe m V Hm HV cnt Lc Cc _ 0 _ _ _ eq_refl).
   - change (φ 0) with 0%Z. lia.
   - exact LV1.
   - exact LV.
@@ -1881,9 +2077,9 @@ Qed.
 Lemma M_adj :
   (forall (w sl : int), ((φ w) < (φ V))%Z ->
      ((φ ((fst oc).[w])) <= (φ sl) < (φ ((fst oc).[w + 1])))%Z ->
-     ep xa xb m (adj.[sl]) = w /\ ((φ (adj.[sl])) < 2 * (φ m))%Z) /\
+     ep xe m (adj.[sl]) = w /\ ((φ (adj.[sl])) < 2 * (φ m))%Z) /\
   (forall k : int, ((φ k) < 2 * (φ m))%Z -> exists sl : int,
-     ((φ ((fst oc).[ep xa xb m k])) <= (φ sl) < (φ ((fst oc).[ep xa xb m k + 1])))%Z /\
+     ((φ ((fst oc).[ep xe m k])) <= (φ sl) < (φ ((fst oc).[ep xe m k + 1])))%Z /\
      adj.[sl] = k).
 Proof.
   pose proof HVb as HV. destruct M_off as (L1 & L2 & O1 & O2).
@@ -1891,11 +2087,11 @@ Proof.
   { rewrite alength_make. replace (m + m <=? max_length) with true; [reflexivity|].
     symmetry. rewrite leb_spec, max_length_val. pose proof Hm.
     assert ((φ (m + m)) = (2 * (φ m))%Z) by sia. lia. }
-  apply (fill_loop_spec xa xb m V Hm HV Hep (fst oc) O1 _ 0 (snd oc) _ _ eq_refl).
+  apply (fill_loop_spec xe m V Hm HV Hep (fst oc) O1 _ 0 (snd oc) _ _ eq_refl).
   - change (φ 0) with 0%Z. pose proof (to_Z_bounded (m + m)). lia.
   - exact L2.
   - exact LK.
-  - intros w Hw. rewrite O2 by exact Hw. change (cntN xa xb m (Z.to_nat (φ 0)) (φ w)) with 0%Z.
+  - intros w Hw. rewrite O2 by exact Hw. change (cntN xe m (Z.to_nat (φ 0)) (φ w)) with 0%Z.
     lia.
   - intros w sl Hw Hs. rewrite O2 in Hs by exact Hw. lia.
   - intros k Hk. change (φ 0) with 0%Z in Hk. pose proof (to_Z_bounded k). lia.
@@ -1903,13 +2099,13 @@ Qed.
 
 Lemma M_HC1 : forall u sl : int, (1 <= (φ u) <= (φ xn))%Z ->
   ((φ ((fst oc).[u])) <= (φ sl) < (φ ((fst oc).[u + 1])))%Z ->
-  ep xa xb m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
+  ep xe m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
 Proof. intros u sl Hu Hs. apply (proj1 M_adj); [rewrite M_V; lia | exact Hs]. Qed.
 
-Lemma M_bfs : Inv xa xb xd m xn (tl st) st.
+Lemma M_bfs : Inv xe m xn (tl st) st.
 Proof.
   unfold st. pose proof M_lens as [Lm _].
-  apply (bfs_spec xa xb xd m xn adj (fst oc) M_nb HA HB HD M_HC1 (proj2 M_adj) _ 0 st0 _ eq_refl).
+  apply (bfs_spec xe m xn adj (fst oc) M_nb HA HB HD M_HC1 (proj2 M_adj) _ 0 st0 _ eq_refl).
   apply init_inv. exact M_nb.
 Qed.
 
@@ -1922,13 +2118,13 @@ Lemma toN_ofN : forall j : N, (Z.of_N j < wB)%Z -> toN (ofN j) = j.
 Proof. intros j H. unfold toN. rewrite phi_ofN by exact H. lia. Qed.
 
 Lemma ep_lo : forall j : N, (j < len a)%N ->
-  ep xa xb m (ofN j) = ofN (getl a j) /\ oth xa xb m (ofN j) = ofN (getl b j).
+  ep xe m (ofN j) = ofN (getl a j) /\ oth xe m (ofN j) = ofN (getl b j).
 Proof.
-  intros j Hj. pose proof M_lens as (L1 & _ & _ & L4). pose proof M_nb.
+  intros j Hj. pose proof M_lens as (L1 & L4). pose proof M_nb.
   assert (Pj : (φ (ofN j)) = Z.of_N j) by (apply phi_ofN; rewrite wB_val; lia).
   assert (Tj : toN (ofN j) = j) by (apply toN_ofN; rewrite wB_val; lia).
   unfold ep, oth. replace (ofN j <? m) with true by (symmetry; rewrite ltb_spec; lia).
-  destruct Hv as [_ _ [_ [T2 _]] Va Vb _ _ _ _ _ _].
+  pose proof T2 as T2'.
   pose proof (Forall_getl _ a j Va Hj) as [A1 A2].
   pose proof (Forall_getl _ b j Vb ltac:(rewrite T2; exact Hj)) as [B1 B2].
   split; apply to_Z_inj; [rewrite GA by lia | rewrite GB by lia]; rewrite Tj;
@@ -1936,9 +2132,9 @@ Proof.
 Qed.
 
 Lemma ep_hi : forall j : N, (j < len a)%N ->
-  ep xa xb m (ofN j + m) = ofN (getl b j) /\ oth xa xb m (ofN j + m) = ofN (getl a j).
+  ep xe m (ofN j + m) = ofN (getl b j) /\ oth xe m (ofN j + m) = ofN (getl a j).
 Proof.
-  intros j Hj. pose proof M_lens as (L1 & _ & _ & L4). pose proof M_nb.
+  intros j Hj. pose proof M_lens as (L1 & L4). pose proof M_nb.
   assert (Pj : (φ (ofN j)) = Z.of_N j) by (apply phi_ofN; rewrite wB_val; lia).
   assert (Tj : toN (ofN j) = j) by (apply toN_ofN; rewrite wB_val; lia).
   assert (Pk : (φ (ofN j + m)) = (Z.of_N j + (φ m))%Z) by (rewrite <- Pj; sia).
@@ -1949,7 +2145,7 @@ Proof.
   unfold ep, oth. replace (ofN j + m <? m) with false
     by (symmetry; rewrite <- Bool.not_true_iff_false, ltb_spec; lia).
   rewrite Ek.
-  destruct Hv as [_ _ [_ [T2 _]] Va Vb _ _ _ _ _ _].
+  pose proof T2 as T2'.
   pose proof (Forall_getl _ a j Va Hj) as [A1 A2].
   pose proof (Forall_getl _ b j Vb ltac:(rewrite T2; exact Hj)) as [B1 B2].
   split; apply to_Z_inj; [rewrite GB by lia | rewrite GA by lia]; rewrite Tj;
@@ -1957,34 +2153,34 @@ Proof.
 Qed.
 
 Lemma M_closure : forall u : int, (1 <= (φ u) <= (φ xn))%Z -> (vis st).[u] = true ->
-  forall k : int, ((φ k) < 2 * (φ m))%Z -> ep xa xb m k = u ->
-  (vis st).[oth xa xb m k] = true.
+  forall k : int, ((φ k) < 2 * (φ m))%Z -> ep xe m k = u ->
+  (vis st).[oth xe m k] = true.
 Proof.
   intros u Hu Hvu k Hk Ek. pose proof M_bfs as I.
-  destruct (iv_vis _ _ _ _ _ _ _ I u Hu Hvu) as (t & Ht & Ot).
-  apply (iv_done _ _ _ _ _ _ _ I t Ht k Hk). rewrite Ot. exact Ek.
+  destruct (iv_vis _ _ _ _ _ I u Hu Hvu) as (t & Ht & Ot).
+  apply (iv_done _ _ _ _ _ I t Ht k Hk). rewrite Ot. exact Ek.
 Qed.
 
 Lemma M_chain : forall js u v, inter n u -> (vis st).[ofN u] = true ->
-  chain a b u js v -> (vis st).[ofN v] = true.
+  column_chain a b u js v -> (vis st).[ofN v] = true.
 Proof.
   induction js as [|j js IH]; intros u v Hu Hvu Hc.
   - cbn in Hc. subst. exact Hvu.
   - destruct Hc as [Hj [[Ea Hc]|[Eb Hc]]].
-    + destruct Hv as [_ _ [_ [T2 _]] _ Vb _ _ _ _ _ _].
+    + pose proof T2 as T2'.
       apply (IH (getl b j) v); [| | exact Hc].
       * apply (Forall_getl _ b j Vb). rewrite T2. exact Hj.
       * destruct (ep_lo j Hj) as [E1 E2]. rewrite <- E2.
         apply (M_closure (ofN u)); [rewrite M_small by exact Hu; rewrite M_n; unfold inter in Hu; lia | exact Hvu | | ].
-        -- pose proof M_lens as (L1 & _ & _ & L4). pose proof M_nb.
+        -- pose proof M_lens as (L1 & L4). pose proof M_nb.
            rewrite phi_ofN by (rewrite wB_val; lia). lia.
         -- rewrite E1, Ea. reflexivity.
-    + destruct Hv as [_ _ _ Va _ _ _ _ _ _ _].
+    +
       apply (IH (getl a j) v); [| | exact Hc].
       * apply (Forall_getl _ a j Va). exact Hj.
       * destruct (ep_hi j Hj) as [E1 E2]. rewrite <- E2.
         apply (M_closure (ofN u)); [rewrite M_small by exact Hu; rewrite M_n; unfold inter in Hu; lia | exact Hvu | | ].
-        -- pose proof M_lens as (L1 & _ & _ & L4). pose proof M_nb.
+        -- pose proof M_lens as (L1 & L4). pose proof M_nb.
            assert (Pj : (φ (ofN j)) = Z.of_N j) by (apply phi_ofN; rewrite wB_val; lia).
            assert ((φ (ofN j + m)) = (Z.of_N j + (φ m))%Z) by (rewrite <- Pj; sia). lia.
         -- rewrite E1, Eb. reflexivity.
@@ -1993,23 +2189,24 @@ Qed.
 Lemma M_allvis : forall v : N, inter n v -> (vis st).[ofN v] = true.
 Proof.
   intros v Hvv.
-  assert (H1 : inter n 1%N) by (destruct Hv as [[H1 H2] _ _ _ _ _ _ _ _ _ _]; split; lia).
-  destruct Hv as [_ _ _ _ _ _ Vr _ _ _ _].
+  assert (H1 : inter n 1%N) by (destruct (vi_n _ _ _ _ Hv) as [H1 H2]; split; lia).
+  pose proof (vi_route _ _ _ _ Hv) as Vr.
   destruct (Vr 1%N v H1 Hvv) as (js & Hc & _).
+  apply (proj2 (chain_fields trails js 1%N v)) in Hc.
   apply (M_chain js 1%N v H1); [| exact Hc].
-  pose proof M_bfs as I. pose proof (iv_ord _ _ _ _ _ _ _ I 0 ltac:(pose proof (iv_tl _ _ _ _ _ _ _ I); change (φ 0) with 0%Z; lia)) as [_ O1].
-  rewrite (iv_o0 _ _ _ _ _ _ _ I) in O1. exact O1.
+  pose proof M_bfs as I. pose proof (iv_ord _ _ _ _ _ I 0 ltac:(pose proof (iv_tl _ _ _ _ _ I); change (φ 0) with 0%Z; lia)) as [_ O1].
+  rewrite (iv_o0 _ _ _ _ _ I) in O1. exact O1.
 Qed.
 
 Lemma M_tl : (φ (tl st)) = (φ xn).
 Proof.
-  pose proof M_bfs as I. pose proof (iv_tl _ _ _ _ _ _ _ I) as Tl. pose proof M_nb.
+  pose proof M_bfs as I. pose proof (iv_tl _ _ _ _ _ I) as Tl. pose proof M_nb.
   enough (Z.to_nat (φ xn) <= Z.to_nat (φ (tl st)))%nat by lia.
   apply (cover_le (fun t => (φ ((ord st).[of_Z (Z.of_nat t)]))) _ 1%Z).
   intros i Hi.
   set (v := N.of_nat (S i)).
   assert (Hvv : inter n v) by (unfold v, inter; rewrite M_n in *; lia).
-  destruct (iv_vis _ _ _ _ _ _ _ I (ofN v) ltac:(rewrite M_small by exact Hvv; unfold inter in Hvv; rewrite M_n; lia) (M_allvis v Hvv))
+  destruct (iv_vis _ _ _ _ _ I (ofN v) ltac:(rewrite M_small by exact Hvv; unfold inter in Hvv; rewrite M_n; lia) (M_allvis v Hvv))
     as (t & Ht & Ot).
   exists (Z.to_nat (φ t)). split; [lia|].
   rewrite Z2Nat.id by (pose proof (to_Z_bounded t); lia). rewrite of_to_Z, Ot.
@@ -2028,16 +2225,16 @@ Proof.
   destruct (pigeon_surj g (Z.to_nat (φ (tl st)) - 1) (Z.to_nat (φ m))) with (e := (φ e))
     as (t & Ht & Gt).
   - intros t Ht. unfold g.
-    destruct (iv_tree _ _ _ _ _ _ _ I (of_Z (Z.of_nat (S t))) ltac:(rewrite Hg by exact Ht; lia))
+    destruct (iv_tree _ _ _ _ _ I (of_Z (Z.of_nat (S t))) ltac:(rewrite Hg by exact Ht; lia))
       as (T1 & _).
     pose proof (to_Z_bounded ((pe st).[(ord st).[of_Z (Z.of_nat (S t))]])). lia.
   - intros t1 t2 H1 H2 E. unfold g in E. apply to_Z_inj in E.
     set (u1 := of_Z (Z.of_nat (S t1))) in *. set (u2 := of_Z (Z.of_nat (S t2))) in *.
     pose proof (Hg t1 H1) as P1. pose proof (Hg t2 H2) as P2. fold u1 in P1. fold u2 in P2.
-    destruct (iv_tree _ _ _ _ _ _ _ I u1 ltac:(lia)) as (_ & R1 & (s1 & S1 & O1) & _).
-    destruct (iv_tree _ _ _ _ _ _ _ I u2 ltac:(lia)) as (_ & R2 & (s2 & S2 & O2) & _).
+    destruct (iv_tree _ _ _ _ _ I u1 ltac:(lia)) as (_ & R1 & (s1 & S1 & O1) & _).
+    destruct (iv_tree _ _ _ _ _ I u2 ltac:(lia)) as (_ & R2 & (s2 & S2 & O2) & _).
     rewrite E in R1. unfold rel in R1, R2.
-    assert (Inj := iv_inj _ _ _ _ _ _ _ I).
+    assert (Inj := iv_inj _ _ _ _ _ I).
     destruct (Nat.eq_dec t1 t2) as [Et|Et]; [exact Et|]. exfalso.
     assert (Nw : (ord st).[u1] <> (ord st).[u2]).
     { intro F. apply Inj in F; [|lia|lia]. apply (f_equal to_Z) in F. lia. }
@@ -2075,11 +2272,11 @@ Lemma edge_math : forall t : int, (0 < (φ t) < (φ (tl st)))%Z ->
   inter n (toN ((par st).[(ord st).[t]])) /\ inter n (toN ((ord st).[t])).
 Proof.
   intros t Ht. pose proof M_bfs as I.
-  destruct (iv_tree _ _ _ _ _ _ _ I t Ht) as (Te & R & (t' & Ht' & Ot') & Dst).
-  pose proof (iv_ord _ _ _ _ _ _ _ I t ltac:(lia)) as [Iw _].
-  pose proof (iv_ord _ _ _ _ _ _ _ I t' ltac:(lia)) as [Ip _]. rewrite Ot' in Ip.
+  destruct (iv_tree _ _ _ _ _ I t Ht) as (Te & R & (t' & Ht' & Ot') & Dst).
+  pose proof (iv_ord _ _ _ _ _ I t ltac:(lia)) as [Iw _].
+  pose proof (iv_ord _ _ _ _ _ I t' ltac:(lia)) as [Ip _]. rewrite Ot' in Ip.
   set (w := (ord st).[t]) in *. set (e := (pe st).[w]) in *. set (p := (par st).[w]) in *.
-  pose proof M_lens as (_ & _ & _ & L4).
+  pose proof M_lens as (_ & L4).
   split; [unfold toN; lia|].
   split.
   - unfold rel in R. destruct R as [[A B]|[B A]]; [left | right]; split.
@@ -2093,14 +2290,14 @@ Proof.
 Qed.
 
 Lemma J_lb : len b = len a.
-Proof. destruct Hv as [_ _ [_ [T2 _]] _ _ _ _ _ _ _ _]. exact T2. Qed.
+Proof. pose proof T2 as T2'. exact T2. Qed.
 
 Lemma J_ld : len d = len a.
-Proof. destruct Hv as [_ _ [_ [_ T3]] _ _ _ _ _ _ _ _]. exact T3. Qed.
+Proof. pose proof T3 as T3'. exact T3. Qed.
 
 Lemma J_d : forall j, (j < len a)%N -> (1 <= getl d j)%N.
 Proof.
-  intros j Hj. destruct Hv as [_ _ [_ [_ T3]] _ _ Vd _ _ _ _ _].
+  intros j Hj. pose proof T3 as T3'.
   apply (Forall_getl _ d j Vd). rewrite T3. exact Hj.
 Qed.
 
@@ -2108,7 +2305,7 @@ Lemma J_edge : forall j, (j < len a)%N ->
   distM (getl b j) = (distM (getl a j) + getl d j)%N \/
   distM (getl a j) = (distM (getl b j) + getl d j)%N.
 Proof.
-  intros j Hj. pose proof M_lens as (_ & _ & _ & L4). pose proof M_nb.
+  intros j Hj. pose proof M_lens as (_ & L4). pose proof M_nb.
   assert (Pj : (φ (ofN j)) = Z.of_N j) by (apply phi_ofN; rewrite wB_val; lia).
   destruct (M_edges (ofN j) ltac:(lia)) as (t & Ht & Et).
   destruct (edge_math t Ht) as (_ & Hor & Hd' & _).
@@ -2119,7 +2316,7 @@ Qed.
 Lemma J_d1 : distM 1%N = 0%N.
 Proof.
   unfold distM. pose proof M_bfs as I. change (ofN 1%N) with 1.
-  rewrite (iv_d1 _ _ _ _ _ _ _ I). reflexivity.
+  rewrite (iv_d1 _ _ _ _ _ I). reflexivity.
 Qed.
 
 Lemma J_up : forall v, inter n v -> v <> 1%N -> exists e p,
@@ -2128,13 +2325,13 @@ Lemma J_up : forall v, inter n v -> v <> 1%N -> exists e p,
   distM v = (distM p + getl d e)%N.
 Proof.
   intros v Hvv Hv1. pose proof M_bfs as I.
-  destruct (iv_vis _ _ _ _ _ _ _ I (ofN v)
+  destruct (iv_vis _ _ _ _ _ I (ofN v)
               ltac:(rewrite M_small by exact Hvv; unfold inter in Hvv; rewrite M_n; lia)
               (M_allvis v Hvv)) as (t & Ht & Ot).
   assert (Ht0 : (0 < (φ t))%Z).
   { destruct (Z.eq_dec (φ t) 0) as [E|E]; [|pose proof (to_Z_bounded t); lia].
     exfalso. apply Hv1. assert (t = 0) by (apply to_Z_inj; exact E). subst t.
-    rewrite (iv_o0 _ _ _ _ _ _ _ I) in Ot. apply (f_equal to_Z) in Ot.
+    rewrite (iv_o0 _ _ _ _ _ I) in Ot. apply (f_equal to_Z) in Ot.
     rewrite M_small in Ot by exact Hvv. change (φ 1) with 1%Z in Ot. lia. }
   destruct (edge_math t ltac:(lia)) as (He & Hor & Hd' & Hp & _).
   rewrite Ot in Hor, Hd'. unfold ofN in Hor, Hd' at 1.
@@ -2170,7 +2367,7 @@ Proof.
   intros x y _ _ E. apply toN_inj. exact E.
 Qed.
 
-Lemma impl_eq : joggers_impl xn xs xa xb xd xl =
+Lemma impl_eq : joggers_impl xn xs xe xl =
   sweep_loop xs inl (ord st) (par st) (dst st) (tl st - 1) (PArray.make V false) 0
     (Zwf_well_founded 0 _).
 Proof. reflexivity. Qed.
@@ -2180,14 +2377,14 @@ Lemma M_sweep : exists chf ms,
     (sweep_loop xs inl (ord st) (par st) (dst st) (tl st - 1) (PArray.make V false) 0
        (Zwf_well_founded 0 _)) ms.
 Proof.
-  pose proof M_bfs as I. pose proof (iv_tl _ _ _ _ _ _ _ I) as Tl.
+  pose proof M_bfs as I. pose proof (iv_tl _ _ _ _ _ I) as Tl.
   assert (HO : forall t : int, ((φ t) < (φ (tl st)))%Z -> (1 <= (φ ((ord st).[t])) <= (φ xn))%Z)
-    by (intros t Ht; apply (iv_ord _ _ _ _ _ _ _ I t Ht)).
+    by (intros t Ht; apply (iv_ord _ _ _ _ _ I t Ht)).
   assert (HP : forall t : int, (0 < (φ t) < (φ (tl st)))%Z ->
      exists t' : int, ((φ t') < (φ t))%Z /\ (ord st).[t'] = (par st).[(ord st).[t]])
-    by (intros t Ht; apply (iv_tree _ _ _ _ _ _ _ I t Ht)).
+    by (intros t Ht; apply (iv_tree _ _ _ _ _ I t Ht)).
   apply (sweep_spec xs inl (ord st) (par st) (dst st) (tl st) xn M_nb Tl HO
-           (iv_inj _ _ _ _ _ _ _ I) HP (iv_db _ _ _ _ _ _ _ I) _ (tl st - 1) _ 0 [] _ eq_refl).
+           (iv_inj _ _ _ _ _ I) HP (iv_db _ _ _ _ _ I) _ (tl st - 1) _ 0 [] _ eq_refl).
   apply sweep_init; [exact M_nb|]. sia.
 Qed.
 
@@ -2214,10 +2411,10 @@ Proof.
 Qed.
 
 Theorem M_correct : exists o : N,
-  repr (joggers_impl xn xs xa xb xd xl : uint) o /\ joggers_spec n s a b d l o.
+  repr (joggers_impl xn xs xe xl : uint) o /\ joggers_columns_spec n s a b d l o.
 Proof.
   pose proof M_bfs as I. pose proof M_tl as Tl. pose proof M_nb as Nb.
-  pose proof M_lens as (Lm & _ & _ & La).
+  pose proof M_lens as (Lm & Lmath).
   destruct M_sweep as (chf & ms & SI). rewrite impl_eq.
   set (c := sweep_loop xs inl (ord st) (par st) (dst st) (tl st - 1) (PArray.make V false) 0
               (Zwf_well_founded 0 _)) in *.
@@ -2226,9 +2423,9 @@ Proof.
   change (φ 0) with 0%Z in Pos, Cov.
   set (P := par st) in *. set (O := ord st) in *.
   assert (Ord : forall t : int, ((φ t) < (φ (tl st)))%Z -> (1 <= (φ (O.[t])) <= (φ xn))%Z)
-    by (intros t Ht; apply (iv_ord _ _ _ _ _ _ _ I t Ht)).
+    by (intros t Ht; apply (iv_ord _ _ _ _ _ I t Ht)).
   assert (ParR : forall t : int, (0 < (φ t) < (φ (tl st)))%Z -> (1 <= (φ (P.[O.[t]])) <= (φ xn))%Z).
-  { intros t Ht. destruct (iv_tree _ _ _ _ _ _ _ I t Ht) as (_ & _ & (t' & Ht' & Ot') & _).
+  { intros t Ht. destruct (iv_tree _ _ _ _ _ I t Ht) as (_ & _ & (t' & Ht' & Ot') & _).
     fold O P in Ot'. rewrite <- Ot'. apply Ord. lia. }
   set (xs' := map (fun x => toN (P.[x])) ms).
   assert (Hlit : forall x : int, (1 <= (φ x) <= (φ xn))%Z -> lit inl chf x = true ->
@@ -2269,7 +2466,7 @@ Proof.
       fold O P in Hj, Hor, Hd', Hp, Hc. rewrite Ot in Hj, Hor, Hd', Hp, Hc.
       destruct (Ok x Hx) as (I1 & I2 & U).
       apply Hus in U.
-      assert (Hs1 : (1 <= s)%N) by (destruct Hv as [_ [S1 _] _ _ _ _ _ _ _ _ _]; exact S1).
+      assert (Hs1 : (1 <= s)%N) by (exact (proj1 (vi_s _ _ _ _ Hv))).
       pose proof (used_suf n s a b d distM J_lb J_ld J_d J_d1 J_up _ _ _ Hj Hor Hp Hs1 U)
         as Hu.
       pose proof (Sy _ Hj Hu) as Hlit2.
@@ -2301,19 +2498,20 @@ End Main.
 (* The spec's items, at top level                                      *)
 (* ------------------------------------------------------------------ *)
 
-Definition joggers : uint -> uint -> array uint -> array uint ->
-  array uint -> array uint -> uint := joggers_impl.
+Definition joggers : uint -> uint -> trail_array -> array uint -> uint := joggers_impl.
 Elpi complexity joggers.
-
 Definition joggers_correct :
-  forall (n s : N) (a b d l : list N) (xn xs : uint)
-         (xa xb xd xl : array uint),
-  valid_input n s a b d l ->
-  repr xn n -> repr xs s -> repr xa a -> repr xb b -> repr xd d ->
-  repr xl l ->
-  exists o : N, repr (joggers xn xs xa xb xd xl) o /\
-    joggers_spec n s a b d l o
-  := M_correct.
+  forall (n s : N) (trails : list trail_record) (lamps : list N)
+    (xn xs : uint) (xe : array (uint * uint * uint)) (xl : array uint),
+  valid_input n s trails lamps -> repr xn n -> repr xs s -> repr xe trails -> repr xl lamps ->
+  exists o : N, repr (joggers xn xs xe xl) o /\ joggers_spec n s trails lamps o.
+Proof.
+  intros n s trails lamps xn xs xe xl Hv Rn Rs Re Rl.
+  unfold joggers.
+  enough (exists o, repr (joggers_impl xn xs xe xl) o /\ joggers_columns_spec n s (map trail_start trails) (map trail_end trails) (map trail_length trails) lamps o)
+    as (o & R & S) by (exists o; split; [exact R|now apply result_fields]).
+  trail_fields xe trails Re. eapply M_correct; eassumption.
+Qed.
 
 (* ------------------------------------------------------------------ *)
 (* Cost                                                                *)
@@ -2441,42 +2639,42 @@ Proof.
 Qed.
 
 Section Pot.
-Variables (xa xb xd : array int) (m n : int) (adj off : array int).
+Variables (xe : trail_array) (m n : int) (adj off : array int).
 Hypothesis Hn : (2 <= (φ n) <= 50000)%Z.
-Hypothesis HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xa.[k])) <= (φ n))%Z.
-Hypothesis HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xb.[k])) <= (φ n))%Z.
-Hypothesis HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xd.[k])) <= 100)%Z.
+Hypothesis HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((start_at xe (k)))) <= (φ n))%Z.
+Hypothesis HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((end_at xe (k)))) <= (φ n))%Z.
+Hypothesis HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((length_at xe (k)))) <= 100)%Z.
 Hypothesis HC1 : forall u sl : int, (1 <= (φ u) <= (φ n))%Z ->
   ((φ (off.[u])) <= (φ sl) < (φ (off.[u + 1])))%Z ->
-  ep xa xb m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
+  ep xe m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
 
 Lemma scan_pot : forall h u du hi z i st H,
-  gap hi i = z -> Inv xa xb xd m n h st -> ((φ h) < (φ (tl st)))%Z ->
+  gap hi i = z -> Inv xe m n h st -> ((φ h) < (φ (tl st)))%Z ->
   (ord st).[h] = u ->
   (dst st).[u] = du -> hi = off.[u + 1] -> ((φ (off.[u])) <= (φ i))%Z ->
-  Phi off n h (scan_loop xa xb xd m adj u du hi i st H) = Phi off n h st.
+  Phi off n h (scan_loop xe m adj u du hi i st H) = Phi off n h st.
 Proof.
   intros h u du hi z. induction z as [z IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros i st H Hz Hinv Hh Hu Hdu Hhi Hi.
   rewrite scan_loop_eq. destruct (bdec (i <? hi)) as [Hk|Hk]; [|reflexivity].
   pose proof Hk as Hk'. rewrite ltb_spec in Hk'.
   assert (Hi1 : (φ (i + 1)) = ((φ i) + 1)%Z) by sia.
-  pose proof (iv_ord _ _ _ _ _ h st Hinv h Hh) as [Hu1 Hvu]. rewrite Hu in Hu1, Hvu.
+  pose proof (iv_ord _ _ _ h st Hinv h Hh) as [Hu1 Hvu]. rewrite Hu in Hu1, Hvu.
   destruct (HC1 u i Hu1 ltac:(subst hi; lia)) as [Hep Hk2].
-  destruct (he_facts xa xb m n HA HB (adj.[i]) Hk2) as (He & Hrel & Hw & _).
+  destruct (he_facts xe m n HA HB (adj.[i]) Hk2) as (He & Hrel & Hw & _).
   rewrite Hep in Hrel.
   cbv zeta.
   destruct st as [V0 D0 P0 E0 O0 T0]. cbn [vis dst par pe ord tl] in *.
-  destruct (V0.[oth xa xb m (adj.[i])]) eqn:Hv.
+  destruct (V0.[oth xe m (adj.[i])]) eqn:Hv.
   - eapply IH; [ | reflexivity | exact Hinv | exact Hh | exact Hu | exact Hdu | exact Hhi | lia ].
     rewrite <- Hz. apply dec_step. exact Hk.
-  - set (w := oth xa xb m (adj.[i])) in *.
+  - set (w := oth xe m (adj.[i])) in *.
     set (e := eid m (adj.[i])) in *.
-    pose proof (push_inv xa xb xd m n Hn HD h V0 D0 P0 E0 O0 T0 u du w e Hinv Hh Hu Hdu Hw Hv He Hrel)
+    pose proof (push_inv xe m n Hn HD h V0 D0 P0 E0 O0 T0 u du w e Hinv Hh Hu Hdu Hw Hv He Hrel)
       as Hinv'.
-    pose proof (iv_lv _ _ _ _ _ h _ Hinv) as Lv. pose proof (iv_lo _ _ _ _ _ h _ Hinv) as Lo.
-    pose proof (iv_tl _ _ _ _ _ h _ Hinv) as Tl.
-    pose proof (iv_tl _ _ _ _ _ h _ Hinv') as Tl'.
+    pose proof (iv_lv _ _ _ h _ Hinv) as Lv. pose proof (iv_lo _ _ _ h _ Hinv) as Lo.
+    pose proof (iv_tl _ _ _ h _ Hinv) as Tl.
+    pose proof (iv_tl _ _ _ h _ Hinv') as Tl'.
     cbn [vis ord tl] in Lv, Lo, Tl, Tl'.
     assert (Huw : u <> w) by (intro F; rewrite F in Hvu; congruence).
     assert (HT1 : (φ (T0 + 1)) = ((φ T0) + 1)%Z) by sia.
@@ -2491,18 +2689,18 @@ Proof.
     + rewrite aget_set_other by (intro F; apply Huw; symmetry; exact F). exact Hdu.
 Qed.
 Hypothesis HC2 : forall k : int, ((φ k) < 2 * (φ m))%Z -> exists sl : int,
-  ((φ (off.[ep xa xb m k])) <= (φ sl) < (φ (off.[ep xa xb m k + 1])))%Z /\ adj.[sl] = k.
+  ((φ (off.[ep xe m k])) <= (φ sl) < (φ (off.[ep xe m k + 1])))%Z /\ adj.[sl] = k.
 
 Lemma bfs_step_pot : forall h st,
-  Inv xa xb xd m n h st -> ((φ h) < (φ (tl st)))%Z ->
+  Inv xe m n h st -> ((φ h) < (φ (tl st)))%Z ->
   let u := (ord st).[h] in
-  let r := scan_loop xa xb xd m adj u ((dst st).[u]) off.[u + 1] off.[u] st
+  let r := scan_loop xe m adj u ((dst st).[u]) off.[u + 1] off.[u] st
              (Zwf_well_founded 0 (gap off.[u + 1] off.[u])) in
-  Inv xa xb xd m n (h + 1) r /\
+  Inv xe m n (h + 1) r /\
   (Phi off n (h + 1) r + Z.max 0 (φ off.[u + 1] - φ off.[u]) + 1 = Phi off n h st)%Z.
 Proof.
   intros h st Hinv Hh u r.
-  destruct (scan_spec xa xb xd m n adj off Hn HA HB HD HC1 h u ((dst st).[u]) (off.[u + 1]) _ (off.[u]) st
+  destruct (scan_spec xe m n adj off Hn HA HB HD HC1 h u ((dst st).[u]) (off.[u + 1]) _ (off.[u]) st
               (Zwf_well_founded 0 (gap (off.[u + 1]) (off.[u])))
               eq_refl Hinv Hh eq_refl eq_refl eq_refl ltac:(lia)
               ltac:(intros; lia)) as (Hi' & Hh' & Hu' & _ & Hsl).
@@ -2572,12 +2770,47 @@ From Stdlib Require Import ssreflect.
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
 Proof. destruct w; cbn; lia. Qed.
 
-Lemma ep_time xa xaC xb xbC m mC k kC :
-  (cost (extract (extract (extract (ep_cost stepsCM xa xaC) xb xbC) m mC) k kC) <= 20)%nat.
-Proof. unfold ep_cost. cost_simpl. cost_destruct (k <? m); cost_simpl; lia. Qed.
-Lemma oth_time xa xaC xb xbC m mC k kC :
-  (cost (extract (extract (extract (oth_cost stepsCM xa xaC) xb xbC) m mC) k kC) <= 20)%nat.
-Proof. unfold oth_cost. cost_simpl. cost_destruct (k <? m); cost_simpl; lia. Qed.
+Ltac abstract_trail xe xeC i :=
+  let w := fresh "trailC" in let row := fresh "trail" in
+  set (w := array_elems xeC i) in *; clearbody w;
+  set (row := @PArray.get (uint * uint * uint) xe i) in *;
+  change (prod_cost stepsCM (uint * uint)
+    (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM))
+    uint (int_cost stepsCM) row) in w;
+  clearbody row; destruct w as [ab abC d dC]; destruct abC;
+  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+
+Lemma start_at_time xe xeC i iC : (cost (extract (start_at_cost stepsCM xe xeC) i iC) <= 12)%nat.
+Proof. unfold start_at_cost; cost_simpl; abstract_trail xe xeC i; lia. Qed.
+Lemma end_at_time xe xeC i iC : (cost (extract (end_at_cost stepsCM xe xeC) i iC) <= 12)%nat.
+Proof. unfold end_at_cost; cost_simpl; abstract_trail xe xeC i; lia. Qed.
+Lemma length_at_time xe xeC i iC : (cost (extract (length_at_cost stepsCM xe xeC) i iC) <= 12)%nat.
+Proof. unfold length_at_cost; cost_simpl; abstract_trail xe xeC i; lia. Qed.
+
+Ltac gen_trail := repeat match goal with |- context [@cost ?T ?X] =>
+  let B := lazymatch X with
+  | extract (start_at_cost stepsCM ?a ?aC) ?i ?iC => constr:(start_at_time a aC i iC)
+  | extract (end_at_cost stepsCM ?a ?aC) ?i ?iC => constr:(end_at_time a aC i iC)
+  | extract (length_at_cost stepsCM ?a ?aC) ?i ?iC => constr:(length_at_time a aC i iC)
+  end in
+  let H := fresh in pose proof (B : (@cost T X <= 12)%nat) as H;
+  revert H; generalize (@cost T X); intros ? H
+  end.
+
+Lemma ep_time xe xeC m mC k kC :
+  (cost (extract (extract (ep_cost stepsCM xe xeC) m mC) k kC) <= 25)%nat.
+Proof.
+  unfold ep_cost. cost_simpl. cost_destruct (k <? m); cost_simpl; gen_trail.
+  - change (6 + n <= 25)%nat; lia.
+  - change (9 + n <= 25)%nat; lia.
+Qed.
+Lemma oth_time xe xeC m mC k kC :
+  (cost (extract (extract (oth_cost stepsCM xe xeC) m mC) k kC) <= 25)%nat.
+Proof.
+  unfold oth_cost. cost_simpl. cost_destruct (k <? m); cost_simpl; gen_trail.
+  - change (6 + n <= 25)%nat; lia.
+  - change (9 + n <= 25)%nat; lia.
+Qed.
 Lemma eid_time m mC k kC :
   (cost (extract (eid_cost stepsCM m mC) k kC) <= 20)%nat.
 Proof. unfold eid_cost. cost_simpl. cost_destruct (k <? m); cost_simpl; lia. Qed.
@@ -2628,13 +2861,13 @@ Ltac gen_simple :=
         let Hc := fresh "Hneg" in
         pose proof (negb_time a aC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
-    | extract (extract (extract (ep_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
+    | extract (extract (ep_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
         let Hc := fresh "Hep" in
-        pose proof (ep_time a aC b bC c cC d dC : (@cost T X <= _)%nat) as Hc;
+        pose proof (ep_time a aC b bC c cC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
-    | extract (extract (extract (oth_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
+    | extract (extract (oth_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
         let Hc := fresh "Hoth" in
-        pose proof (oth_time a aC b bC c cC d dC : (@cost T X <= _)%nat) as Hc;
+        pose proof (oth_time a aC b bC c cC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
     | extract (eid_cost stepsCM ?c ?cC) ?d ?dC =>
         let Hc := fresh "Heid" in
@@ -2668,14 +2901,14 @@ Proof.
     exact (HG _ i iC inl inlC H HC (le_n _) : (@cost T (G xl xlC L LC i iC inl inlC H HC) <= _)%nat) end.
 Qed.
 
-Lemma cnt_loop_time xa xaC xb xbC m mC K KC i iC cnt cntC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (cnt_loop_cost stepsCM xa xaC) xb xbC) m mC) K KC) i iC) cnt cntC) H HC)
+Lemma cnt_loop_time xe xeC m mC K KC i iC cnt cntC H HC :
+  (cost (extract (extract (extract (extract (extract (cnt_loop_cost stepsCM xe xeC) m mC) K KC) i iC) cnt cntC) H HC)
     <= Z.to_nat (gap K i) * 60 + 20)%nat.
 Proof.
   unfold cnt_loop_cost. cbn.
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC m mC K KC i iC cnt cntC H HC)] =>
+  match goal with |- context [@cost ?T (?G xe xeC m mC K KC i iC cnt cntC H HC)] =>
     assert (HG : forall N i iC cnt cntC H HC, (Z.to_nat (gap K i) <= N)%nat ->
-       (cost (G xa xaC xb xbC m mC K KC i iC cnt cntC H HC) <= Z.to_nat (gap K i) * 60 + 20)%nat) end.
+       (cost (G xe xeC m mC K KC i iC cnt cntC H HC) <= Z.to_nat (gap K i) * 60 + 20)%nat) end.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
@@ -2683,15 +2916,15 @@ Proof.
     - zero_partials. gen_simple. set_simpl.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap K (i' + 1)) < N)%nat) by lia.
-      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
+      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
-          : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 i2 iC2 P2 PC2 a e)); intros ? HI
+          : (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
+        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 a e)); intros ? HI
       end.
       lia.
     - lia. }
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC m mC K KC i iC cnt cntC H HC)] =>
-    exact (HG _ i iC cnt cntC H HC (le_n _) : (@cost T (G xa xaC xb xbC m mC K KC i iC cnt cntC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G xe xeC m mC K KC i iC cnt cntC H HC)] =>
+    exact (HG _ i iC cnt cntC H HC (le_n _) : (@cost T (G xe xeC m mC K KC i iC cnt cntC H HC) <= _)%nat) end.
 Qed.
 
 Lemma off_loop_time cnt cntC V VC v vC off offC cur curC H HC :
@@ -2720,14 +2953,14 @@ Proof.
     exact (HG _ v vC off offC cur curC H HC (le_n _) : (@cost T (G cnt cntC V VC v vC off offC cur curC H HC) <= _)%nat) end.
 Qed.
 
-Lemma fill_loop_time xa xaC xb xbC m mC K KC i iC cur curC adj adjC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract (fill_loop_cost stepsCM xa xaC) xb xbC) m mC) K KC) i iC) cur curC) adj adjC) H HC)
-    <= Z.to_nat (gap K i) * 60 + 20)%nat.
+Lemma fill_loop_time xe xeC m mC K KC i iC cur curC adj adjC H HC :
+  (cost (extract (extract (extract (extract (extract (extract (fill_loop_cost stepsCM xe xeC) m mC) K KC) i iC) cur curC) adj adjC) H HC)
+    <= Z.to_nat (gap K i) * 80 + 20)%nat.
 Proof.
   unfold fill_loop_cost. cbn.
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC m mC K KC i iC cur curC adj adjC H HC)] =>
+  match goal with |- context [@cost ?T (?G xe xeC m mC K KC i iC cur curC adj adjC H HC)] =>
     assert (HG : forall N i iC cur curC adj adjC H HC, (Z.to_nat (gap K i) <= N)%nat ->
-       (cost (G xa xaC xb xbC m mC K KC i iC cur curC adj adjC H HC) <= Z.to_nat (gap K i) * 60 + 20)%nat) end.
+       (cost (G xe xeC m mC K KC i iC cur curC adj adjC H HC) <= Z.to_nat (gap K i) * 80 + 20)%nat) end.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' o' oC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
@@ -2735,26 +2968,26 @@ Proof.
     - zero_partials. gen_simple. set_simpl.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap K (i' + 1)) < N)%nat) by lia.
-      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?i2 ?iC2 ?P2 ?PC2 ?Q2 ?QC2 ?a ?e)] =>
+      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?i2 ?iC2 ?P2 ?PC2 ?Q2 ?QC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 Q2 QC2 a e (le_n _)
-          : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 i2 iC2 P2 PC2 Q2 QC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 i2 iC2 P2 PC2 Q2 QC2 a e)); intros ? HI
+          : (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 Q2 QC2 a e) <= _)%nat) as HI;
+        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 Q2 QC2 a e)); intros ? HI
       end.
       lia.
     - lia. }
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC m mC K KC i iC cur curC adj adjC H HC)] =>
-    exact (HG _ i iC cur curC adj adjC H HC (le_n _) : (@cost T (G xa xaC xb xbC m mC K KC i iC cur curC adj adjC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G xe xeC m mC K KC i iC cur curC adj adjC H HC)] =>
+    exact (HG _ i iC cur curC adj adjC H HC (le_n _) : (@cost T (G xe xeC m mC K KC i iC cur curC adj adjC H HC) <= _)%nat) end.
 Qed.
 
-Lemma scan_loop_time xa xaC xb xbC xd xdC m mC adj adjC u uC du duC hi hiC i iC st stC H HC :
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract
-     (scan_loop_cost stepsCM xa xaC) xb xbC) xd xdC) m mC) adj adjC) u uC) du duC) hi hiC) i iC) st stC) H HC)
+Lemma scan_loop_time xe xeC m mC adj adjC u uC du duC hi hiC i iC st stC H HC :
+  (cost (extract (extract (extract (extract (extract (extract (extract (extract
+     (scan_loop_cost stepsCM xe xeC) m mC) adj adjC) u uC) du duC) hi hiC) i iC) st stC) H HC)
     <= Z.to_nat (gap hi i) * 200 + 20)%nat.
 Proof.
   unfold scan_loop_cost. cbn.
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC xd xdC m mC adj adjC u uC du duC hi hiC i iC st stC H HC)] =>
+  match goal with |- context [@cost ?T (?G xe xeC m mC adj adjC u uC du duC hi hiC i iC st stC H HC)] =>
     assert (HG : forall N i iC st stC H HC, (Z.to_nat (gap hi i) <= N)%nat ->
-       (cost (G xa xaC xb xbC xd xdC m mC adj adjC u uC du duC hi hiC i iC st stC H HC) <= Z.to_nat (gap hi i) * 200 + 20)%nat) end.
+       (cost (G xe xeC m mC adj adjC u uC du duC hi hiC i iC st stC H HC) <= Z.to_nat (gap hi i) * 200 + 20)%nat) end.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' st' stC' [g] HC' HN.
     destruct stC' as [sv svC sd sdC sp spC se seC so soC st0 stC0].
@@ -2763,25 +2996,25 @@ Proof.
     - zero_partials. gen_simple. set_simpl.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap hi (i' + 1)) < N)%nat) by lia.
-      generalize (array_elems svC (oth xa xb m adj.[i'])).
-      cost_destruct (sv.[oth xa xb m adj.[i']]); intros wv; cost_simpl.
+      generalize (array_elems svC (oth xe m adj.[i'])).
+      cost_destruct (sv.[oth xe m adj.[i']]); intros wv; cost_simpl.
       + zero_partials.
-        match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?a13 ?a14 ?a15 ?a16 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
+        match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
           pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
-            : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 i2 iC2 P2 PC2 a e)); intros ? HI
+            : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
+          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e)); intros ? HI
         end.
         lia.
-      + zero_partials. set_simpl. gen_simple.
-        match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?a13 ?a14 ?a15 ?a16 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
+      + zero_partials. set_simpl. gen_simple. gen_trail.
+        match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
           pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
-            : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 i2 iC2 P2 PC2 a e)); intros ? HI
+            : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
+          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e)); intros ? HI
         end.
         lia.
     - zero_pairs. lia. }
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC xd xdC m mC adj adjC u uC du duC hi hiC i iC st stC H HC)] =>
-    exact (HG _ i iC st stC H HC (le_n _) : (@cost T (G xa xaC xb xbC xd xdC m mC adj adjC u uC du duC hi hiC i iC st stC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G xe xeC m mC adj adjC u uC du duC hi hiC i iC st stC H HC)] =>
+    exact (HG _ i iC st stC H HC (le_n _) : (@cost T (G xe xeC m mC adj adjC u uC du duC hi hiC i iC st stC H HC) <= _)%nat) end.
 Qed.
 
 #[local] Arguments Phi : simpl never.
@@ -2792,29 +3025,29 @@ Lemma bfs_arith (P P' : Z) (hi lo : int) :
 Proof. intros H1 H2. unfold gap. lia. Qed.
 
 Section BfsCost.
-Variables (xa xb xd : array int) (m n : int) (adj off : array int).
+Variables (xe : trail_array) (m n : int) (adj off : array int).
 Hypothesis Hn : (2 <= (φ n) <= 50000)%Z.
-Hypothesis HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xa.[k])) <= (φ n))%Z.
-Hypothesis HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xb.[k])) <= (φ n))%Z.
-Hypothesis HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ (xd.[k])) <= 100)%Z.
+Hypothesis HA : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((start_at xe (k)))) <= (φ n))%Z.
+Hypothesis HB : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((end_at xe (k)))) <= (φ n))%Z.
+Hypothesis HD : forall k : int, ((φ k) < (φ m))%Z -> (1 <= (φ ((length_at xe (k)))) <= 100)%Z.
 Hypothesis HC1 : forall u sl : int, (1 <= (φ u) <= (φ n))%Z ->
   ((φ (off.[u])) <= (φ sl) < (φ (off.[u + 1])))%Z ->
-  ep xa xb m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
+  ep xe m (adj.[sl]) = u /\ ((φ (adj.[sl])) < 2 * (φ m))%Z.
 Hypothesis HC2 : forall k : int, ((φ k) < 2 * (φ m))%Z -> exists sl : int,
-  ((φ (off.[ep xa xb m k])) <= (φ sl) < (φ (off.[ep xa xb m k + 1])))%Z /\ adj.[sl] = k.
+  ((φ (off.[ep xe m k])) <= (φ sl) < (φ (off.[ep xe m k + 1])))%Z /\ adj.[sl] = k.
 
-Lemma bfs_loop_time xaC xbC xdC mC adjC offC h hC st stC H HC :
-  Inv xa xb xd m n h st ->
-  (cost (extract (extract (extract (extract (extract (extract (extract (extract
-     (bfs_loop_cost stepsCM xa xaC) xb xbC) xd xdC) m mC) adj adjC) off offC) h hC) st stC) H HC)
+Lemma bfs_loop_time xeC mC adjC offC h hC st stC H HC :
+  Inv xe m n h st ->
+  (cost (extract (extract (extract (extract (extract (extract
+     (bfs_loop_cost stepsCM xe xeC) m mC) adj adjC) off offC) h hC) st stC) H HC)
     <= Z.to_nat (Phi off n h st) * 300 + 20)%nat.
 Proof.
   intros Hinv.
   unfold bfs_loop_cost. cbn.
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC xd xdC m mC adj adjC off offC h hC st stC H HC)] =>
+  match goal with |- context [@cost ?T (?G xe xeC m mC adj adjC off offC h hC st stC H HC)] =>
     assert (HG : forall N h hC st stC H HC, (Z.to_nat (Phi off n h st) <= N)%nat ->
-       Inv xa xb xd m n h st ->
-       (cost (G xa xaC xb xbC xd xdC m mC adj adjC off offC h hC st stC H HC) <= Z.to_nat (Phi off n h st) * 300 + 20)%nat) end.
+       Inv xe m n h st ->
+       (cost (G xe xeC m mC adj adjC off offC h hC st stC H HC) <= Z.to_nat (Phi off n h st) * 300 + 20)%nat) end.
   { induction N as [N IH] using lt_wf_ind.
     intros h' hC' st' stC' [g] HC' HN HI'.
     destruct stC' as [sv svC sd sdC sp spC se seC so soC st0 stC0].
@@ -2823,29 +3056,29 @@ Proof.
     - zero_partials. gen_simple.
       match goal with |- context [@cost ?T ?X] =>
         lazymatch X with
-        | extract (extract (extract (extract (extract (extract (extract (extract (extract (extract
-            (scan_loop_cost stepsCM ?x1 ?x1C) ?x2 ?x2C) ?x3 ?x3C) ?x4 ?x4C) ?x5 ?x5C) ?x6 ?x6C) ?x7 ?x7C) ?x8 ?x8C) ?x9 ?x9C) ?x10 ?x10C) ?x11 ?x11C =>
-          pose proof (scan_loop_time x1 x1C x2 x2C x3 x3C x4 x4C x5 x5C x6 x6C x7 x7C x8 x8C x9 x9C x10 x10C x11 x11C
+        | extract (extract (extract (extract (extract (extract (extract (extract
+            (scan_loop_cost stepsCM ?x1 ?x1C) ?x2 ?x2C) ?x3 ?x3C) ?x4 ?x4C) ?x5 ?x5C) ?x6 ?x6C) ?x7 ?x7C) ?x8 ?x8C) ?x9 ?x9C =>
+          pose proof (scan_loop_time x1 x1C x2 x2C x3 x3C x4 x4C x5 x5C x6 x6C x7 x7C x8 x8C x9 x9C
             : (@cost T X <= _)%nat) as Hscan;
           revert Hscan; generalize (@cost T X); intros ? Hscan
         end end.
-      pose proof (bfs_step_pot xa xb xd m n adj off Hn HA HB HD HC1 HC2 h' _ HI' (proj1 (ltb_spec h' st0) e)) as [Hinv2 HP].
+      pose proof (bfs_step_pot xe m n adj off Hn HA HB HD HC1 HC2 h' _ HI' (proj1 (ltb_spec h' st0) e)) as [Hinv2 HP].
       cbv zeta in Hinv2, HP. cbn [ord dst tl] in Hinv2, HP.
       match type of HP with (Phi off n (h' + 1) ?r + _ + 1 = _)%Z =>
         pose proof (Phi_nonneg off n (h' + 1) r) as HP0 end.
       destruct (bfs_arith _ _ _ _ HP0 HP) as [A1 A2].
-      assert (HN2 : (Z.to_nat (Phi off n (h' + 1) (scan_loop xa xb xd m adj so.[h'] sd.[so.[h']] off.[so.[h'] + 1] off.[so.[h']]
+      assert (HN2 : (Z.to_nat (Phi off n (h' + 1) (scan_loop xe m adj so.[h'] sd.[so.[h']] off.[so.[h'] + 1] off.[so.[h']]
              {| vis := sv; dst := sd; par := sp; pe := se; ord := so; tl := st0 |}
              (Zwf_well_founded 0 (gap off.[so.[h'] + 1] off.[so.[h']])))) < N)%nat) by lia.
-      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?h2 ?hC2 ?s2 ?sC2 ?a ?e)] =>
+      match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?h2 ?hC2 ?s2 ?sC2 ?a ?e)] =>
         pose proof (IH _ HN2 h2 hC2 s2 sC2 a e (le_n _) Hinv2
-          : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 h2 hC2 s2 sC2 a e) <= _)%nat) as HIc;
-        revert HIc; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 h2 hC2 s2 sC2 a e)); intros ? HIc
+          : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 h2 hC2 s2 sC2 a e) <= _)%nat) as HIc;
+        revert HIc; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 h2 hC2 s2 sC2 a e)); intros ? HIc
       end.
       lia.
     - lia. }
-  match goal with |- context [@cost ?T (?G xa xaC xb xbC xd xdC m mC adj adjC off offC h hC st stC H HC)] =>
-    exact (HG _ h hC st stC H HC (le_n _) Hinv : (@cost T (G xa xaC xb xbC xd xdC m mC adj adjC off offC h hC st stC H HC) <= _)%nat) end.
+  match goal with |- context [@cost ?T (?G xe xeC m mC adj adjC off offC h hC st stC H HC)] =>
+    exact (HG _ h hC st stC H HC (le_n _) Hinv : (@cost T (G xe xeC m mC adj adjC off offC h hC st stC H HC) <= _)%nat) end.
 Qed.
 End BfsCost.
 
@@ -2923,17 +3156,17 @@ Ltac gen_loops :=
         let Hc := fresh "Hlamp" in
         pose proof (lamp_loop_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
-    | extract (extract (extract (extract (extract (extract (cnt_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
+    | extract (extract (extract (extract (extract (cnt_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
         let Hc := fresh "Hcnt" in
-        pose proof (cnt_loop_time a aC b bC c cC d dC e eC f fC g gC : (@cost T X <= _)%nat) as Hc;
+        pose proof (cnt_loop_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
     | extract (extract (extract (extract (extract (off_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
         let Hc := fresh "Hoff" in
         pose proof (off_loop_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
-    | extract (extract (extract (extract (extract (extract (extract (fill_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC =>
+    | extract (extract (extract (extract (extract (extract (fill_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
         let Hc := fresh "Hfill" in
-        pose proof (fill_loop_time a aC b bC c cC d dC e eC f fC g gC h hC : (@cost T X <= _)%nat) as Hc;
+        pose proof (fill_loop_time a aC b bC c cC d dC e eC f fC g gC : (@cost T X <= _)%nat) as Hc;
         revert Hc; generalize (@cost T X); intros ? Hc
     | extract (extract (extract (extract (extract (extract (extract (extract (sweep_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC) ?i ?iC =>
         let Hc := fresh "Hsweep" in
@@ -2967,53 +3200,54 @@ Lemma phi_arith (P : Z) (xa xn : int) :
   (P <= 2 * φ xa + φ xn + 1)%Z -> (Z.to_nat P <= 2 * zn xa + zn xn + 1)%nat.
 Proof. intros H. unfold zn. pose proof (to_Z_bounded xa). pose proof (to_Z_bounded xn). lia. Qed.
 
-Lemma joggers_impl_time_raw (n s : N) (a b d l : list N) (xn xs : int) (xa xb xd xl : array int) xnC xsC xaC xbC xdC xlC :
-  valid_input n s a b d l -> repr (xn : uint) n -> repr (xs : uint) s ->
-  repr (xa : array uint) a -> repr (xb : array uint) b -> repr (xd : array uint) d ->
+Lemma joggers_impl_time_raw (n s : N) (trails : list trail_record) (l : list N) (xn xs : int) (xe : trail_array) (xl : array int) xnC xsC xeC xlC :
+  valid_input n s trails l -> repr (xn : uint) n -> repr (xs : uint) s ->
+  φ (PArray.length xe) = Z.of_nat (List.length (map trail_start trails)) ->
+  field_repr start_at xe (map trail_start trails) -> field_repr end_at xe (map trail_end trails) -> field_repr length_at xe (map trail_length trails) ->
   repr (xl : array uint) l ->
-  (cost (extract (extract (extract (extract (extract (joggers_impl_cost stepsCM xn xnC) xs xsC) xa xaC) xb xbC) xd xdC) xl xlC)
-     <= (zn xn + zn (PArray.length xa) + zn (PArray.length xl) + 1) * 1000)%nat.
+  (cost (extract (extract (extract (joggers_impl_cost stepsCM xn xnC) xs xsC) xe xeC) xl xlC)
+     <= (zn xn + zn (PArray.length xe) + zn (PArray.length xl) + 1) * 1000)%nat.
 Proof.
-  intros Hv Rn Rs Ra Rb Rd Rl.
-  pose proof (M_nb n s a b d l xn xa Hv Rn) as Hnb.
-  pose proof (HA n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as HA'.
-  pose proof (HB n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as HB'.
-  pose proof (HD n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as HD'.
-  pose proof (M_HC1 n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as HC1'.
-  pose proof (proj2 (M_adj n s a b d l xn xa xb xd Hv Rn Ra Rb Rd)) as HC2'.
-  pose proof (init_inv xa xb xd (PArray.length xa) xn Hnb) as Hinv0.
-  pose proof (M_lens n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as (Lm & _ & _ & _).
-  pose proof (M_V n s a b d l xn xa Hv Rn) as MV.
-  pose proof (M_off n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as (_ & _ & O1 & _).
-  pose proof (M_tl n s a b d l xn xa xb xd Hv Rn Ra Rb Rd) as Tl.
-  remember ((zn xn + zn (PArray.length xa) + zn (PArray.length xl) + 1) * 1000)%nat as RHS eqn:ER.
+  intros Hv Rn Rs La Ra Rb Rd Rl.
+  pose proof (M_nb n s trails l xn xe Hv Rn) as Hnb.
+  pose proof (HA n s trails l xn xe Hv Rn La Ra) as HA'.
+  pose proof (HB n s trails l xn xe Hv Rn La Rb) as HB'.
+  pose proof (HD n s trails l xn xe Hv Rn La Rd) as HD'.
+  pose proof (M_HC1 n s trails l xn xe Hv Rn La Ra Rb) as HC1'.
+  pose proof (proj2 (M_adj n s trails l xn xe Hv Rn La Ra Rb)) as HC2'.
+  pose proof (init_inv xe (PArray.length xe) xn Hnb) as Hinv0.
+  pose proof (M_lens n s trails l xn xe Hv Rn La) as (Lm & _).
+  pose proof (M_V n s trails l xn xe Hv Rn) as MV.
+  pose proof (M_off n s trails l xn xe Hv Rn La Ra Rb) as (_ & _ & O1 & _).
+  pose proof (M_tl n s trails l xn xe Hv Rn La Ra Rb Rd) as Tl.
+  remember ((zn xn + zn (PArray.length xe) + zn (PArray.length xl) + 1) * 1000)%nat as RHS eqn:ER.
   unfold joggers_impl_cost. cost_simpl. zero_partials. set_simpl. gen_simple. make_simpl. gen_loops.
-  lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (extract (extract
-        (bfs_loop_cost stepsCM ?x1 ?x1C) ?x2 ?x2C) ?x3 ?x3C) ?x4 ?x4C) ?x5 ?x5C) ?x6 ?x6C) ?x7 ?x7C) ?x8 ?x8C) ?x9 ?x9C)] =>
-      pose proof (bfs_loop_time x1 x2 x3 x4 xn x5 x6 Hnb HA' HB' HD' HC1' HC2' x1C x2C x3C x4C x5C x6C x7 x7C x8 x8C x9 x9C Hinv0
-        : (@cost T (extract (extract (extract (extract (extract (extract (extract (extract
-        (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C) x8 x8C) x9 x9C) <= _)%nat) as Hbfs;
-      revert Hbfs; generalize (@cost T (extract (extract (extract (extract (extract (extract (extract (extract
-        (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C) x8 x8C) x9 x9C)); intros ? Hbfs
+  lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract
+        (bfs_loop_cost stepsCM ?x1 ?x1C) ?x2 ?x2C) ?x3 ?x3C) ?x4 ?x4C) ?x5 ?x5C) ?x6 ?x6C) ?x7 ?x7C)] =>
+      pose proof (bfs_loop_time x1 x2 xn x3 x4 Hnb HA' HB' HD' HC1' HC2' x1C x2C x3C x4C x5 x5C x6 x6C x7 x7C Hinv0
+        : (@cost T (extract (extract (extract (extract (extract (extract
+        (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C) <=  _)%nat) as Hbfs;
+      revert Hbfs; generalize (@cost T (extract (extract (extract (extract (extract (extract
+        (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C)); intros ? Hbfs
     end.
   match goal with |- context [off_loop ?a1 ?a2 ?a3 ?a4 ?a5 ?a6] =>
     cost_destruct_eqn (off_loop a1 a2 a3 a4 a5 a6) EO end.
   cost_simpl.
   zero_partials. gen_proj.
   match type of Hbfs with context [Z.to_nat (Phi ?o ?nn ?hh ?st)] =>
-    assert (O1' : forall ww : int, (φ ww <= φ xn + 1)%Z -> φ o.[ww] = offZ xa xb (PArray.length xa) (φ ww))
+    assert (O1' : forall ww : int, (φ ww <= φ xn + 1)%Z -> φ o.[ww] = offZ xe (PArray.length xe) (φ ww))
       by (intros ww Hw; apply O1; rewrite MV; exact Hw);
-    pose proof (Phi_init o xn (offZ xa xb (PArray.length xa)) (2 * φ (PArray.length xa))%Z Hnb
-      (offZ_mono xa xb (PArray.length xa) xn) O1' ltac:(eapply offZ_nonneg; exact xn) ltac:(eapply offZ_total; exact xn)
+    pose proof (Phi_init o xn (offZ xe (PArray.length xe)) (2 * φ (PArray.length xe))%Z Hnb
+      (offZ_mono xe (PArray.length xe) xn) O1' ltac:(eapply offZ_nonneg; exact xn) ltac:(eapply offZ_total; exact xn)
       : (Phi o nn hh st <= _)%Z) as PB;
-    pose proof (phi_arith _ (PArray.length xa) xn PB) as A4;
+    pose proof (phi_arith _ (PArray.length xe) xn PB) as A4;
     revert Hbfs A4; generalize (Z.to_nat (Phi o nn hh st)); intros PP Hbfs A4
   end.
   match type of Hsweep with context [Z.to_nat (φ (tl ?B - 1))] =>
     pose proof (sweep_arith (tl B) xn Tl ltac:(lia)) as A5;
     revert Hsweep A5; generalize (Z.to_nat (φ (tl B - 1))); intros TT Hsweep A5
   end.
-  destruct (gaps_val (PArray.length xl) (PArray.length xa) xn Hnb Lm) as (A1 & A2 & A3).
+  destruct (gaps_val (PArray.length xl) (PArray.length xe) xn Hnb Lm) as (A1 & A2 & A3).
   rewrite A1 in Hlamp. rewrite A2 in Hcnt Hfill. rewrite A3 in Hoff.
   subst RHS.
   clear - Hlamp Hcnt Hoff Hfill Hbfs Hsweep A4 A5 Hpr Hpr0 Hpr1 Hpr2.
@@ -3022,28 +3256,17 @@ Proof.
 Qed.
 
 Theorem joggers_time : exists c1 c2 : nat,
-  forall (intersection_count jog_distance : N)
-  (trail_starts trail_ends trail_lengths lamps : list
-  N)
-  (intersection_count_int jog_distance_int : uint)
-  (trail_starts_arr trail_ends_arr trail_lengths_arr
-  lamps_arr
-  : array uint),
-  valid_input intersection_count jog_distance trail_starts
-  trail_ends
-  trail_lengths lamps ->
-  repr intersection_count_int intersection_count ->
-  repr jog_distance_int jog_distance ->
-  repr trail_starts_arr trail_starts ->
-  repr trail_ends_arr trail_ends ->
-  repr trail_lengths_arr trail_lengths ->
-  repr lamps_arr lamps ->
-  (cost6 joggers_cost intersection_count_int jog_distance_int trail_starts_arr trail_ends_arr trail_lengths_arr lamps_arr <= c1 * (size intersection_count_int + size trail_starts_arr + size lamps_arr + 1) + c2)%nat.
+  forall (n s : N) (trails : list trail_record) (lamps : list N)
+    (xn xs : uint) (xe : array (uint * uint * uint)) (xl : array uint),
+  valid_input n s trails lamps -> repr xn n -> repr xs s -> repr xe trails -> repr xl lamps ->
+  joggers_time_spec c1 c2 (size xn) (size xe) (size xl) (cost4 joggers_cost xn xs xe xl).
 Proof.
   exists 1000%nat, 0%nat.
-  intros n s a b d l xn xs xa xb xd xl Hv Rn Rs Ra Rb Rd Rl.
-  remember (1000 * (size xn + size xa + size xl + 1) + 0)%nat as RHS eqn:ER.
-  unfold cost6, joggers_cost. cost_simpl. zero_partials.
-  refine (Nat.le_trans _ _ _ (joggers_impl_time_raw n s a b d l xn xs xa xb xd xl _ _ _ _ _ _ Hv Rn Rs Ra Rb Rd Rl) _).
+  intros n s trails lamps xn xs xe xl Hv Rn Rs Re Rl.
+  unfold joggers_time_spec.
+  trail_fields xe trails Re.
+  remember (1000 * (size xn + size xe + size xl + 1) + 0)%nat as RHS eqn:ER.
+  unfold cost4, joggers_cost. cost_simpl. zero_partials.
+  refine (Nat.le_trans _ _ _ (joggers_impl_time_raw n s trails lamps xn xs xe xl _ _ _ _ Hv Rn Rs La Ra Rb Rd Rl) _).
   subst RHS. rewrite Nat.add_0_r. rewrite (Nat.mul_comm 1000). apply le_n.
 Qed.

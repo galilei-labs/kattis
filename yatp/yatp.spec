@@ -34,13 +34,12 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        yatp
-   @signature       array uint -> array uint -> array uint -> array uint -> uint
-   @math_signature  list N -> list N -> list N -> list N -> N
-   @summary         [yatp penalties edge_sources edge_targets edge_weights]
+   @signature       array uint -> array (uint * uint * uint) -> uint
+   @math_signature  list N -> list (N * N * N) -> N
+   @summary         [yatp penalties edges]
                     takes a tree on the nodes 1..n (n the length of
                     penalties, node v of penalty the v-th entry of
-                    penalties) whose k-th edge joins edge_sources_k and
-                    edge_targets_k with weight edge_weights_k.  The cost of
+                    penalties) with edge records [(source, target, weight)]. The cost of
                     a simple path is the sum of its edge weights plus the
                     product of the penalties of its two endpoints (the
                     square of the penalty for the path of 0 edges); the
@@ -52,9 +51,8 @@ From StdGalilei Require Import repr.
 Import ListNotations.
 Open Scope N_scope.
 
-(* The edge list of the input, n - 1 lines "i
-   j w" , is given as three parallel lists, one per
-   column; nodes are numbered 1..n as in the statement. *)
+(* Each of the $n-1$ lines "i j w" gives one weighted edge record.
+   Nodes are numbered $1$ through $n$, as in the statement. *)
 
 (** ** Definitions *)
 
@@ -70,143 +68,103 @@ Definition get (l : list N) (k : N) : N :=
 Definition penalty (penalties : list N) (node : N) : N :=
   get penalties (node - 1).
 
-(** The input edge at index [k] joins [node] and [other], in either direction. *)
-Definition joins (edge_sources edge_targets : list N)
-  (k node other : N)
-    : Prop :=
-  k < len edge_sources /\
-  ((get edge_sources k = node /\ get edge_targets k = other)
-    \/
-   (get edge_sources k = other /\ get edge_targets k = node)
-     ).
+(** An undirected tree edge [(u, v, length)]. The length contributes to
+    the distance along paths that use this edge. *)
+Definition edge_record := (N * N * N)%type.
 
-(** [walk edge_sources edge_targets nodes edges] means that [nodes] lists the
-    vertices visited in order, with consecutive vertices joined by the
-    corresponding edge indices in [edges]. The endpoint lists describe the graph. *)
-Inductive walk (edge_sources edge_targets : list N)
-    : list N -> list N -> Prop :=
-| walk_one : forall node, walk edge_sources edge_targets
+(** The edge at zero-based index [k], or [(0, 0, 0)] if absent. Walks
+    record valid edge indices to identify the lengths they traverse. *)
+Definition edge_at (graph : list edge_record) (k : N) := nth (N.to_nat k) graph (0, 0, 0).
+
+(** The edge at index [k] connects [u] to [v] in either endpoint order.
+    The walk relation separately checks the index bound. *)
+Definition joins (graph : list edge_record) (k u v : N) : Prop :=
+  let '(a,b,_) := edge_at graph k in (a = u /\ b = v) \/ (a = v /\ b = u).
+
+(** A walk records both visited vertices and the indices of the edges taken. *)
+Inductive walk (graph : list edge_record)
+  : list N -> list N -> Prop :=
+| walk_one : forall node, walk graph
   [node] []
 | walk_step : forall node next k nodes edges,
-    joins edge_sources edge_targets k node next ->
-    walk edge_sources edge_targets (next :: nodes) edges ->
-    walk edge_sources edge_targets (node :: next :: nodes)
+    k < len graph -> joins graph k node next ->
+    walk graph (next :: nodes) edges ->
+    walk graph (node :: next :: nodes)
       (k :: edges).
 
 (** A walk from [start] to [finish] with no repeated vertex. *)
-Definition simple_path (edge_sources edge_targets : list N)
-    (start finish : N) (nodes edges : list N) : Prop :=
-  walk edge_sources edge_targets nodes edges /\
+Definition simple_path (graph : list edge_record)
+  (start finish : N) (nodes edges : list N) : Prop :=
+  walk graph nodes edges /\
   hd_error nodes = Some start /\ last nodes start = finish
     /\ NoDup nodes.
 
 (** The sum of the weights of the listed path edges. *)
-Fixpoint path_weight (edge_weights edges : list N) : N :=
+Fixpoint path_weight (graph : list edge_record) (edges : list N) : N :=
   match edges with
   | [] => 0
-  | edge :: rest => get edge_weights edge + path_weight edge_weights rest
+  | edge :: rest => snd (edge_at graph edge) + path_weight graph rest
   end.
 
 (** The sum of path edge weights plus the product of the penalties at [start] and
     [finish]. *)
-Definition cost (penalties edge_weights : list N)
-  (start finish : N)
-    (edges : list N) : N :=
-  path_weight edge_weights edges
+Definition cost (penalties : list N) (graph : list edge_record)
+  (start finish : N) (edges : list N) : N :=
+  path_weight graph edges
   + penalty penalties start * penalty penalties finish.
 
 (** [best] is the minimum cost of any simple path beginning at [start]. *)
-Definition min_cost (penalties edge_sources edge_targets
-  edge_weights : list N)
-    (start best : N) : Prop :=
+Definition min_cost (penalties : list N) (graph : list edge_record)
+  (start best : N) : Prop :=
   (exists finish nodes edges,
-     simple_path edge_sources edge_targets start finish
-       nodes edges /\
-     cost penalties edge_weights start finish edges = best)
+     simple_path graph start finish nodes edges /\
+     cost penalties graph start finish edges = best)
        /\
   (forall finish nodes edges,
-     simple_path edge_sources edge_targets start finish
-       nodes edges ->
-     best <= cost penalties edge_weights start finish
-       edges).
+     simple_path graph start finish nodes edges ->
+     best <= cost penalties graph start finish edges).
 
 (** The sum of [term] over one-based vertex indices from one through [count]. *)
 Fixpoint sum_nodes (term : N -> N) (count : nat) : N :=
   match count with
   | O => 0
-  | S count' => sum_nodes term count' + term (N.of_nat
-    count)
+  | S count' => sum_nodes term count' + term (N.of_nat count)
   end.
 
-(** [@inside yatp_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (penalties edge_sources edge_targets
-  edge_weights : list N )
-    : Prop := {
-  (* 1 <= n <= 2 * 10^5, the number of nodes; n penalties *)
+(** [@inside yatp_correct] Bounds on penalties and weighted tree edges. *)
+Record valid_input (penalties : list N) (graph : list edge_record) : Prop := {
   vi_n : 1 <= len penalties <= 200000;
-  (* 1 <= p <= 10^6, the penalty of each node *)
-  vi_p : Forall (fun value => 1 <= value <= 1000000)
-    penalties;
-  (* n - 1 lines, each "i j w" *)
-  vi_m : len edge_sources = len penalties - 1;
-  vi_ev : len edge_targets = len edge_sources;
-  vi_ew : len edge_weights = len edge_sources;
-  (* 1 <= i <= n, 1 <= j <= n *)
-  vi_i : Forall (fun node => 1 <= node <= len penalties)
-    edge_sources;
-  vi_j : Forall (fun node => 1 <= node <= len penalties)
-    edge_targets;
-  (* i <> j *)
-  vi_ij : forall k, k < len edge_sources ->
-    get edge_sources k <> get edge_targets k;
-  (* 1 <= w <= 10^6 *)
-  vi_w : Forall (fun weight => 1 <= weight <= 1000000)
-    edge_weights;
-  (* "You are given a tree" : n - 1 edges joining every
-     two nodes *)
-  vi_tree : forall node other,
-    1 <= node <= len penalties -> 1 <= other <= len
-      penalties ->
-    exists nodes edges, walk edge_sources edge_targets nodes
-      edges /\
-      hd_error nodes = Some node /\ last nodes node = other;
+  vi_p : Forall (fun value => 1 <= value <= 1000000) penalties;
+  vi_m : len graph = len penalties - 1;
+  vi_edges : Forall (fun '(u,v,w) => (1 <= u <= len penalties) /\
+    (1 <= v <= len penalties) /\ u <> v /\ (1 <= w <= 1000000)) graph;
+  (* Every two nodes are connected. Together with the edge count [vi_m],
+     this makes the graph a tree. *)
+  vi_tree : forall u v, 1 <= u <= len penalties -> 1 <= v <= len penalties ->
+    exists nodes indices, walk graph nodes indices /\ hd_error nodes = Some u /\ last nodes u = v;
 }.
 
 (** ** Correctness *)
 
-(** [@requirement]
-    The output sums, over all starting vertices, the minimum of path distance plus the
-    product of endpoint penalties. *)
-Definition yatp_spec
-  (penalties edge_sources edge_targets edge_weights : list N
-    )
-  (output : N)
-  : Prop :=
-  exists best_cost : N -> N,
-    (forall node, 1 <= node <= len penalties ->
-       min_cost penalties edge_sources edge_targets
-         edge_weights node
-         (best_cost node)) /\
-    output = sum_nodes best_cost (List.length penalties).
+(** [@requirement] Sum the minimum path cost over all starting vertices. *)
+Definition yatp_spec (penalties : list N) (graph : list edge_record) (output : N) : Prop :=
+  exists best : N -> N,
+    (forall u, 1 <= u <= len penalties -> min_cost penalties graph u (best u)) /\
+    output = sum_nodes best (List.length penalties).
 
 (** ** Interface *)
 
-(** For each vertex u of a weighted tree, minimize distance(u, v) + penalty(u) * penalty(v)
+(** For each vertex u of a weighted tree, minimize distance[(u, v)] + penalty(u) * penalty(v)
     over all vertices v, then sum these minimum costs.
     - Input [penalties]: Penalty assigned to each vertex.
-    - Input [edge_sources]: First endpoint of each tree edge.
-    - Input [edge_targets]: Second endpoint of each tree edge.
-    - Input [edge_weights]: Length of each corresponding edge.
+    - Input [edges]: One [(u, v, length)] record per tree edge.
     - Output [output]: The output sums, over all starting vertices, the minimum of path distance plus the product of endpoint penalties. *)
-Program yatp : array uint -> array uint -> array uint ->
-  array uint -> uint.
+Program yatp : array uint -> array (uint * uint * uint) -> uint.
 
 (** [@example yatp]
     - Sample: 1
     - Input [penalties]: [9; 7; 1; 1; 9]
-    - Input [edge_sources]: [3; 5; 4; 2]
-    - Input [edge_targets]: [2; 2; 3; 1]
-    - Input [edge_weights]: [8; 10; 10; 2]
+    - Input [edges]: [(3,2,8); (5,2,10); (4,3,10); (2,1,2)]%N
     - Output [output]: 63
 *)
 
@@ -217,22 +175,15 @@ Program yatp : array uint -> array uint -> array uint ->
     returns a represented [output] satisfying
     [yatp_spec]. *)
 Specification yatp_correct :
-  forall (penalties edge_sources edge_targets edge_weights :
-    list N )
-         (penalties_arr edge_sources_arr : array uint)
-         (edge_targets_arr edge_weights_arr : array uint),
-  valid_input penalties edge_sources edge_targets
-    edge_weights ->
-  repr penalties_arr penalties -> repr edge_sources_arr
-    edge_sources ->
-  repr edge_targets_arr edge_targets -> repr
-    edge_weights_arr edge_weights ->
+  forall (penalties : list N) (edges : list edge_record)
+         (penalties_arr : array uint) (edges_arr : array (uint * uint * uint)),
+  valid_input penalties edges ->
+  repr penalties_arr penalties ->
+  repr edges_arr edges ->
   exists output : N,
-    repr (yatp penalties_arr edge_sources_arr
-      edge_targets_arr
-            edge_weights_arr) output /\
-    yatp_spec penalties edge_sources edge_targets
-      edge_weights output.
+    repr (yatp penalties_arr edges_arr)
+      output /\
+    yatp_spec penalties edges output.
 
 (** [@hide] The permitted kernel primitives and their
     axioms. *)

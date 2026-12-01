@@ -38,22 +38,22 @@ Output:
 (** ** [@hide] Environment *)
 
 (* @function        kth_occurrences
-   @signature       PrimString.string -> array PrimString.string -> array uint
-                    -> array sint
-   @math_signature  String.string -> list String.string -> list N -> list Z
-   @summary         [kth_occurrences text patterns ranks] answers every query
-                    at once: cell q is the 1-based position in text where
-                    the ranks_q-th occurrence, from the left, of the pattern
-                    patterns_q starts, or -1 when patterns_q occurs fewer
-                    than ranks_q times in text.  Occurrences may overlap.
-                    It runs in at most c1 * ((n + 1) * (log2 n + 1)^2 + (P +
-                    q + 1) * (log2 n + 1)) + c2 steps of the cost model on a
-                    valid input, n the length of the text, q the number of
-                    queries and P their total length ([sizes]: the suffix
-                    array by prefix doubling with a merge sort per round,
-                    the persistent segment tree, then per query two binary
-                    searches of |t| log n and one k-th query of log n), for
-                    two constants c1, c2.
+   @signature       PrimString.string -> array (PrimString.string * uint) ->
+                    array sint
+   @math_signature  String.string -> list (String.string * N) -> list Z
+   @summary         [kth_occurrences text queries] answers each [(pattern, rank)]
+                    query in input order. An answer is the 1-based starting
+                    position of the requested occurrence from the left, or -1
+                    if the pattern occurs fewer than rank times.
+                    Occurrences may overlap.
+                    It runs in at most
+                    $c_1((n+1)(\lfloor\log_2 n\rfloor+1)^2+(P+q+1)(\lfloor\log_2 n\rfloor+1))+c_2$
+                    cost-model steps on a valid input, where $n$ is the text length,
+                    $q$ is the number of queries, and $P$ is the sum of their pattern
+                    lengths. The bound covers suffix-array construction by prefix
+                    doubling with a merge sort per round, building a persistent
+                    segment tree, and two binary searches and one rank selection
+                    per query, for fixed constants $c_1,c_2$.
 *)
 
 From Stdlib Require Import ZArith NArith List Uint63 PArray
@@ -64,11 +64,8 @@ From KattisLib Require Import Cost.
 Import ListNotations.
 Open Scope N_scope.
 
-(* The queries are the parallel columns patterns
-  and ranks of
-   the q query lines; positions are 0-based inside the math
-     side, the
-   answer adds 1. *)
+(* Each query line supplies one [(pattern, rank)] pair. The mathematical
+   model uses zero-based text positions; a successful answer adds one. *)
 
 (** ** Definitions *)
 
@@ -82,8 +79,7 @@ Definition slen (word : string) : N :=
 (** Every character of [word] is a lowercase English letter, from 'a' (ASCII 97)
     through 'z' (ASCII 122). *)
 Definition lowercase (word : string) : Prop :=
-  Forall (fun character => 97 <= N_of_ascii character <=
-    122)
+  Forall (fun character => 97 <= N_of_ascii character <= 122)
     (list_ascii_of_string word).
 
 (** The sum of the character counts of all strings in [patterns]. *)
@@ -97,10 +93,8 @@ Fixpoint total_len (patterns : list string) : N :=
     index [position], with the whole pattern contained in the text. *)
 Definition starts_at (text pattern : string)
   (position : nat) : bool :=
-  ((position + String.length pattern <=? String.length
-    text)%nat &&
-   String.eqb (substring position
-     (String.length pattern) text) pattern)%bool.
+  ((position + String.length pattern <=? String.length text)%nat &&
+   String.eqb (substring position (String.length pattern) text) pattern)%bool.
 
 (** All zero-based starting indices of [pattern] in [text], in increasing order,
     including overlapping occurrences. *)
@@ -122,115 +116,101 @@ Definition answer (text pattern : string) (rank : N) : Z :=
   end.
 
 (** [@inside kth_occurrences_correct] Input constraints based on the Kattis problem bounds, within which the implementation's correctness is guaranteed. *)
-Record valid_input (text : string) (patterns : list string)
-  (ranks : list N)
-    : Prop := {
-  (* a single string s (1 <= |s| <= 2 * 10^5), s the text *)
+Record valid_input (text : string) (queries : list (string * N)) : Prop := {
   vi_s_length : 1 <= slen text <= 2 * 10 ^ 5;
-  (* It will consist only of lower-case letters. *)
   vi_s_lower : lowercase text;
-  (* q (1 <= q <= 2 * 10^5), the number of queries that follow
-    *)
-  vi_q : 1 <= len patterns <= 2 * 10 ^ 5;
-  (* Each of the next q lines contains a string t
-    (a pattern) and an
-     integer k (a rank). *)
-  vi_ks_length : len ranks = len patterns;
-  (* a string t (1 <= |t|) *)
-  vi_t_length : Forall
-    (fun pattern => 1 <= slen pattern) patterns;
-  (* The string t will consist only of lower-case letters.
-    *)
-  vi_t_lower : Forall lowercase patterns;
-  (* an integer k (1 <= k <= |s|) *)
-  vi_k : Forall (fun rank => 1 <= rank <= slen text) ranks;
-  (* The sum of all |t|'s will be <= 2 * 10^5 *)
-  vi_t_sum : total_len patterns <= 2 * 10 ^ 5;
+  vi_q : 1 <= len queries <= 2 * 10 ^ 5;
+  vi_queries : Forall (fun '(pattern, rank) =>
+    1 <= slen pattern /\ lowercase pattern /\ 1 <= rank <= slen text) queries;
+  vi_t_sum : total_len (map fst queries) <= 2 * 10 ^ 5;
 }.
 
 (** ** Correctness *)
 
 (** [@requirement]
-    [output] contains one answer per entry of [patterns], in the same order.
-    Each pattern is paired with the corresponding entry of [ranks]. Its answer
-    is the one-based starting position in [text] of that occurrence, counting
-    from left to right and including overlaps, or -1 if it does not exist. *)
-Definition kth_occurrences_spec (text : string)
-  (patterns : list string)
-    (ranks : list N) (output : list Z) : Prop :=
-  len output = len patterns /\
-  forall (query : nat) pattern rank,
-    nth_error patterns query = Some pattern ->
-    nth_error ranks query = Some rank ->
-    nth_error output query = Some
-      (answer text pattern rank).
+    Each query returns the one-based starting position of the requested occurrence,
+    including overlaps and counting from left to right, or -1 if it does not exist. *)
+Definition kth_occurrences_spec (text : string) (queries : list (string * N))
+    (output : list Z) : Prop :=
+  output = map (fun '(pattern, rank) => answer text pattern rank) queries.
 
 (** ** Complexity *)
 
-(** [@requirement] Runs in $O((n+1)\log^2(n+2)+(L+q+1)\log(n+2))$ steps, where $n$ is the text length, $q$ the number of patterns, and $L$ their total length. *)
+(** [@requirement] Runs in $O((n+1)\log^2(n+2)+(P+q+1)\log(n+2))$ steps, where $n$ is the text length, $q$ the number of queries, and $P$ the sum of their pattern lengths. *)
 Definition kth_occurrences_time_spec (c1 c2 n_text total_patterns n_patterns steps : nat) : Prop :=
   (steps <= c1 * ((n_text + 1) * (Nat.log2 (n_text) + 1) * (Nat.log2 (n_text) + 1) + (total_patterns + n_patterns + 1) * (Nat.log2 (n_text) + 1)) + c2)%nat.
 
+(** Sum the lengths of [count] patterns starting at array index [index].
+    The requested occurrence ranks do not contribute to this measure. *)
+Fixpoint pattern_sizes_from (queries : array (PrimString.string * uint))
+    (index : Z) (count : nat) : nat :=
+  match count with
+  | O => O
+  | S rest => (size (fst queries.[Uint63.of_Z index]) +
+      pattern_sizes_from queries (index + 1)%Z rest)%nat
+  end.
+
+(** The total pattern length across all queries, counting repeated patterns
+    once per query. *)
+Definition pattern_sizes (queries : array (PrimString.string * uint)) : nat :=
+  pattern_sizes_from queries 0%Z (size queries).
+
 (** ** Interface *)
 
-(** Answer the queries given by corresponding entries of [patterns] and [ranks].
-    Occurrences are ordered from left to right and may overlap.
+(** Occurrences are ordered from left to right and may overlap.
     - Input [text]: Lowercase text to search.
-    - Input [patterns]: Nonempty lowercase pattern for each query, in query order.
-    - Input [ranks]: One-based occurrence rank for each entry of [patterns]; this
-      array has the same length as [patterns].
-    - Output [output]: One answer per query, in the same order: the one-based
-      starting position in [text], or -1 if the requested occurrence is absent. *)
-Program kth_occurrences :
-  PrimString.string -> array PrimString.string
-    -> array uint -> array sint.
+    - Input [queries]: [(pattern, rank)] pairs with a nonempty lowercase
+      pattern and a one-based occurrence rank.
+    - Output [output]: One answer per query, in query order: the one-based
+      starting position, or $-1$ if the requested occurrence is absent. *)
+Program kth_occurrences : PrimString.string -> array (PrimString.string * uint) -> array sint.
 
 (** [@example kth_occurrences]
     - Sample: 1
     - Input [text]: "abacabadabacaba"%string
-    - Input [patterns]: ["a"; "e"; "bac"; "abada"]%string
-    - Input [ranks]: [7; 3; 2; 1]
+    - Input [queries]: [("a"%string,7%N); ("e"%string,3%N); ("bac"%string,2%N); ("abada"%string,1%N)]
     - Output [output]: [13; -1; 10; 5]%Z
 *)
 
 (** ** Bridge *)
 
-(** [@requirement kth_occurrences_spec] [@fold full
-    correctness statement] On valid represented inputs,
-    the program returns a represented output satisfying
-    [kth_occurrences_spec]. *)
+(** [@requirement kth_occurrences_spec] [@fold full correctness statement]
+    On valid represented inputs, the program returns a represented output
+    satisfying [kth_occurrences_spec]: one answer for each [(pattern, rank)]
+    query, in input order. *)
 Specification kth_occurrences_correct :
-  forall (text : string) (patterns : list string)
-    (ranks : list N)
-         (text_str : PrimString.string)
-         (patterns_arr : array PrimString.string)
-           (ranks_arr : array uint),
-  valid_input text patterns ranks ->
-  repr text_str text -> repr patterns_arr patterns
-    -> repr ranks_arr ranks ->
+  forall (text : string) (queries : list (string * N))
+         (x : PrimString.string) (qs : array (PrimString.string * uint)),
+  valid_input text queries -> repr x text ->
+  repr qs queries ->
   exists output : list Z,
-    repr (kth_occurrences text_str patterns_arr ranks_arr)
-      output /\
-    kth_occurrences_spec text patterns ranks output.
+    repr (kth_occurrences x qs) output /\ kth_occurrences_spec text queries output.
 
 (** ** Complexity *)
 
-(** [@hide] [kth_occurrences_cost] is the cost translation of [kth_occurrences] (the judge
-    recomputes it and compares) ... *)
+(** [@hide] [kth_occurrences_cost] is the cost-model translation of
+    [kth_occurrences]. *)
 Complexity kth_occurrences_cost for kth_occurrences.
 
-(** [@fold complexity bound] ... and runs in at most c1 * ((n + 1) * (log2 n + 1)^2 + (P + q + 1) * (log2 n + 1)) + c2 steps of the cost model on a valid input, n the length of the text, q the number of queries and P their total length ([sizes]: the suffix array by prefix doubling with a merge sort per round, the persistent segment tree, then per query two binary searches of |t| log n and one k-th query of log n), for two constants
-    quantified before the inputs, on every valid input. [@requirement kth_occurrences_time_spec] *)
+(** [@fold complexity bound] The program runs in at most
+    $c_1((n+1)(\lfloor\log_2 n\rfloor+1)^2+(P+q+1)(\lfloor\log_2 n\rfloor+1))+c_2$
+    cost-model steps on every valid input, for fixed constants $c_1,c_2$.
+    Here $n$ is the text length, $q$ is the number of queries, and $P$ is the sum
+    of their pattern lengths, measured by [pattern_sizes]. The program builds
+    a suffix array by prefix doubling with a merge sort in each round, then
+    builds a persistent segment tree. For a pattern $t$, two binary searches
+    find the matching suffix range. Each search makes $O(\log(n+2))$ comparisons
+    of up to $|t|$ characters, accounting for the total pattern-length term.
+    Rank selection then finds the requested occurrence in text order in
+    $O(\log(n+2))$ steps.
+    [@requirement kth_occurrences_time_spec] *)
 Specification kth_occurrences_time : exists c1 c2 : nat,
-  forall (text : string) (patterns : list string)
-  (ranks : list N)
-  (text_str : PrimString.string)
-  (patterns_arr : array PrimString.string)
-  (ranks_arr : array uint),
-  valid_input text patterns ranks ->
-  repr text_str text -> repr patterns_arr patterns
-  -> repr ranks_arr ranks ->
-  kth_occurrences_time_spec c1 c2 (size text_str) (sizes patterns_arr) (size patterns_arr) (cost3 kth_occurrences_cost text_str patterns_arr ranks_arr).
+  forall (text : string) (queries : list (string * N))
+         (x : PrimString.string) (qs : array (PrimString.string * uint)),
+  valid_input text queries -> repr x text ->
+  repr qs queries ->
+  kth_occurrences_time_spec c1 c2 (size x) (pattern_sizes qs) (size qs)
+    (cost2 kth_occurrences_cost x qs).
 
 (** [@hide] The kernel primitives (int, array, float,
     string) and their axioms. *)

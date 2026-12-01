@@ -174,10 +174,11 @@ Program bst : array uint -> array uint.
     returns a represented output satisfying [bst_spec]. *)
 Specification bst_correct :
   forall (sequence : list N) (sequence_arr : array uint),
-  valid_input sequence -> repr sequence_arr sequence ->
+  valid_input sequence ->
+  repr sequence_arr sequence ->
   exists output : list N,
-    repr (bst sequence_arr) output
-      /\ bst_spec sequence output.
+    repr (bst sequence_arr) output /\
+    bst_spec sequence output.
 
 (** ** Complexity *)
 
@@ -189,7 +190,8 @@ Complexity bst_cost for bst.
     quantified before the inputs, on every valid input. [@requirement bst_time_spec] *)
 Specification bst_time : exists c1 c2 : nat,
   forall (sequence : list N) (sequence_arr : array uint),
-  valid_input sequence -> repr sequence_arr sequence ->
+  valid_input sequence ->
+  repr sequence_arr sequence ->
   bst_time_spec c1 c2 (size sequence_arr) (cost1 bst_cost sequence_arr).
 
 (** [@hide] The kernel primitives (int, array, float,

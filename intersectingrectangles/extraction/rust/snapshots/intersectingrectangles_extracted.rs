@@ -41,49 +41,50 @@ impl Clone for tree {
   }
 }
 
+pub struct rectangle<A: 'static> {
+  pub left_of: A,
+  pub bottom_of: A,
+  pub right_of: A,
+  pub top_of: A,
+}
+
+impl<A: Clone + 'static> Clone for rectangle<A> {
+  fn clone(&self) -> Self {
+    match self {
+      rectangle { left_of: __field0, bottom_of: __field1, right_of: __field2, top_of: __field3 } => rectangle { left_of: Clone::clone(__field0), bottom_of: Clone::clone(__field1), right_of: Clone::clone(__field2), top_of: Clone::clone(__field3) },
+    }
+  }
+}
+
 pub type sint = Int63;
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.sweep
-pub fn sweep_curried_1() -> Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>>> {
-  let callback: Rc<dyn Fn(Int63, Array<Int63>, Array<Int63>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::new(move |n: Int63, y1: Array<Int63>, y2: Array<Int63>, t: Rc<tree>| -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> {
-    let tmp: Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> = sweep_curried(n);
-    let tmp_1: &Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> = &tmp;
-    let tmp_2: Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = tmp_1(y1);
+pub fn sweep_curried_1() -> Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> {
+  let callback: Rc<dyn Fn(Int63, Array<rectangle<Int63>>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::new(move |n: Int63, rects: Array<rectangle<Int63>>, t: Rc<tree>| -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> {
+    let tmp: Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = sweep_curried(n);
+    let tmp_1: &Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = &tmp;
+    let tmp_2: Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = tmp_1(rects);
     std::mem::drop(tmp);
-    let tmp_3: &Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = &tmp_2;
-    let tmp_4: Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = tmp_3(y2);
+    let tmp_3: &Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = &tmp_2;
+    let tmp_4: Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> = tmp_3(t);
     std::mem::drop(tmp_2);
-    let tmp_5: &Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = &tmp_4;
-    let tmp_6: Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> = tmp_5(t);
-    std::mem::drop(tmp_4);
-    tmp_6
+    tmp_4
   });
-  let callback_1: Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>>> = Rc::new({
-    move |n: Int63| -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> {
-      let v28 = &callback;
-      let tmp_7: Rc<dyn Fn(Int63, Array<Int63>, Array<Int63>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::clone(v28);
-      let callback_2: Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> = Rc::new({
-        move |y1: Array<Int63>| -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> {
-          let v36 = &tmp_7;
+  let callback_1: Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> = Rc::new({
+    move |n: Int63| -> Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> {
+      let v23 = &callback;
+      let tmp_5: Rc<dyn Fn(Int63, Array<rectangle<Int63>>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::clone(v23);
+      let callback_2: Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = Rc::new({
+        move |rects: Array<rectangle<Int63>>| -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> {
+          let v31 = &tmp_5;
           let n = &n;
-          let tmp_8: Rc<dyn Fn(Int63, Array<Int63>, Array<Int63>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::clone(v36);
+          let tmp_6: Rc<dyn Fn(Int63, Array<rectangle<Int63>>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::clone(v31);
           let n_clone = Clone::clone(n);
-          let callback_3: Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = Rc::new({
-            move |y2: Array<Int63>| -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> {
-              let v48 = &tmp_8;
-              let n = &n_clone;
-              let y1 = &y1;
-              let tmp_9: Rc<dyn Fn(Int63, Array<Int63>, Array<Int63>, Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::clone(v48);
-              let n_clone_1 = Clone::clone(n);
-              let y1_clone = Clone::clone(y1);
-              let callback_4: Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::new({
-                move |t: Rc<tree>| -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> {
-                  let v64 = &tmp_9;
-                  let tmp_10: Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> = v64(Clone::clone(&n_clone_1), Clone::clone(&y1_clone), Clone::clone(&y2), t);
-                  tmp_10
-                }
-              });
-              callback_4
+          let callback_3: Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::new({
+            move |t: Rc<tree>| -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> {
+              let v43 = &tmp_6;
+              let tmp_7: Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> = v43(Clone::clone(&n_clone), Clone::clone(&rects), t);
+              tmp_7
             }
           });
           callback_3
@@ -97,35 +98,23 @@ pub fn sweep_curried_1() -> Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<Int63>) -> Rc<dy
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.sweep (local: sweep)
 // Variant: lifted
-pub fn sweep_curried(n: Int63) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> {
-  let callback: Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> = Rc::new({
-    move |y1: Array<Int63>| -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> {
+pub fn sweep_curried(n: Int63) -> Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> {
+  let callback: Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = Rc::new({
+    move |rects: Array<rectangle<Int63>>| -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> {
       let n = &n;
       let n_clone = Clone::clone(n);
-      let callback_1: Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>> = Rc::new({
-        move |y2: Array<Int63>| -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> {
+      let callback_1: Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::new({
+        move |t: Rc<tree>| -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> {
           let n = &n_clone;
-          let y1 = &y1;
+          let rects = &rects;
           let n_clone_1 = Clone::clone(n);
-          let y1_clone = Clone::clone(y1);
-          let callback_2: Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>> = Rc::new({
-            move |t: Rc<tree>| -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> {
-              let n = &n_clone_1;
-              let y1 = &y1_clone;
-              let y2 = &y2;
-              let n_clone_2 = Clone::clone(n);
-              let y1_clone_1 = Clone::clone(y1);
-              let y2_clone = Clone::clone(y2);
-              let callback_3: Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> = Rc::new({
-                move |s: Rc<tree>| -> Rc<option<Rc<tree>>> {
-                  let tmp = Clone::clone(&n_clone_2);
-                  let tmp_1 = Clone::clone(&y1_clone_1);
-                  let tmp_2 = Clone::clone(&y2_clone);
-                  let t_clone = Rc::clone(&t);
-                  sweep(tmp, tmp_1, tmp_2, t_clone, s)
-                }
-              });
-              callback_3
+          let rects_clone = Clone::clone(rects);
+          let callback_2: Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>> = Rc::new({
+            move |s: Rc<tree>| -> Rc<option<Rc<tree>>> {
+              let tmp = Clone::clone(&n_clone_1);
+              let tmp_1 = Clone::clone(&rects_clone);
+              let t_clone = Rc::clone(&t);
+              sweep(tmp, tmp_1, t_clone, s)
             }
           });
           callback_2
@@ -139,45 +128,40 @@ pub fn sweep_curried(n: Int63) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.sweep (local: sweep)
 // Variant: uncurried, lifted
-pub fn sweep(n: Int63, y1: Array<Int63>, y2: Array<Int63>, t: Rc<tree>, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
-  let (v5, v6) = __rocq_reuse::reset(t, |__payload| Clone::clone(__payload));
-  std::mem::drop(v6);
-  match v5 {
+pub fn sweep(n: Int63, rects: Array<rectangle<Int63>>, t: Rc<tree>, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
+  let (v4, v5) = __rocq_reuse::reset(t, |__payload| Clone::clone(__payload));
+  std::mem::drop(v5);
+  match v4 {
     tree::Leaf => {
-      std::mem::drop(y1);
-      std::mem::drop(y2);
+      std::mem::drop(rects);
       Rc::new(option::<Rc<tree>>::Some(s))
     },
-    tree::Node(v22, _v24, v26, v28, _v30) => {
-      let y1_clone = Clone::clone(&y1);
-      let y2_clone = Clone::clone(&y2);
-      let tmp = sweep(n, y1_clone, y2_clone, v22, s);
-      let (v46, v47) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
-      match v46 {
-        option::Some(v52) => {
-          std::mem::drop(v47);
-          let y1_clone_1 = Clone::clone(&y1);
-          let y2_clone_1 = Clone::clone(&y2);
-          let tmp_1 = step(n, y1_clone_1, y2_clone_1, v26, v52);
-          let (v68, v69) = __rocq_reuse::reset(tmp_1, |__payload| Clone::clone(__payload));
-          match v68 {
-            option::Some(v74) => {
-              std::mem::drop(v69);
-              sweep(n, y1, y2, v28, v74)
+    tree::Node(v21, _v23, v25, v27, _v29) => {
+      let rects_clone = Clone::clone(&rects);
+      let tmp = sweep(n, rects_clone, v21, s);
+      let (v42, v43) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
+      match v42 {
+        option::Some(v48) => {
+          std::mem::drop(v43);
+          let rects_clone_1 = Clone::clone(&rects);
+          let tmp_1 = step(n, rects_clone_1, v25, v48);
+          let (v61, v62) = __rocq_reuse::reset(tmp_1, |__payload| Clone::clone(__payload));
+          match v61 {
+            option::Some(v67) => {
+              std::mem::drop(v62);
+              sweep(n, rects, v27, v67)
             },
             option::None => {
-              std::mem::drop(y2);
-              std::mem::drop(y1);
-              std::mem::drop(v28);
-              __rocq_reuse::rebuild(v69, option::<Rc<tree>>::None)
+              std::mem::drop(rects);
+              std::mem::drop(v27);
+              __rocq_reuse::rebuild(v62, option::<Rc<tree>>::None)
             },
           }
         },
         option::None => {
-          std::mem::drop(y1);
-          std::mem::drop(y2);
-          std::mem::drop(v28);
-          __rocq_reuse::rebuild(v47, option::<Rc<tree>>::None)
+          std::mem::drop(rects);
+          std::mem::drop(v27);
+          __rocq_reuse::rebuild(v43, option::<Rc<tree>>::None)
         },
       }
     },
@@ -335,31 +319,61 @@ pub fn insert(k: Int63, v: Int63, t: Rc<tree>) -> Rc<tree> {
   }
 }
 
+// Rocq: Intersectingrectangles.spec.Prelude.right_of
+pub fn right_of<A: Clone + 'static>(r: rectangle<A>) -> A {
+  let r_right_of_clone = Clone::clone(&r.right_of);
+  std::mem::drop(r);
+  r_right_of_clone
+}
+
+// Rocq: Intersectingrectangles.spec.Prelude.left_of
+pub fn left_of<A: Clone + 'static>(r: rectangle<A>) -> A {
+  let r_left_of_clone = Clone::clone(&r.left_of);
+  std::mem::drop(r);
+  r_left_of_clone
+}
+
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.build
 // Variant: uncurried
-pub fn build_1(x1: Array<Int63>, x2: Array<Int63>, n: Int63, i: Int63, t: Rc<tree>) -> Rc<tree> {
-  build(x1, x2, n, i, t, ())
+pub fn build_1(rects: Array<rectangle<Int63>>, n: Int63, i: Int63, t: Rc<tree>) -> Rc<tree> {
+  build(rects, n, i, t, ())
 }
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.build (local: build)
 // Variant: uncurried, lifted
-pub fn build(x1: Array<Int63>, x2: Array<Int63>, n: Int63, i: Int63, t: Rc<tree>, _H: ()) -> Rc<tree> {
+pub fn build(rects: Array<rectangle<Int63>>, n: Int63, i: Int63, t: Rc<tree>, _H: ()) -> Rc<tree> {
   let tmp = i < n;
   match bdec(tmp) {
     sumbool::left => {
       let tmp_1 = i + int63!(1);
-      let tmp_2 = x2.get_cloned(i);
-      let tmp_3 = n + i;
-      let tmp_4 = x1.get_cloned(i);
-      let tmp_5 = insert_1(tmp_4, i, t);
-      build(x1, x2, n, tmp_1, insert_1(tmp_2, tmp_3, tmp_5), ())
+      let rects_ref = &rects;
+      let tmp_2 = rects_ref.get_cloned(i);
+      let tmp_3 = right_of::<Int63>(tmp_2);
+      let tmp_4 = n + i;
+      let rects_ref_1 = &rects;
+      let tmp_5 = rects_ref_1.get_cloned(i);
+      let tmp_6 = insert_1(left_of::<Int63>(tmp_5), i, t);
+      build(rects, n, tmp_1, insert_1(tmp_3, tmp_4, tmp_6), ())
     },
     sumbool::right => {
-      std::mem::drop(x1);
-      std::mem::drop(x2);
+      std::mem::drop(rects);
       t
     },
   }
+}
+
+// Rocq: Intersectingrectangles.spec.Prelude.bottom_of
+pub fn bottom_of<A: Clone + 'static>(r: rectangle<A>) -> A {
+  let r_bottom_of_clone = Clone::clone(&r.bottom_of);
+  std::mem::drop(r);
+  r_bottom_of_clone
+}
+
+// Rocq: Intersectingrectangles.spec.Prelude.top_of
+pub fn top_of<A: Clone + 'static>(r: rectangle<A>) -> A {
+  let r_top_of_clone = Clone::clone(&r.top_of);
+  std::mem::drop(r);
+  r_top_of_clone
 }
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.between
@@ -497,35 +511,39 @@ pub fn remove(k: Int63, t: Rc<tree>) -> Rc<tree> {
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.step
 // Variant: uncurried
-pub fn step(n: Int63, y1: Array<Int63>, y2: Array<Int63>, v: Int63, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
+pub fn step(n: Int63, rects: Array<rectangle<Int63>>, v: Int63, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
   if v < n {
-    let lo = y1.get_cloned(v);
-    let hi = y2.get_cloned(v);
+    let rects_ref = &rects;
+    let tmp = rects_ref.get_cloned(v);
+    let lo = bottom_of::<Int63>(tmp);
+    let rects_ref_1 = &rects;
+    let tmp_1 = rects_ref_1.get_cloned(v);
+    let hi = top_of::<Int63>(tmp_1);
     if between_1(lo, hi, &s) {
-      std::mem::drop(y1);
-      std::mem::drop(y2);
+      std::mem::drop(rects);
       std::mem::drop(s);
       Rc::new(option::<Rc<tree>>::None)
     } else {
-      std::mem::drop(y1);
-      std::mem::drop(y2);
-      let tmp = insert_1(lo, int63!(0), s);
-      Rc::new(option::<Rc<tree>>::Some(insert_1(hi, int63!(0), tmp)))
+      std::mem::drop(rects);
+      let tmp_2 = insert_1(lo, int63!(0), s);
+      Rc::new(option::<Rc<tree>>::Some(insert_1(hi, int63!(0), tmp_2)))
     }
   } else {
     let i = v - n;
-    let lo = y1.get_cloned(i);
-    let hi = y2.get_cloned(i);
-    let tmp_1 = remove_1(lo, s);
-    let s_ = remove_1(hi, tmp_1);
+    let rects_ref_2 = &rects;
+    let tmp_3 = rects_ref_2.get_cloned(i);
+    let lo = bottom_of::<Int63>(tmp_3);
+    let rects_ref_3 = &rects;
+    let tmp_4 = rects_ref_3.get_cloned(i);
+    let hi = top_of::<Int63>(tmp_4);
+    let tmp_5 = remove_1(lo, s);
+    let s_ = remove_1(hi, tmp_5);
     if between_1(lo, hi, &s_) {
-      std::mem::drop(y1);
-      std::mem::drop(y2);
+      std::mem::drop(rects);
       std::mem::drop(s_);
       Rc::new(option::<Rc<tree>>::None)
     } else {
-      std::mem::drop(y1);
-      std::mem::drop(y2);
+      std::mem::drop(rects);
       Rc::new(option::<Rc<tree>>::Some(s_))
     }
   }
@@ -533,51 +551,46 @@ pub fn step(n: Int63, y1: Array<Int63>, y2: Array<Int63>, v: Int63, s: Rc<tree>)
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.sweep
 // Variant: uncurried
-pub fn sweep_2(n: Int63, y1: Array<Int63>, y2: Array<Int63>, t: Rc<tree>, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
-  sweep_1(n, y1, y2, t, s)
+pub fn sweep_2(n: Int63, rects: Array<rectangle<Int63>>, t: Rc<tree>, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
+  sweep_1(n, rects, t, s)
 }
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.sweep (local: sweep)
 // Variant: uncurried, lifted
-pub fn sweep_1(n: Int63, y1: Array<Int63>, y2: Array<Int63>, t: Rc<tree>, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
-  let (v5, v6) = __rocq_reuse::reset(t, |__payload| Clone::clone(__payload));
-  std::mem::drop(v6);
-  match v5 {
+pub fn sweep_1(n: Int63, rects: Array<rectangle<Int63>>, t: Rc<tree>, s: Rc<tree>) -> Rc<option<Rc<tree>>> {
+  let (v4, v5) = __rocq_reuse::reset(t, |__payload| Clone::clone(__payload));
+  std::mem::drop(v5);
+  match v4 {
     tree::Leaf => {
-      std::mem::drop(y1);
-      std::mem::drop(y2);
+      std::mem::drop(rects);
       Rc::new(option::<Rc<tree>>::Some(s))
     },
-    tree::Node(v22, _v24, v26, v28, _v30) => {
-      let y1_clone = Clone::clone(&y1);
-      let y2_clone = Clone::clone(&y2);
-      let tmp = sweep_1(n, y1_clone, y2_clone, v22, s);
-      let (v46, v47) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
-      match v46 {
-        option::Some(v52) => {
-          std::mem::drop(v47);
-          let y1_clone_1 = Clone::clone(&y1);
-          let y2_clone_1 = Clone::clone(&y2);
-          let tmp_1 = step(n, y1_clone_1, y2_clone_1, v26, v52);
-          let (v68, v69) = __rocq_reuse::reset(tmp_1, |__payload| Clone::clone(__payload));
-          match v68 {
-            option::Some(v74) => {
-              std::mem::drop(v69);
-              sweep_1(n, y1, y2, v28, v74)
+    tree::Node(v21, _v23, v25, v27, _v29) => {
+      let rects_clone = Clone::clone(&rects);
+      let tmp = sweep_1(n, rects_clone, v21, s);
+      let (v42, v43) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
+      match v42 {
+        option::Some(v48) => {
+          std::mem::drop(v43);
+          let rects_clone_1 = Clone::clone(&rects);
+          let tmp_1 = step(n, rects_clone_1, v25, v48);
+          let (v61, v62) = __rocq_reuse::reset(tmp_1, |__payload| Clone::clone(__payload));
+          match v61 {
+            option::Some(v67) => {
+              std::mem::drop(v62);
+              sweep_1(n, rects, v27, v67)
             },
             option::None => {
-              std::mem::drop(y2);
-              std::mem::drop(y1);
-              std::mem::drop(v28);
-              __rocq_reuse::rebuild(v69, option::<Rc<tree>>::None)
+              std::mem::drop(rects);
+              std::mem::drop(v27);
+              __rocq_reuse::rebuild(v62, option::<Rc<tree>>::None)
             },
           }
         },
         option::None => {
-          std::mem::drop(y1);
-          std::mem::drop(y2);
-          std::mem::drop(v28);
-          __rocq_reuse::rebuild(v47, option::<Rc<tree>>::None)
+          std::mem::drop(rects);
+          std::mem::drop(v27);
+          __rocq_reuse::rebuild(v43, option::<Rc<tree>>::None)
         },
       }
     },
@@ -585,16 +598,17 @@ pub fn sweep_1(n: Int63, y1: Array<Int63>, y2: Array<Int63>, t: Rc<tree>, s: Rc<
 }
 
 // Rocq: Intersectingrectangles.intersectingrectangles_implem.intersecting_rectangles_impl
-// Variant: uncurried
-pub fn intersecting_rectangles_impl(x1: Array<Int63>, y1: Array<Int63>, x2: Array<Int63>, y2: Array<Int63>) -> bool {
-  let n = x1.length();
-  let ev = build_1(x1, x2, n, int63!(0), Rc::new(tree::Leaf));
-  let tmp = sweep_2(n, y1, y2, ev, Rc::new(tree::Leaf));
-  let (v38, v39) = __rocq_reuse::reset(tmp, |__payload| Clone::clone(__payload));
-  std::mem::drop(v39);
-  match v38 {
-    option::Some(v44) => {
-      std::mem::drop(v44);
+pub fn intersecting_rectangles_impl(rects: Array<rectangle<Int63>>) -> bool {
+  let n = rects.length();
+  let tmp = Rc::new(tree::Leaf);
+  let rects_clone = Clone::clone(&rects);
+  let ev = build_1(rects_clone, n, int63!(0), tmp);
+  let tmp_1 = sweep_2(n, rects, ev, Rc::new(tree::Leaf));
+  let (v32, v33) = __rocq_reuse::reset(tmp_1, |__payload| Clone::clone(__payload));
+  std::mem::drop(v33);
+  match v32 {
+    option::Some(v38) => {
+      std::mem::drop(v38);
       false
     },
     option::None => {
@@ -602,4 +616,4 @@ pub fn intersecting_rectangles_impl(x1: Array<Int63>, y1: Array<Int63>, x2: Arra
     },
   }
 }
-std::thread_local! { static __rocq_global_617: Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Array<Int63>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>>> = sweep_curried_1(); }
+std::thread_local! { static __rocq_global_628: Rc<dyn Fn(Int63) -> Rc<dyn Fn(Array<rectangle<Int63>>) -> Rc<dyn Fn(Rc<tree>) -> Rc<dyn Fn(Rc<tree>) -> Rc<option<Rc<tree>>>>>>> = sweep_curried_1(); }
