@@ -104,6 +104,7 @@ Elpi complexity fst.
 Elpi complexity snd.
 
 Definition axis_key := (array (sint * sint) * bool)%type.
+Elpi complexity axis_key.
 Definition key_at (key : axis_key) (i : int) : sint :=
   let p := (fst key).[i] in if snd key then snd p else fst p.
 Elpi complexity key_at.
@@ -157,6 +158,7 @@ Arguments msort_cost : simpl never.
 
 (* A result: two point indices and their squared distance. *)
 Definition res : Type := (int * int) * int.
+Elpi complexity res.
 Definition bd (r : res) : int := snd r.
 Elpi complexity bd.
 Arguments bd_cost : simpl never.
@@ -1476,10 +1478,14 @@ Lemma andb_time a aC b bC : (cost (extract (andb_cost stepsCM a aC) b bC) <= 2)%
 Proof. unfold andb_cost; destruct aC; cbn; lia. Qed.
 
 
+Ltac abstract_bound_charge H charge :=
+  cost_align H;
+  let C := fresh "Ccall" in set (C := charge) in *; clearbody C.
+
 Ltac gen_bound lem := repeat match goal with |- context [@cost ?T ?X] =>
   let Hc := fresh "Hc" in
   eassert (Hc : (@cost T X <= _)%nat) by (apply lem);
-  revert Hc; generalize (@cost T X); intros ? Hc end.
+  abstract_bound_charge Hc (@cost T X) end.
 
 Lemma splits_time lo loC hi hiC : (cost (extract (splits_cost stepsCM lo loC) hi hiC) <= 20)%nat.
 Proof. unfold splits_cost. cost_simpl. zero_layers. gen_bound andb_time. lia. Qed.
@@ -1488,12 +1494,17 @@ Lemma midp_time lo loC hi hiC : (cost (extract (midp_cost stepsCM lo loC) hi hiC
 Proof. unfold midp_cost. cost_simpl. lia. Qed.
 
 Lemma bd_time r rC : (cost (bd_cost stepsCM r rC) <= 5)%nat.
-Proof. unfold bd_cost. destruct r as [[a b] d]. cost_simpl. apply Nat.leb_le; reflexivity. Qed.
+Proof.
+  unfold bd_cost. destruct r as [[a b] d].
+  destruct (pair_witness_components rC) as [abC [dC E]].
+  rewrite E. unfold snd_cost.
+  cbn [extract pure step bind m_case]. cost_simpl; lia.
+Qed.
 
 Lemma d2_time xs xsC a aC b bC : (cost (extract (extract (d2_cost stepsCM xs xsC) a aC) b bC) <= 47)%nat.
 Proof.
   unfold d2_cost, fst_cost, snd_cost. cost_simpl.
-  set (wa := array_elems xsC a) in *; set (wb := array_elems xsC b) in *.
+  set (wa := array_element xsC a) in *; set (wb := array_element xsC b) in *.
   set (pa := xs.[a]) in *; set (pb := xs.[b]) in *.
   clearbody wa wb pa pb.
   destruct wa, wb. cost_simpl; lia.
@@ -1502,7 +1513,7 @@ Qed.
 Lemma near_time xs xsC xm xmC b bC v vC : (cost (extract (extract (extract (near_cost stepsCM xs xsC) xm xmC) b bC) v vC) <= 40)%nat.
 Proof.
   unfold near_cost, fst_cost. cost_simpl.
-  generalize (array_elems xsC v). generalize xs.[v].
+  generalize (array_element xsC v). generalize xs.[v].
   intros p w. destruct w. cost_simpl; lia.
 Qed.
 
@@ -1547,7 +1558,25 @@ Lemma win_zero (xs : array (sint * sint)) (T : array int) e s D t : inwin xs T e
 Proof.
   intros H1 H2. apply H2. intros q Hq. replace q with t by (apply to_Z_inj; lia). exact H1.
 Qed.
-Ltac csimpl c := cost_unfold_fix; with_strategy opaque [c] (cbn; cost_reduce; fold_cost; repeat (cost_rewrite; cost_reduce); cbn; fold_cost).
+Ltac csimpl c :=
+  let budget := fresh "budget" in
+  let Ebudget := fresh "Ebudget" in
+  match goal with |- (?lhs <= ?rhs)%nat =>
+    pose (budget := rhs);
+    assert (Ebudget : budget = rhs) by reflexivity;
+    change (lhs <= budget)%nat;
+    clearbody budget
+  end;
+  try (match goal with |- (@cost _ ?X <= _)%nat =>
+    let rec head t := lazymatch t with ?f ?a => head f | _ => t end in
+    let h := head X in constr_eq h c; unfold c at 1 end);
+  PhasedNormalization.unfold_fix;
+  with_strategy opaque [c inner_loop_cost outer_loop_cost strip_loop_cost
+    merge_loop_cost merge_cost msort_cost solve_cost bd_cost d2_cost
+    key_at_cost near_cost] (cbn; cost_bookkeeping);
+  try fold c;
+  rewrite Ebudget;
+  clear Ebudget budget.
 
 Definition inner_fix := Eval cbv beta iota delta [inner_loop_cost pure extract] in
   fun xs xsC T TC e eC s sC t tC (r : res) rC H HC =>
@@ -1562,7 +1591,10 @@ Proof.
   induction m as [|m IH]; intros t' tC' r' rC' [g] HC' Hb Hw.
   all: csimpl inner_fix.
   all: pose proof (bdec_time (t' <? e) (bool_w (t' <? e))) as HB.
-  all: cost_destruct (bdec (t' <? e)).
+  all: unfold bool_w in HB.
+  all: match type of HB with (?charge <= _)%nat =>
+    abstract_bound_charge HB charge end.
+  all: cost_destruct_witness (bdec (t' <? e)) as [e0 ew | e0 ew].
   all: csimpl inner_fix.
   all: with_strategy opaque [inner_fix] (zero_layers).
   all: with_strategy opaque [inner_fix] (gen_bound bd_time; gen_bound d2_time; gen_bound snd_point_time).
@@ -1575,12 +1607,12 @@ Proof.
   all: cost_destruct_eqn (((fst xs.[T.[s]]) - (fst xs.[T.[t']])) * ((fst xs.[T.[s]]) - (fst xs.[T.[t']])) + ((snd xs.[T.[s]]) - (snd xs.[T.[t']])) * ((snd xs.[T.[s]]) - (snd xs.[T.[t']])) <? bd r') Ed; cbn [cost].
   1,2: exfalso; exact (win_zero _ _ _ _ _ _ (inwin_here _ _ _ _ _ _ _ e0 Edy Hb) Hw).
   all: pose proof (win_shift _ _ _ _ _ _ m e0 (inwin_here _ _ _ _ _ _ _ e0 Edy Hb) Hw) as Hw'.
-  all: match goal with |- context [@cost ?TT (inner_fix ?a1 ?a2 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?tt ?tc ?r2 ?rc2 ?h ?hc)] =>
+  all: multimatch goal with |- context [@cost ?TT ?X] =>
         let HI := fresh "HI" in
-        assert (HI : (@cost TT (inner_fix a1 a2 a5 a6 a7 a8 a9 a10 tt tc r2 rc2 h hc) <= m * 200 + 200)%nat)
+        assert (HI : (@cost TT X <= m * 200 + 200)%nat)
           by (with_strategy opaque [inner_fix] (apply IH); [| exact Hw'];
               first [exact Hb | cbn [bd snd]; apply Z.lt_le_incl; eapply Z.lt_le_trans; [apply ltb_spec; exact Ed | exact Hb]]);
-        revert HI; generalize (@cost TT (inner_fix a1 a2 a5 a6 a7 a8 a9 a10 tt tc r2 rc2 h hc)); intros ? HI end.
+        abstract_bound_charge HI (@cost TT X) end.
   all: clear_nonnat; lia.
 Qed.
 
@@ -1619,10 +1651,13 @@ Lemma outer_time_fix xs xsC T TC e eC (D : Z) (n : nat) : forall s sC r rC H HC,
   (φ (bd r) <= D)%Z -> nowin xs T e D s ->
   (cost (outer_fix xs xsC T TC e eC s sC r rC H HC) <= n * 2000 + 50)%nat.
 Proof.
-  induction n as [|n IH]; intros s' sC' r' rC' [g] HC' Hn Hb Hw;
-    csimpl outer_fix;
-    pose proof (bdec_time (s' <? e) (bool_w (s' <? e))) as HB;
-    cost_destruct (bdec (s' <? e)); csimpl outer_fix.
+  induction n as [|n IH]; intros s' sC' r' rC' [g] HC' Hn Hb Hw.
+  all: csimpl outer_fix.
+  all: pose proof (bdec_time (s' <? e) (bool_w (s' <? e))) as HB.
+  all: unfold bool_w in HB.
+  all: match type of HB with (?charge <= _)%nat => abstract_bound_charge HB charge end.
+  all: cost_destruct_witness (bdec (s' <? e)) as [e0 ew | e0 ew].
+  all: csimpl outer_fix.
   all: with_strategy opaque [outer_fix] zero_layers.
   1: exfalso; pose proof (proj1 (ltb_spec _ _) e0); unfold gap in Hn; lia.
   all: try (clear_nonnat; lia).
@@ -1631,15 +1666,15 @@ Proof.
         let HI := fresh "HI" in
         assert (HI : (@cost TT (extract (extract (extract (extract (extract (extract (inner_loop_cost stepsCM a1 a2) a5 a6) a7 a8) a9 a10) tt tc) r2 rc2) h hc) <= 8 * 200 + 200)%nat)
           by (apply (inner_time _ _ _ _ _ _ _ _ _ _ _ _ _ _ D 8); [exact Hb | apply (Hw s'); split; [apply Z.le_refl | apply ltb_spec; exact e0]]);
-        revert HI; generalize (@cost TT (extract (extract (extract (extract (extract (extract (inner_loop_cost stepsCM a1 a2) a5 a6) a7 a8) a9 a10) tt tc) r2 rc2) h hc)); intros ? HI end.
-  all: match goal with |- context [@cost ?TT (outer_fix ?a1 ?a2 ?a5 ?a6 ?a7 ?a8 ?ss ?sc ?r2 ?rc2 ?h ?hc)] =>
+        abstract_bound_charge HI (@cost TT (extract (extract (extract (extract (extract (extract (inner_loop_cost stepsCM a1 a2) a5 a6) a7 a8) a9 a10) tt tc) r2 rc2) h hc)) end.
+  all: multimatch goal with |- context [@cost ?TT ?X] =>
         let HI := fresh "HI" in
-        assert (HI : (@cost TT (outer_fix a1 a2 a5 a6 a7 a8 ss sc r2 rc2 h hc) <= n * 2000 + 50)%nat)
+        assert (HI : (@cost TT X <= n * 2000 + 50)%nat)
           by (with_strategy opaque [outer_fix] (apply IH);
               [ unfold gap in *; rewrite Es; lia
               | eapply Z.le_trans; [apply (inner_mono _ _ _ _ _ _ _ _ eq_refl) | exact Hb]
               | intros s2 Hs2; apply Hw; rewrite Es in Hs2; lia ]);
-        revert HI; generalize (@cost TT (outer_fix a1 a2 a5 a6 a7 a8 ss sc r2 rc2 h hc)); intros ? HI end.
+        abstract_bound_charge HI (@cost TT X) end.
   all: clear_nonnat; lia.
 Qed.
 
@@ -1659,18 +1694,20 @@ Proof.
   induction n as [|n IH]; intros k' kC' c' cC' o' oC' [g] HC' Hn;
     csimpl strip_fix;
     pose proof (bdec_time (k' <? hi) (bool_w (k' <? hi))) as HB;
-    cost_destruct (bdec (k' <? hi)); csimpl strip_fix.
+    unfold bool_w in HB;
+    match type of HB with (?charge <= _)%nat => abstract_bound_charge HB charge end;
+    cost_destruct_witness (bdec (k' <? hi)) as [e ew | e ew]; csimpl strip_fix.
   all: with_strategy opaque [strip_fix] (zero_layers; gen_bound near_time).
   1: exfalso; pose proof (proj1 (ltb_spec _ _) e); unfold gap in Hn; lia.
   all: try (clear_nonnat; lia).
   all: pose proof (succ_lt _ _ e) as Es.
   all: cost_destruct_eqn (((fst xs.[t.[k']]) - xm) * ((fst xs.[t.[k']]) - xm) <? b) En; csimpl strip_fix.
   all: with_strategy opaque [strip_fix] zero_layers.
-  all: match goal with |- context [@cost ?TT (strip_fix ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?kk ?kc ?cc ?ccC ?oo ?ooC ?h ?hc)] =>
+  all: multimatch goal with |- context [@cost ?TT ?X] =>
         let HI := fresh "HI" in
-        assert (HI : (@cost TT (strip_fix a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 kk kc cc ccC oo ooC h hc) <= n * 200 + 50)%nat)
+        assert (HI : (@cost TT X <= n * 200 + 50)%nat)
           by (with_strategy opaque [strip_fix] (apply IH); unfold gap in *; rewrite Es; lia);
-        revert HI; generalize (@cost TT (strip_fix a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 kk kc cc ccC oo ooC h hc)); intros ? HI end.
+        abstract_bound_charge HI (@cost TT X) end.
   all: with_strategy opaque [strip_fix] (gen_bound set_time).
   all: clear_nonnat; lia.
 Qed.
@@ -1689,8 +1726,8 @@ Proof.
   unfold key_at_cost, fst_cost, snd_cost. destruct keyC.
   match goal with w : bool_cost _ _ |- _ => destruct w end;
     cost_simpl;
-    match goal with |- context [array_elems ?aC i] =>
-      let w := fresh in set (w := array_elems aC i) in *;
+    match goal with |- context [array_element ?aC i] =>
+      let w := fresh in set (w := array_element aC i) in *;
       match type of w with prod_cost _ _ _ _ _ ?p =>
         let q := fresh in set (q := p) in *; clearbody w q; destruct w
       end
@@ -1704,7 +1741,9 @@ Proof.
   induction n as [|n IH]; intros i' iC' j' jC' k' kC' dst' dstC' [g] HC' Hn;
     csimpl merge_fix;
     pose proof (bdec_time (k' <? hi) (bool_w (k' <? hi))) as HB;
-    cost_destruct (bdec (k' <? hi)); csimpl merge_fix.
+    unfold bool_w in HB;
+    match type of HB with (?charge <= _)%nat => abstract_bound_charge HB charge end;
+    cost_destruct_witness (bdec (k' <? hi)) as [e ew | e ew]; csimpl merge_fix.
   all: with_strategy opaque [merge_fix] zero_layers.
   1: exfalso; pose proof (proj1 (ltb_spec _ _) e); unfold gap in Hn; lia.
   all: try (clear_nonnat; lia).
@@ -1713,11 +1752,11 @@ Proof.
   all: try (cost_destruct (hi <=? j'); csimpl merge_fix).
   all: try (cost_destruct (Sint63.leb (key_at key src.[i']) (key_at key src.[j'])); csimpl merge_fix).
   all: with_strategy opaque [merge_fix] (zero_layers; gen_bound set_time; gen_bound key_at_time).
-  all: match goal with |- context [@cost ?TT (merge_fix ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?ii ?ic ?jj ?jc ?kk ?kc ?dd ?dc ?h ?hc)] =>
+  all: multimatch goal with |- context [@cost ?TT ?X] =>
         let HI := fresh "HI" in
-        assert (HI : (@cost TT (merge_fix a1 a2 a3 a4 a5 a6 a7 a8 ii ic jj jc kk kc dd dc h hc) <= n * 200 + 50)%nat)
+        assert (HI : (@cost TT X <= n * 200 + 50)%nat)
           by (with_strategy opaque [merge_fix] (apply IH); unfold gap in *; rewrite Es; lia);
-        revert HI; generalize (@cost TT (merge_fix a1 a2 a3 a4 a5 a6 a7 a8 ii ic jj jc kk kc dd dc h hc)); intros ? HI end.
+        abstract_bound_charge HI (@cost TT X) end.
   all: clear_nonnat; lia.
 Qed.
 
@@ -1743,7 +1782,7 @@ Ltac genb f lem := repeat match goal with |- context [@cost ?T ?X] =>
   let b := base_of X in constr_eq b f;
   let Hc := fresh "Hc" in
   eassert (Hc : (@cost T X <= _)%nat) by (apply lem);
-  revert Hc; generalize (@cost T X); intros ? Hc end.
+  abstract_bound_charge Hc (@cost T X) end.
 
 Definition msort_fix := Eval cbv beta iota delta [msort_cost pure extract] in
   fun xs xsC lo loC hi hiC tgt tgtC oth othC H HC =>
@@ -1764,40 +1803,113 @@ Proof.
   all: Z.to_euclidean_division_equations; lia.
 Qed.
 
+(* Generalize a decision only inside its continuation. Its producer may
+   itself return evidence indexed by that same decision. *)
+Ltac known_pair_continuation bound H a aC b bC E :=
+  match goal with |- context [@cost ?T (?f ?w)] =>
+    let charge := constr:(@cost T (f w)) in
+    cost_pair_continuation charge bound bound as H with (a aC b bC) eqn:E;
+    [ | let C := fresh "Ccontinuation" in cost_name charge in H as C ]
+  end.
+
+Ltac bound_decision_continuation bound H :=
+  match goal with |- context [@cost ?T (?f ?w)] =>
+    lazymatch f with
+    | match ?d with left _ => _ | right _ => _ end =>
+      let charge := constr:(@cost T (f w)) in
+      cost_continuation_eq charge d w bound H;
+      [ let d' := fresh "decision" in let w' := fresh "decisionC" in
+        intros d' w' _; destruct w' as [e ew | e ew]
+      | let C := fresh "Ccontinuation" in cost_name charge in H as C ]
+    end
+  end.
+
 Lemma msort_time_fix xs xsC (k : nat) : forall lo loC hi hiC tgt tgtC oth othC H HC,
   (φ lo < φ hi)%Z -> (Z.to_nat (gap hi lo) <= 2 ^ k)%nat ->
   (cost (msort_fix xs xsC lo loC hi hiC tgt tgtC oth othC H HC) + 250 <= Z.to_nat (gap hi lo) * k * 400 + Z.to_nat (gap hi lo) * 400)%nat.
 Proof.
   induction k as [|k IH]; intros lo loC hi hiC tgt tgtC oth othC [g] HC Hlh Hk;
-    remember (Z.to_nat (gap hi lo)) as N eqn:EN;
-    csimpl msort_fix;
-    pose proof (bdec_time (splits lo hi) (extract (extract (splits_cost stepsCM lo loC) hi hiC))) as HB;
-    cost_destruct (bdec (splits lo hi)); csimpl msort_fix;
-    with_strategy opaque [msort_fix] (zero_layers; genb splits_cost splits_time; genb set_cost set_time; genb midp_cost midp_time).
+    remember (Z.to_nat (gap hi lo)) as N eqn:EN.
+  (* [csimpl] recognizes a direct cost inequality; here the extra 250
+     hides that head. Expose this initial call explicitly, not its children. *)
+  all: unfold msort_fix at 1.
+  all: csimpl msort_fix.
+  all: cost_bound bdec_cost using bdec_time as HB.
+  all: genb splits_cost splits_time.
+  all: match goal with |- (_ <= ?rhs)%nat =>
+    pose (K := (rhs - 280)%nat) end.
+  all: bound_decision_continuation K Hcontinuation.
+  all: csimpl msort_fix.
+  all: with_strategy opaque [msort_fix]
+    (zero_layers; genb splits_cost splits_time;
+     genb set_cost set_time; genb midp_cost midp_time).
   1: exfalso; destruct (split_facts lo hi e) as (_ & A & _); unfold gap in EN; change (2 ^ 0)%nat with 1%nat in Hk; lia.
-  all: try (assert (1 <= N)%nat by (unfold gap in EN; lia); clear_nonnat; nia).
+  all: try (assert (1 <= N)%nat by (unfold gap in EN; lia);
+    unfold K in *; clear_nonnat; nia).
   destruct (split_facts lo hi e) as (A1 & A2 & A3).
   unfold gap in EN. destruct (half_bounds (φ lo) (φ hi) k A2 ltac:(lia)) as (B1 & B2 & B3 & B4).
   rewrite <- A3 in B1, B2, B3, B4.
-  Ltac use_ih IH k B1 B2 B3 := match goal with |- context [@cost ?TT (msort_fix ?a1 ?a2 ?l ?lc ?h ?hc ?t ?tc ?o ?oc ?H ?HC)] =>
-    let HI := fresh "HI" in
-    assert (HI : (@cost TT (msort_fix a1 a2 l lc h hc t tc o oc H HC) + 250 <= Z.to_nat (gap h l) * k * 400 + Z.to_nat (gap h l) * 400)%nat)
+  Ltac use_ih IH k B1 B2 B3 HI := multimatch goal with |- context [@cost ?TT ?call] =>
+    eassert (HI : (@cost TT call + 250 <= _)%nat)
       by (with_strategy opaque [msort_fix] (apply IH); first [exact (proj1 B3) | exact (proj2 B3) | (unfold gap; first [exact B1 | exact B2])]);
-    revert HI; generalize (@cost TT (msort_fix a1 a2 l lc h hc t tc o oc H HC)); intros ? HI end.
-  use_ih IH k B1 B2 B3.
-  cost_destruct_witness (msort xs lo (lo + (hi - lo) / 2) oth tgt (g (gap (lo + (hi - lo) / 2) lo) (dec_left lo hi e))) as [o1 o1C t1 t1C] eqn:E1.
-  csimpl msort_fix.
-  with_strategy opaque [msort_fix] zero_layers.
-  use_ih IH k B1 B2 B3.
-  cost_destruct_witness (msort xs (lo + (hi - lo) / 2) hi o1 t1 (g (gap hi (lo + (hi - lo) / 2)) (dec_right lo hi e))) as [o2 o2C t2 t2C] eqn:E2.
-  csimpl msort_fix.
-  with_strategy opaque [msort_fix] (zero_layers; genb merge_cost merge_time).
-  unfold gap in *. rewrite B4 in Hc1, EN.
+    let C := fresh "Crecursive" in
+    set (C := @cost TT call) in *; clearbody C end.
+  use_ih IH k B1 B2 B3 Hleft.
   set (N1 := Z.to_nat (φ (lo + (hi - lo) / 2) - φ lo)) in *.
   set (N2 := Z.to_nat (φ hi - φ (lo + (hi - lo) / 2))) in *.
-  subst N.
-  rewrite (dist3 N1 N2 k 400).
-  clear_nonnat; lia.
+  assert (Hsum : N = (N1 + N2)%nat) by (rewrite EN; exact B4).
+  assert (HN : (2 <= N)%nat) by (rewrite EN; lia).
+  match goal with |- context [@cost ?T (?f ?w)] =>
+    lazymatch f with
+    | match ?p as _ return _ with (_,_) => _ end =>
+      cost_pair_continuation (@cost T (f w))
+        bound (N2 * k * 400 + N2 * 400 + N * 200 + 150)%nat
+        as Hfirst with (o1 o1C t1 t1C)
+    end
+  end.
+  {
+    csimpl msort_fix.
+    with_strategy opaque [msort_fix] zero_layers.
+    use_ih IH k B1 B2 B3 Hright.
+    match goal with |- context [@cost ?T (?f ?w)] =>
+      lazymatch f with
+      | match ?p as _ return _ with (_,_) => _ end =>
+        cost_pair_continuation (@cost T (f w))
+          bound (N * 200 + 120)%nat
+          as Hsecond with (o2 o2C t2 t2C)
+      end
+    end.
+    {
+      csimpl msort_fix.
+      with_strategy opaque [msort_fix] (zero_layers; genb merge_cost merge_time).
+      unfold gap in *.
+      subst N.
+      clear_nonnat; lia.
+    }
+    {
+      match type of Hsecond with (?charge <= _)%nat =>
+        let C := fresh "Csecond" in
+        set (C := charge) in *; clearbody C end.
+      csimpl msort_fix.
+      with_strategy opaque [msort_fix] zero_layers.
+      unfold gap in Hright.
+      fold N2 in Hright.
+      clear_nonnat; lia.
+    }
+  }
+  {
+    match type of Hfirst with (?charge <= _)%nat =>
+      let C := fresh "Cfirst" in
+      set (C := charge) in *; clearbody C end.
+    csimpl msort_fix.
+    with_strategy opaque [msort_fix] zero_layers.
+    unfold K.
+    unfold gap in Hleft.
+    fold N1 in Hleft.
+    rewrite Hsum in *.
+    rewrite (dist3 N1 N2 k 400).
+    clear_nonnat; lia.
+  }
 Qed.
 
 (* ---- the strip window, from the correctness facts ---- *)
@@ -1995,17 +2107,18 @@ Definition solve_fix := Eval cbv beta iota delta [solve_cost pure extract] in
   fun xs xsC P PC lo loC hi hiC tgt tgtC oth othC H HC =>
   extract (extract (extract (extract (extract (extract (solve_cost stepsCM xs xsC) P PC) lo loC) hi hiC) tgt tgtC) oth othC) H HC.
 
-Ltac use_sih IH k B1 B2 := match goal with |- context [@cost ?TT (solve_fix ?a1 ?a2 ?a5 ?a6 ?l ?lc ?h ?hc ?t ?tc ?o ?oc ?H ?HC)] =>
+Ltac use_sih IH k B1 B2 := multimatch goal with |- context [@cost ?TT ?call] =>
     let HI := fresh "HI" in
-    assert (HI : (@cost TT (solve_fix a1 a2 a5 a6 l lc h hc t tc o oc H HC) + 500 <= Z.to_nat (gap h l) * k * 3000 + Z.to_nat (gap h l) * 1000)%nat)
+    eassert (HI : (@cost TT call + 500 <= _)%nat)
       by (with_strategy opaque [solve_fix] (apply IH); [ assumption | unfold gap; first [exact B1 | exact B2]]);
-    revert HI; generalize (@cost TT (solve_fix a1 a2 a5 a6 l lc h hc t tc o oc H HC)); intros ? HI end.
+    let C := fresh "Csolve" in
+    set (C := @cost TT call) in *; clearbody C end.
 
 Ltac outer_bound NF := match goal with |- context [@cost ?TT (extract (extract (extract (extract (extract (outer_loop_cost stepsCM ?a1 ?a2) ?a5 ?a6) ?a7 ?a8) ?a9 ?a10) ?r ?rc) ?h ?hc)] =>
     let HO := fresh "HO" in
     assert (HO : (@cost TT (extract (extract (extract (extract (extract (outer_loop_cost stepsCM a1 a2) a5 a6) a7 a8) a9 a10) r rc) h hc) <= Z.to_nat (gap a7 a9) * 2000 + 50)%nat)
       by (apply (outer_time _ _ _ _ _ _ _ _ _ _ _ _ (φ (bd r))); [apply Z.le_refl | exact (proj2 NF)]);
-    revert HO; generalize (@cost TT (extract (extract (extract (extract (extract (outer_loop_cost stepsCM a1 a2) a5 a6) a7 a8) a9 a10) r rc) h hc)); intros ? HO end.
+    abstract_bound_charge HO (@cost TT (extract (extract (extract (extract (extract (outer_loop_cost stepsCM a1 a2) a5 a6) a7 a8) a9 a10) r rc) h hc)) end.
 
 Ltac close_solve NF EN B4 k :=
       unfold gap in *;
@@ -2026,13 +2139,22 @@ Lemma solve_time_fix xs xsC P PC (k : nat) : forall lo loC hi hiC tgt tgtC oth o
   (cost (solve_fix xs xsC P PC lo loC hi hiC tgt tgtC oth othC H HC) + 500 <= Z.to_nat (gap hi lo) * k * 3000 + Z.to_nat (gap hi lo) * 1000)%nat.
 Proof.
   induction k as [|k IH]; intros lo loC hi hiC tgt tgtC oth othC [g] HC Hpre Hk;
-    remember (Z.to_nat (gap hi lo)) as N eqn:EN;
-    csimpl solve_fix;
-    pose proof (bdec_time (splits lo hi) (extract (extract (splits_cost stepsCM lo loC) hi hiC))) as HB;
-    cost_destruct (bdec (splits lo hi)); csimpl solve_fix;
-    with_strategy opaque [solve_fix] (zero_layers; genb splits_cost splits_time; genb set_cost set_time; genb midp_cost midp_time).
+    remember (Z.to_nat (gap hi lo)) as N eqn:EN.
+  all: unfold solve_fix at 1.
+  all: csimpl solve_fix.
+  all: cost_bound bdec_cost using bdec_time as HB.
+  all: genb splits_cost splits_time.
+  all: match goal with |- (_ <= ?rhs)%nat =>
+    pose (Ksolve := (rhs - 530)%nat) end.
+  all: bound_decision_continuation Ksolve Hdecision.
+  all: csimpl solve_fix.
+  all: with_strategy opaque [solve_fix]
+    (zero_layers; genb splits_cost splits_time;
+     genb set_cost set_time; genb midp_cost midp_time).
   1: exfalso; destruct (split_facts lo hi e) as (_ & A & _); unfold gap in EN; change (2 ^ 0)%nat with 1%nat in Hk; lia.
-  all: try (assert (1 <= N)%nat by (destruct Hpre as [Hlh _]; unfold gap in EN; lia); clear_nonnat; nia).
+  all: try (assert (1 <= N)%nat by
+    (destruct Hpre as [Hlh _]; unfold gap in EN; lia);
+    unfold Ksolve in *; clear_nonnat; nia).
   pose proof Hpre as Hpre0. destruct Hpre0 as (Hlh & _).
   destruct (split_facts lo hi e) as (A1 & A2 & A3).
   unfold gap in EN. destruct (half_bounds (φ lo) (φ hi) k A2 ltac:(lia)) as (B1 & B2 & B3 & B4).
@@ -2040,34 +2162,70 @@ Proof.
   assert (HN2 : (2 <= Z.to_nat (φ hi - φ lo))%nat) by (clear - A2; lia).
   pose proof (pre_left xs P lo hi tgt oth e Hpre) as Pre1.
   use_sih IH k B1 B2.
-  cost_destruct_witness (solve xs P lo (lo + (hi - lo) / 2) oth tgt (g (gap (lo + (hi - lo) / 2) lo) (dec_left lo hi e))) as [p1 p1C r1 r1C] eqn:E1.
+  known_pair_continuation
+    (Z.to_nat (gap hi (lo + (hi-lo)/2)) * k * 3000 +
+     Z.to_nat (gap hi (lo + (hi-lo)/2)) * 1000 + N * 2500 + 500)%nat
+    Hfirst p1 p1C r1 r1C E1.
+  {
   csimpl solve_fix.
   destruct p1C as [o1 o1C t1 t1C].
   csimpl solve_fix.
   with_strategy opaque [solve_fix] zero_layers.
   pose proof (pre_right xs P lo hi tgt oth _ o1 t1 r1 e Hpre E1) as Pre2.
   use_sih IH k B1 B2.
-  cost_destruct_witness (solve xs P (lo + (hi - lo) / 2) hi o1 t1 (g (gap hi (lo + (hi - lo) / 2)) (dec_right lo hi e))) as [p2 p2C r2 r2C] eqn:E2.
+  known_pair_continuation (N * 2500 + 500)%nat
+    Hsecond p2 p2C r2 r2C E2.
+  {
   csimpl solve_fix.
   destruct p2C as [o2 o2C t2 t2C].
   csimpl solve_fix.
   with_strategy opaque [solve_fix] (zero_layers; genb merge_cost merge_time; genb bd_cost bd_time).
   destruct (bd r2 <? bd r1) eqn:Er; csimpl solve_fix.
    all: with_strategy opaque [solve_fix] (zero_layers; gen_bound fst_point_time; genb bd_cost bd_time; genb strip_loop_cost strip_time).
-  all: match goal with |- context [strip_loop ?a ?b ?c ?d ?e1 ?f ?g ?h ?i] =>
-         cost_destruct_witness (strip_loop a b c d e1 f g h i) as [o3 o3C ee eeC] eqn:E3 end.
-  all: csimpl solve_fix.
-  all: with_strategy opaque [solve_fix] zero_layers.
-  - assert (NF : (φ lo <= φ ee <= φ hi)%Z /\ nowin xs o3 ee (φ (bd r2)) lo).
-    { eapply node_facts; [exact e | exact Hpre | exact E1 | exact E2 | | apply Z.le_refl | exact E3].
-      apply Z.lt_le_incl. apply ltb_spec. exact Er. }
-    outer_bound NF.
-    close_solve NF EN B4 k.
-  - assert (NF : (φ lo <= φ ee <= φ hi)%Z /\ nowin xs o3 ee (φ (bd r1)) lo).
-    { eapply node_facts; [exact e | exact Hpre | exact E1 | exact E2 | apply Z.le_refl | | exact E3].
-      rewrite <- Bool.not_true_iff_false, ltb_spec in Er. lia. }
-    outer_bound NF.
-    close_solve NF EN B4 k.
+   all: (
+     known_pair_continuation (N * 2000 + 100)%nat
+       Hstrip o3 o3C ee eeC E3;
+     [ csimpl solve_fix;
+       with_strategy opaque [solve_fix] zero_layers;
+       match type of E3 with
+       | strip_loop _ _ ?best _ _ _ _ _ _ = _ =>
+         assert (NF : (φ lo <= φ ee <= φ hi)%Z /\
+           nowin xs o3 ee (φ best) lo) by
+           (eapply node_facts;
+            [exact e | exact Hpre | exact E1 | exact E2 |
+             first [apply Z.le_refl |
+               apply Z.lt_le_incl; apply ltb_spec; exact Er |
+               rewrite <- Bool.not_true_iff_false, ltb_spec in Er; lia] |
+             first [apply Z.le_refl |
+               apply Z.lt_le_incl; apply ltb_spec; exact Er |
+               rewrite <- Bool.not_true_iff_false, ltb_spec in Er; lia] |
+             exact E3])
+       end;
+       outer_bound NF;
+       assert (Hspan : (Z.to_nat (gap ee lo) <= N)%nat) by
+         (clear - NF EN; unfold gap in *; rewrite EN;
+          destruct NF as [[Ha Hb] _]; lia);
+       unfold gap in *; rewrite <- EN in *; clear_nonnat; lia
+     | csimpl solve_fix;
+       with_strategy opaque [solve_fix] zero_layers;
+       unfold gap in *; rewrite <- EN in *; clear_nonnat; lia
+     ]).
+  }
+  {
+    csimpl solve_fix.
+    with_strategy opaque [solve_fix] zero_layers.
+    clear_nonnat; lia.
+  }
+  }
+  {
+    csimpl solve_fix.
+    with_strategy opaque [solve_fix] zero_layers.
+    unfold Ksolve.
+    unfold gap in *.
+    rewrite B4 in *.
+    subst N.
+    clear_nonnat; nia.
+  }
 Qed.
 
 (* ---- the whole program ---- *)
@@ -2082,8 +2240,10 @@ Lemma solve_time xs xsC P PC lo loC hi hiC tgt tgtC oth othC H HC (k : nat) :
   (cost (extract (extract (extract (extract (extract (extract (solve_cost stepsCM xs xsC) P PC) lo loC) hi hiC) tgt tgtC) oth othC) H HC) + 500 <= Z.to_nat (gap hi lo) * k * 3000 + Z.to_nat (gap hi lo) * 1000)%nat.
 Proof. intros A B. exact (solve_time_fix xs xsC P PC k lo loC hi hiC tgt tgtC oth othC H HC A B). Qed.
 
-Lemma make_time n nC v vC : (cost (extract (extract (make_cost stepsCM int (int_cost stepsCM)) n nC) v vC) <= 1)%nat.
-Proof. apply Nat.leb_le; reflexivity. Qed.
+Lemma make_time n nC v vC :
+  (cost (extract (extract (make_cost stepsCM int (int_cost stepsCM)) n nC) v vC)
+    <= 1 + Z.to_nat (φ n))%nat.
+Proof. apply cost_array_make_saturated_le. Qed.
 
 Lemma top_pre (x : array (sint * sint)) P A :
   (2 <= φ (PArray.length x))%Z ->
@@ -2118,10 +2278,12 @@ Proof.
   intros v Iv. apply Bnd. apply InS. exact Iv.
 Qed.
 
+Local Opaque msort solve msort_cost solve_cost.
+
 Lemma impl_time x xC (k : nat) : (2 <= φ (PArray.length x))%Z ->
   (forall v : int, (φ v < φ (PArray.length x))%Z -> bnd x v) ->
   (Z.to_nat (φ (PArray.length x)) <= 2 ^ k)%nat ->
-  (cost (closestpair_impl_cost stepsCM x xC) <= Z.to_nat (φ (PArray.length x)) * k * 3400 + Z.to_nat (φ (PArray.length x)) * 1400 + 100)%nat.
+  (cost (closestpair_impl_cost stepsCM x xC) <= Z.to_nat (φ (PArray.length x)) * k * 3400 + Z.to_nat (φ (PArray.length x)) * 1403 + 100)%nat.
 Proof.
   intros Hn Bnd Hk. remember (Z.to_nat (φ (PArray.length x))) as M eqn:EM0.
   unfold closestpair_impl_cost. cost_simpl.
@@ -2130,22 +2292,54 @@ Proof.
     let HI := fresh "HI" in
     assert (HI : (@cost TT (extract (extract (extract (extract (extract (msort_cost stepsCM a1 a2) l lc) h hc) t tc) o oc) H HC) + 250 <= Z.to_nat (gap h l) * k * 400 + Z.to_nat (gap h l) * 400)%nat)
       by (apply msort_time; [eapply Z.lt_le_trans; [|exact Hn]; reflexivity | unfold gap; change (φ 0) with 0%Z; rewrite Z.sub_0_r; rewrite EM0 in Hk; exact Hk]);
-    revert HI; generalize (@cost TT (extract (extract (extract (extract (extract (msort_cost stepsCM a1 a2) l lc) h hc) t tc) o oc) H HC)); intros ? HI end.
-  cost_destruct_witness (msort x 0 (PArray.length x) (PArray.make (PArray.length x) 0) (PArray.make (PArray.length x) 0) (Zwf_well_founded 0 (gap (PArray.length x) 0))) as [P PC A AC] eqn:EM.
+    let C := fresh "Csort" in
+    set (C := @cost TT (extract (extract (extract (extract (extract (msort_cost stepsCM a1 a2) l lc) h hc) t tc) o oc) H HC)) in *;
+    clearbody C end.
+  known_pair_continuation (M * k * 3000 + M * 1000 + M + 100)%nat
+    Hpostsort P PC A AC EM.
+  {
   cost_simpl. zero_layers.
+  genb make_cost make_time.
   pose proof (top_pre x P A Hn Bnd EM) as Pre.
   match goal with |- context [@cost ?TT (extract (extract (extract (extract (extract (extract (solve_cost stepsCM ?a1 ?a2) ?a5 ?a6) ?l ?lc) ?h ?hc) ?t ?tc) ?o ?oc) ?H ?HC)] =>
     let HI := fresh "HI" in
     assert (HI : (@cost TT (extract (extract (extract (extract (extract (extract (solve_cost stepsCM a1 a2) a5 a6) l lc) h hc) t tc) o oc) H HC) + 500 <= Z.to_nat (gap h l) * k * 3000 + Z.to_nat (gap h l) * 1000)%nat)
       by (apply solve_time; [exact Pre | unfold gap; change (φ 0) with 0%Z; rewrite Z.sub_0_r; rewrite EM0 in Hk; exact Hk]);
-    revert HI; generalize (@cost TT (extract (extract (extract (extract (extract (extract (solve_cost stepsCM a1 a2) a5 a6) l lc) h hc) t tc) o oc) H HC)); intros ? HI end.
-  cost_destruct_witness (solve x P 0 (PArray.length x) A (PArray.make (PArray.length x) 0) (Zwf_well_founded 0 (gap (PArray.length x) 0))) as [p pC r rC] eqn:ES.
+    let C := fresh "Csolve" in
+    set (C := @cost TT (extract (extract (extract (extract (extract (extract (solve_cost stepsCM a1 a2) a5 a6) l lc) h hc) t tc) o oc) H HC)) in *;
+    clearbody C end.
+  known_pair_continuation 10%nat Hpostsolve p pC r rC ES.
+  {
   cost_simpl. zero_layers.
-   destruct rC. unfold fst_cost. cost_simpl.
-  assert (EG : Z.to_nat (gap (PArray.length x) 0) = M) by (rewrite EM0; unfold gap; change (φ 0) with 0%Z; rewrite Z.sub_0_r; reflexivity).
-  match type of HI with (?a + 250 <= _)%nat => assert (HI' : (a + 250 <= M * k * 400 + M * 400)%nat) by (rewrite <- EG; exact HI) end.
-  match type of HI0 with (?a + 500 <= _)%nat => assert (HI0' : (a + 500 <= M * k * 3000 + M * 1000)%nat) by (rewrite <- EG; exact HI0) end.
-  clear HI HI0. clear_nonnat. lia.
+  destruct rC. unfold fst_cost. cost_simpl. lia.
+  }
+  {
+    cost_simpl. zero_layers. genb make_cost make_time.
+    unfold gap in *; change (φ 0) with 0%Z in *.
+    rewrite ?Z.sub_0_r in *.
+    unfold Uint63.to_nat in *.
+    cbv delta [sint uint] in *.
+    try rewrite <- EM0 in *.
+    assert (Halloc : (Ccall <= 1 + M)%nat).
+    { rewrite EM0; exact Hc. }
+    assert (Hsolve : (Csolve + 500 <= M * k * 3000 + M * 1000)%nat).
+    { rewrite EM0; exact HI0. }
+    clear -Halloc Hsolve Hpostsolve; lia.
+  }
+  }
+  {
+    cost_simpl. zero_layers. genb make_cost make_time.
+    unfold gap in *; change (φ 0) with 0%Z in *.
+    rewrite ?Z.sub_0_r in *.
+    unfold Uint63.to_nat in *.
+    cbv delta [sint uint] in *.
+    try rewrite <- EM0 in *.
+    assert (Halloc : (Ccall <= 1 + M)%nat).
+    { rewrite EM0; exact Hc. }
+    assert (Hsort : (Csort + 250 <= M * k * 400 + M * 400)%nat).
+    { rewrite EM0; exact HI. }
+    clear -Halloc Hsort Hpostsort; lia.
+  }
 Qed.
 
 Theorem closestpair_time : exists c1 c2 : nat,

@@ -835,21 +835,8 @@ Ltac bound_bdec :=
   repeat match goal with |- context [@cost ?T (bdec_cost stepsCM ?b ?w)] =>
     let H := fresh "Hbdec" in
     have H := (bdec_time b w : (@cost T (bdec_cost stepsCM b w) <= _)%nat);
+    unfold bool_w in H;
     let C := fresh "branch_cost" in set (C := @cost T (bdec_cost stepsCM b w)) in *; clearbody C end.
-Ltac cost_head f c := lazymatch c with
-  | f stepsCM _ _ => idtac
-  | extract ?g _ _ => cost_head f g end.
-Ltac zero_partial f := repeat match goal with |- context [@cost ?T ?c] =>
-  cost_head f c; change (@cost T c) with 0%nat end.
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] => change (cost (set_cost a b c)) with 0%nat end.
 
 Lemma mm_i mid hi i j : (i <? mid) = true ->
   (mm mid hi (i + 1) j = mm mid hi i j - 1)%Z.
@@ -875,12 +862,14 @@ Proof.
       (Z.to_nat (mm mid hi i j) <= n)%nat ->
       (cost (G src sC dst dC mid mC hi hC i iC j jC k kC c cC H HC) <= 100*n+50)%nat) end.
   { induction n as [|n IH]; intros dst' dC' i' iC' j' jC' k' kC' c' cC' [g] HC' Hn;
-      cost_simpl; bound_bdec; cost_destruct (bdec (i' <? mid)); cost_simpl;
-      bound_bdec; cost_destruct (bdec (j' <? hi)); cost_simpl; set_simpl.
+      cost_simpl; bound_bdec;
+      cost_destruct_witness (bdec (i' <? mid)) as [e ew | e ew]; cost_peel;
+      bound_bdec;
+      cost_destruct_witness (bdec (j' <? hi)) as [e0 ew0 | e0 ew0]; cost_peel; simplify_array_set_costs.
     all: try (exfalso; first [pose proof (mm_i mid hi i' j' e)|pose proof (mm_j mid hi i' j' e0)];
       unfold mm in *; lia).
     all: try lia.
-    all: try (rewrite cost_if; lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl; set_simpl).
+    all: try (lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl; simplify_array_set_costs).
     all: match goal with |- context [@cost ?T (?G' ?s ?sc ?dd ?dc ?md ?mc ?hh0 ?hhc ?ii ?ic ?jj ?jc ?kk ?kc ?cc ?ccc ?hh ?hc)] =>
       have HI := (IH dd dc ii ic jj jc kk kc cc ccc hh hc
         ltac:(first [rewrite (mm_i mid hi i' j' e)|rewrite (mm_j mid hi i' j' e0)|rewrite (mm_j mid hi i' j' e1)];
@@ -916,7 +905,7 @@ Ltac gen_merge :=
     change (@cost T (G a ac b bc c cc d dc e ec f fc g gc h hc p pc)) with
       (cost (extract (extract (extract (extract (extract (extract (extract (extract
         (merge_cost stepsCM a ac) b bc) c cc) d dc) e ec) f fc) g gc) h hc) p pc)) end;
-  zero_partial merge_cost;
+  zero_partial_calls merge_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract
       (merge_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?f ?fc) ?g ?gc) ?h ?hc) ?p ?pc =>
@@ -942,13 +931,19 @@ Proof.
       (φ lo <= φ hi)%Z -> (Z.to_nat (φ hi - φ lo) <= 2^m)%nat ->
       (cost (G b bC lo loC hi hiC w wC s sC c cC H HC) + 100 <=
         1000 * Nat.max 1 (Z.to_nat (φ hi - φ lo)) * (m+1))%nat) end.
-  { intro depth; induction depth as [|depth IH]; intros b' bC' lo' loC' hi' hiC' w' wC' s' sC' c' cC' [g] HC' Hle Hn;
-      match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
-      cost_simpl; bound_bdec; cost_destruct (bdec (1 <? hi' - lo')); cost_simpl.
+  { intro depth; induction depth as [|depth IH]; intros b' bC' lo' loC' hi' hiC' w' wC' s' sC' c' cC' [g] HC' Hle Hn.
+    all: match goal with |- (?lhs <= ?rhs)%nat =>
+        pose (budget := rhs);
+        assert (Hbudget : budget = rhs) by reflexivity;
+        change (lhs <= budget)%nat; clearbody budget end.
+    all: cost_bookkeeping.
+    all: bound_bdec.
+    all: cost_destruct_witness (bdec (1 <? hi' - lo')) as [e ew | e ew].
+    all: cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). change (φ 1) with 1%Z in H0.
       assert (φ (hi'-lo') = (φ hi'-φ lo')%Z) by sia. cbn in Hn. lia.
-    - destruct b'; cost_simpl; set_simpl; pose proof (Nat.le_max_l 1 (Z.to_nat (φ hi'-φ lo'))); nia.
-    - pose proof (split_sizes lo' hi' depth Hle e Hn) as [Hmid [Hl [Hr Hsum]]].
+    - destruct b'; cost_simpl; simplify_array_set_costs; pose proof (Nat.le_max_l 1 (Z.to_nat (φ hi'-φ lo'))); nia.
+    - { pose proof (split_sizes lo' hi' depth Hle e Hn) as [Hmid [Hl [Hr Hsum]]].
       cbv zeta in Hmid, Hl, Hr, Hsum.
       match goal with |- context [@cost ?T (?G' ?b ?bc ?lo ?lc ?hi ?hc ?w ?wc ?s ?sc ?c ?cc ?h ?hhc)] =>
         have HI1 := (IH b bc lo lc hi hc w wc s sc c cc h hhc ltac:(lia) Hl
@@ -961,7 +956,7 @@ Proof.
         let C := fresh "right_cost" in set (C := @cost T (G' b bc lo lc hi hc w wc s sc c cc h hhc)) in *; clearbody C end.
       split_pair. split_pair.
       destruct b'; cost_simpl; gen_merge.
-      all: split_pair.
+      all: try split_pair.
       all: unfold mm in *.
       all: repeat match goal with HH : context [Z.max 0 ?x] |- _ =>
         rewrite (Z.max_r 0 x ltac:(lia)) in HH end.
@@ -971,8 +966,8 @@ Proof.
       all: replace (φ (lo' + (hi' - lo') / 2) - φ lo' +
         (φ hi' - φ (lo' + (hi' - lo') / 2)))%Z with (φ hi' - φ lo')%Z in Hmerge by ring.
       all: clear - Hsum HI1 HI2 Hbudget Hmerge Hbdec.
-      all: nia.
-    - destruct b'; cost_simpl; set_simpl; pose proof (Nat.le_max_l 1 (Z.to_nat (φ hi'-φ lo'))); nia. }
+      all: nia. }
+    - destruct b'; cost_simpl; simplify_array_set_costs; pose proof (Nat.le_max_l 1 (Z.to_nat (φ hi'-φ lo'))); nia. }
   intros Hle Hn.
   match goal with |- context [@cost ?T (?G b bC lo loC hi hiC w wC s sC c cC H HC)] =>
     exact (HG m b bC lo loC hi hiC w wC s sC c cC H HC Hle Hn
@@ -996,7 +991,7 @@ Proof.
     change (@cost T (G b bc lo lc hi hc w wc s sc c cc h hhc)) with
       (cost (extract (extract (extract (extract (extract (extract
         (msort_cost stepsCM b bc) lo lc) hi hc) w wc) s sc) c cc) h hhc)) end.
-  zero_partial msort_cost.
+  zero_partial_calls msort_cost.
   match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (extract (extract
       (msort_cost stepsCM ?b ?bc) ?lo ?lc) ?hi ?hc) ?w ?wc) ?s ?sc) ?c ?cc) ?h ?hhc =>
@@ -1007,13 +1002,18 @@ Proof.
       let C := fresh "sort_cost" in set (C := @cost T X) in *; clearbody C end end.
   repeat match goal with |- context [@cost ?T ?X] =>
     first [change (@cost T X) with 1%nat | change (@cost T X) with 0%nat] end.
+  cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+  rewrite cost_array_copy_saturated array_linear_price_nat.
+  unfold snd_cost. cbn [extract pure step bind m_case].
   split_pair.
   cbv delta [uint] in *.
   change (φ 0) with 0%Z in HI.
   rewrite Z.sub_0_r in HI. rewrite EL in HI.
   match goal with |- (?lhs <= _)%nat =>
     change (lhs <= 3000*(N*(Nat.log2 N+1))+5000)%nat end.
-  clear - HI. destruct N; [cbn in HI; lia | cbn [Nat.max] in HI; nia].
+  cbv delta [uint sint] in EL, Hmake.
+  rewrite EL in Hmake |- *.
+  clear - HI Hmake. destruct N; [cbn in HI; lia | cbn [Nat.max] in HI; nia].
 Qed.
 
 Print Assumptions inversions_correct.

@@ -586,18 +586,6 @@ Definition primepower_correct :
 
 From Stdlib Require Import ssreflect.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
-
 Ltac make_simpl :=
   repeat match goal with
   | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
@@ -623,7 +611,8 @@ Proof.
   { clear. induction k as [|k IH]; intros b bC e eC acc accC [g] HC Hk;
     cost_simpl.
     all: pose proof (bdec_time (0 <? e) (bool_w (0 <? e))) as HB.
-    all: cost_destruct (bdec (0 <? e)); cost_simpl.
+    all: unfold bool_w in HB.
+    all: cost_destruct_witness (bdec (0 <? e)) as [e0 ew | e0 ew]; cost_peel.
     - exfalso. pose proof e0 as E0. rewrite ltb_spec in E0. change (φ 0) with 0%Z in E0. simpl in Hk. lia.
     - lia.
     - cost_destruct (e land 1 =? 0); cost_simpl;
@@ -657,7 +646,11 @@ Proof.
   intros Hk. unfold powmod_cost. cost_simpl.
   rewrite pow_loop_l1 pow_loop_l2 pow_loop_l3.
   pose proof (pow_loop_time (b mod M) (int_val stepsCM (b mod M)) e eC 1 (int_val stepsCM 1)
-    (Zwf_well_founded 0 (meas e)) erased_I k Hk). lia.
+    (Zwf_well_founded 0 (meas e)) erased_I k Hk) as HL.
+  cost_align HL.
+  match type of HL with (?charge <= _)%nat =>
+    set (Cpow := charge) in *; clearbody Cpow end.
+  lia.
 Qed.
 
 Lemma powmod_l1 b bC : cost (powmod_cost stepsCM b bC) = 0%nat.
@@ -680,7 +673,8 @@ Proof.
     all: rewrite ?powmod_l1.
     all: pose proof (bdec_time (L <? p) (bool_w (L <? p))) as HB.
     all: pose proof (HP p pC EC) as HPp.
-    all: cost_destruct (bdec (L <? p)); cost_simpl.
+    all: unfold bool_w in HB.
+    all: cost_destruct_witness (bdec (L <? p)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof e as E0. rewrite ltb_spec in E0. lia.
     - cost_destruct (s.[p] =? 0); cost_simpl; lia.
     - cost_destruct (s.[p] =? 0); cost_simpl;
@@ -710,14 +704,16 @@ Proof.
   { clear H HC j jC s sC m Hm. induction m as [|m IH]; intros j jC s sC [g] HC Hm;
     cost_simpl.
     all: pose proof (bdec_time (j <=? R) (bool_w (j <=? R))) as HB.
-    all: cost_destruct (bdec (j <=? R)); cost_simpl.
+    all: unfold bool_w in HB.
+    all: cost_destruct_witness (bdec (j <=? R)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof e as E0. rewrite leb_spec in E0.
       assert ((φ R - φ j + φ i) / φ i >= 1)%Z.
       { apply Z.le_ge. apply Z.div_le_lower_bound; lia. }
       lia.
     - lia.
     - pose proof (bdec_time (j <? j + i) (bool_w (j <? j + i))) as HB2.
-      cost_destruct (bdec (j <? j + i)); cost_simpl.
+      unfold bool_w in HB2.
+      cost_destruct_witness (bdec (j <? j + i)) as [e0 ew0 | e0 ew0]; cost_peel.
       + assert (Hm' : (Z.to_nat ((φ R - φ (j + i) + φ i) / φ i)%Z <= m)%nat).
         { pose proof e as E0. rewrite leb_spec in E0. pose proof (to_Z_bounded j).
           assert (Hji : φ (j + i) = (φ j + φ i)%Z) by sia.
@@ -726,12 +722,12 @@ Proof.
           rewrite Z.div_add in Hm; [|lia].
           assert (0 <= (φ R - (φ j + φ i) + φ i) / φ i)%Z by (apply Z.div_pos; lia).
           lia. }
-        set_simpl.
+        simplify_array_set_costs.
         match goal with |- context [@cost ?T (?G' i iC R RC ?q ?qC ?a ?aC ?h ?hC)] =>
           have HI := (IH q qC a aC h hC
                       : _ -> (@cost T (G' i iC R RC q qC a aC h hC) <= _)%nat) end.
         specialize (HI Hm'). lia.
-      + set_simpl. lia.
+      + simplify_array_set_costs. lia.
     - lia. }
   match goal with |- context [@cost ?T (?G i iC R RC j jC s sC H HC)] =>
     exact (HG _ j jC s sC H HC Hm : (@cost T (G i iC R RC j jC s sC H HC) <= _)%nat) end.
@@ -806,7 +802,8 @@ Proof.
     cost_simpl.
     all: rewrite ?cross_loop_l1 ?cross_loop_l2 ?cross_loop_l3 ?cross_loop_l4.
     all: pose proof (bdec_time (i * i <=? R) (bool_w (i * i <=? R))) as HB1.
-    all: cost_destruct (bdec (i * i <=? R)); cost_simpl.
+    all: unfold bool_w in HB1.
+    all: cost_destruct_witness (bdec (i * i <=? R)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof e as E0. rewrite leb_spec in E0.
       rewrite (sq_iff R i r sq Hr Hsq ltac:(lia)) in E0. lia.
     - assert (E1 : (Z.to_nat (φ i) - 1 = sq)%nat) by lia. rewrite E1 in HB. lia.
@@ -823,7 +820,8 @@ Proof.
       clear Hi1.
       cost_destruct (s.[i] =? 0); cost_simpl;
       pose proof (bdec_time (i <? i + 1) (bool_w (i <? i + 1))) as HB2;
-      cost_destruct (bdec (i <? i + 1)); cost_simpl;
+       unfold bool_w in HB2;
+       cost_destruct_witness (bdec (i <? i + 1)) as [e1 ew1 | e1 ew1]; cost_peel;
       (try match goal with |- context [cost (extract (extract (extract (extract (cross_loop_cost stepsCM i ?iC') R ?RC') ?j ?jC) ?s' ?sC') ?h ?hC)] =>
          pose proof (cross_loop_time i iC' R RC' j jC s' sC' h hC (r / Z.to_nat (φ i))
                        ltac:(lia) ltac:(lia) Hcm) end);
@@ -879,20 +877,26 @@ Arguments sieve_loop_cost : simpl never.
 
 Lemma sieve_time R RC B :
   (1 <= φ R <= 1000000)%Z ->
-  (hsum (Z.to_nat (φ R)) (Nat.sqrt (Z.to_nat (φ R))) * 50 + Nat.sqrt (Z.to_nat (φ R)) * 150 + 200 <= B)%nat ->
+   (hsum (Z.to_nat (φ R)) (Nat.sqrt (Z.to_nat (φ R))) * 50 + Nat.sqrt (Z.to_nat (φ R)) * 150 + 5 * Z.to_nat (φ R) + 200 <= B)%nat ->
   (cost (sieve_cost stepsCM R RC) <= B)%nat.
 Proof.
   intros HR HB.
   remember (Z.to_nat (φ R)) as r eqn:Hr. remember (Nat.sqrt r) as sq eqn:Hsq.
   assert (Hsq1 : (1 <= sq)%nat) by (subst sq; apply Nat.sqrt_le_square; lia).
-  unfold sieve_cost. cost_simpl. make_simpl. set_simpl.
+   unfold sieve_cost. cost_simpl. simplify_array_set_costs.
   rewrite ?sieve_loop_l1 ?sieve_loop_l2 ?sieve_loop_l3.
   match goal with |- context [cost (extract (extract (extract (sieve_loop_cost stepsCM R ?RC') 2%uint63 ?iC) ?s ?sC) ?h ?hC)] =>
     pose proof (sieve_loop_time R RC' 2%uint63 iC s sC h hC r sq (sq - 1)
       (hsum r sq * 50 + sq * 150 + 150)%nat Hr Hsq HR ltac:(reflexivity)) as HS end.
   change (Z.to_nat (φ 2%uint63)) with 2%nat in HS.
   specialize (HS ltac:(lia)). cbn [Nat.sub] in HS. rewrite hsum_S in HS. change (hsum r 0) with 0%nat in HS.
-  specialize (HS ltac:(lia)). lia.
+   specialize (HS ltac:(lia)).
+   cost_align HS.
+   match type of HS with (?charge <= _)%nat =>
+     set (Csieve := charge) in *; clearbody Csieve end.
+   repeat first [rewrite cost_array_make_type | rewrite cost_array_make_partial].
+   cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+   lia.
 Qed.
 
 Lemma prod_loop_l1 s sC : cost (prod_loop_cost stepsCM s sC) = 0%nat.
@@ -955,10 +959,12 @@ Proof.
   cost_destruct (R <? L); cost_simpl.
   - subst RHS. lia.
   - rewrite ?prod_loop_l1 ?prod_loop_l2 ?prod_loop_l3 ?prod_loop_l4 ?prod_loop_l5.
-    match goal with |- context [cost (sieve_cost stepsCM R ?w)] =>
-      revert HS; generalize (cost (sieve_cost stepsCM R w)); intros CS HS end.
-    match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (prod_loop_cost stepsCM ?a ?b) ?c ?d) ?f ?g) ?h ?i) ?j ?l) ?m ?n)] =>
-      revert HPL; generalize (@cost T (extract (extract (extract (extract (extract (prod_loop_cost stepsCM a b) c d) f g) h i) j l) m n)); intros CP HPL end.
+     cost_align HS.
+     match type of HS with (?charge <= _)%nat =>
+       set (CS := charge) in *; clearbody CS end.
+     cost_align HPL.
+     match type of HPL with (?charge <= _)%nat =>
+       set (CP := charge) in *; clearbody CP end.
     subst RHS. change (size R) with r. change (size E) with (Z.to_nat (φ E)).
     revert k HP HPL Hk. generalize (Nat.log2 (Z.to_nat (φ E))). intros y k HP HPL Hk.
     subst k. revert Hl Hh HS. generalize (Nat.log2 sq) (Nat.log2 r) (hsum r sq). intros ls x hs Hl Hh HS.

@@ -2713,7 +2713,8 @@ Ltac align_ih H w :=
 Ltac gen_bound T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  cost_align Hc;
+  let C := fresh "Ccall" in set (C := @cost T X) in *; clearbody C.
 
 Ltac gen_costs := repeat match goal with |- context [@cost ?T ?X] =>
   match X with
@@ -2810,7 +2811,7 @@ Lemma height_node c l k v s r : height (Node c l k v s r) = S (Nat.max (height l
 Proof. reflexivity. Qed.
 
 Ltac cost_simpl_nofix :=
-  cbn; cost_reduce; fold_cost; repeat (cost_rewrite; cost_reduce); cbn; fold_cost.
+  cbn; cost_bookkeeping; cbn [height].
 
 Ltac odestr1 := match goal with
   | |- context [match ?o with Some _ => _ | None => _ end] =>
@@ -2831,12 +2832,13 @@ Ltac align_gen H w :=
   match type of H with (@cost _ _ <= ?B)%nat =>
     match goal with |- context [@cost ?T (?G w)] =>
        let Hc := fresh "Hc" in pose proof (H : (@cost T (G w) <= B)%nat) as Hc; clear H;
-       revert Hc; generalize (@cost T (G w)); intros ? Hc end end.
+       cost_align Hc;
+       let C := fresh "Ccall" in set (C := @cost T (G w)) in *; clearbody C end end.
 Ltac align_IH := repeat match goal with H : (@cost _ (?F ?w) <= _)%nat |- _ =>
    lazymatch type of w with tree_cost _ _ => idtac end; align_gen H w end.
 
 (* one-argument-before-the-tree recursion: set G to the fix *)
-Ltac rec_case G := unfold G; cost_unfold_fix; try fold G; clearbody G; cost_simpl_nofix; fin3;
+Ltac rec_case G := unfold G; PhasedNormalization.unfold_fix; try fold G; clearbody G; cost_simpl_nofix; fin3;
   align_IH.
 
 Lemma ins_time x xC vx vxC t (tC : tree_cost stepsCM t) :
@@ -2846,9 +2848,10 @@ Proof.
   match goal with |- context [?F x xC vx vxC t tC] => set (G := F) end.
   induction tC.
   { unfold G. cost_simpl. fin3. lia. }
-  unfold G. cost_unfold_fix. fold G. clearbody G.
+  unfold G. PhasedNormalization.unfold_fix. fold G. clearbody G.
   cost_simpl_nofix. fin3.
-  all: try align_ih IHtC1 tC1; try align_ih IHtC2 tC2; lia.
+  all: try align_ih IHtC1 tC1; try align_ih IHtC2 tC2;
+    try rewrite height_node; lia.
 Qed.
 
 Lemma insert_t_time x xC vx vxC t (tC : tree_cost stepsCM t) :
@@ -2887,7 +2890,7 @@ Lemma rbalS_time l lC k kC v vC r rC :
 Proof. unfold rbalS_cost. cost_simpl. fin3. all: lia. Qed.
 
 Ltac spec_IH := repeat match goal with
-  | H : forall (a : int) (aC : int_cost _ a), _ |- context [@cost _ (?Gf ?a ?aC ?t ?w)] =>
+  | H : forall (a : int) (aC : int_witness _ a), _ |- context [@cost _ (?Gf ?a ?aC ?t ?w)] =>
       lazymatch type of H with context [w] => specialize (H a aC) end
   end.
 
@@ -2938,7 +2941,7 @@ Proof.
   match goal with |- context [?F n nC t tC] => set (G := F) end.
   revert n nC; induction tC; intros n nC.
   { rec_case G; lia. }
-  unfold G; cost_unfold_fix; try fold G; clearbody G; cost_simpl_nofix; fin3.
+  unfold G; PhasedNormalization.unfold_fix; try fold G; clearbody G; cost_simpl_nofix; fin3.
   all: spec_IH; align_IH; lia.
 Qed.
 
@@ -3059,9 +3062,16 @@ Proof.
   match goal with |- context [?F x xC t tC] => set (G := F) end.
   induction tC.
   { unfold G; cost_simpl_nofix; lia. }
+  match goal with |- (?lhs <= ?rhs)%nat =>
+    pose (budget := rhs);
+    assert (Hbudget : budget = rhs) by reflexivity;
+    change (lhs <= budget)%nat;
+    clearbody budget
+  end.
   unfold G. cbn. try fold G. clearbody G.
-  cost_simpl_nofix. fin4.
-  all: cbn [height] in *; lia.
+  cost_simpl_nofix.
+  fin4.
+  all: rewrite Hbudget; cbn [height] in *; lia.
 Qed.
 
 Lemma delete_t_time x xC t (tC : tree_cost stepsCM t) :
@@ -3125,11 +3135,15 @@ Lemma exec_time T TC C CC O OC p pC id idC op opC x xC y yC :
      (exec_cost stepsCM T TC) C CC) O OC) p pC) id idC) op opC) x xC) y yC)
    <= height T.[id] * 2000 + 500)%nat.
 Proof.
+  pose (budget := (height T.[id] * 2000 + 500)%nat).
+  assert (Hbudget : budget = (height T.[id] * 2000 + 500)%nat) by reflexivity.
+  match goal with |- (?lhs <= _)%nat => change (lhs <= budget)%nat end.
+  clearbody budget.
   unfold exec_cost, on_cur_cost. cost_simpl_nofix.
-  generalize (array_elems CC id). generalize C.[id]. intros cur cw.
+  generalize (array_element CC id). generalize C.[id]. intros cur cw.
   repeat (first [ progress zero_partial | progress gen_costs2 | progress gen_q
                 | bdestr1; cost_simpl_nofix | odestr1; cost_simpl_nofix ]).
-  all: lia.
+  all: rewrite Hbudget; lia.
 Qed.
 
 Definition D (q : int) : nat := ((2 * Nat.log2 (Z.to_nat (φ q)) + 1) * 2000 + 1000)%nat.
@@ -3168,8 +3182,7 @@ Proof.
       extract (extract (extract (extract (extract (extract (extract (exec_cost stepsCM ?T ?TC) ?C ?CC) ?O ?OC) ?p ?pC) ?i ?iC) ?o ?oC) ?x ?xC) ?y ?yC =>
       gen_bound Ty X (exec_time T TC C CC O OC p pC i iC o oC x xC y yC) end end.
     match goal with |- context [exec_cost stepsCM _ _] => idtac end.
-    match goal with |- context [extract (extract (extract (extract (extract (extract (extract
-        (exec_cost stepsCM T TC) C CC) O OC) p pC) ?id ?idC) ?op ?opC) ?x ?xC) ?yy ?yyC] =>
+    match goal with |- context [exec T C O p ?id ?op ?x ?yy] =>
       pose proof (exec_inv _ T C O p id op x yy Hinv) as Hinv';
       cost_destruct_witness (exec T C O p id op x yy) as [result resultC p' p'C] eqn:E
     end.
@@ -3240,6 +3253,38 @@ Proof.
   - lia.
 Qed.
 
+Lemma count_loop_size ops q :
+  forall k j acc H, (Z.to_nat (gap q j) <= k)%nat ->
+  (Z.to_nat (φ (count_loop ops q j acc H)) <=
+   Z.to_nat (φ acc) + Z.to_nat (gap q j))%nat.
+Proof.
+  induction k as [|k IH]; intros j acc H Hk;
+    rewrite count_loop_eq; destruct (bdec (j <? q)%uint63) as [e|e].
+  - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt. unfold gap in Hk. lia.
+  - lia.
+  - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
+    assert (Ej : φ (j + 1)%uint63 = (φ j + 1)%Z).
+    { rewrite add_spec. change (φ 1%uint63) with 1%Z.
+      apply Z.mod_small. pose proof (to_Z_bounded j).
+      pose proof (to_Z_bounded q). lia. }
+    assert (Eg : Z.to_nat (gap q j) = S (Z.to_nat (gap q (j+1)))).
+    { unfold gap. rewrite Ej. pose proof (to_Z_bounded j). lia. }
+    assert (Hnext : (Z.to_nat (gap q (j+1)) <= k)%nat) by lia.
+    specialize (IH (j+1)%uint63
+      (if output_command ops.[j] then (acc+1)%uint63 else acc)
+      (Acc_inv H (dec_step q j e)) Hnext).
+    assert (Ha : (Z.to_nat (φ (acc+1)%uint63) <= Z.to_nat (φ acc)+1)%nat).
+    { rewrite add_spec. change (φ 1%uint63) with 1%Z.
+      pose proof (to_Z_bounded acc) as Ba.
+      assert (B : ((φ acc+1) mod wB <= φ acc+1)%Z).
+      { apply Z.mod_le; [lia|change (0 < 9223372036854775808)%Z; lia]. }
+      assert (P : (0 <= (φ acc+1) mod wB)%Z).
+      { apply Z.mod_pos_bound. change (0 < 9223372036854775808)%Z; lia. }
+      lia. }
+    destruct (output_command ops.[j]); rewrite Eg; lia.
+  - lia.
+Qed.
+
 Theorem run_commands_time : exists c1 c2 : nat,
   forall (commands : list Prelude.command) (commands_arr : array machine_command),
   valid_input commands -> repr commands_arr commands ->
@@ -3258,7 +3303,15 @@ Proof.
     extract (extract (extract (extract (count_loop_cost stepsCM ?o ?oC) ?q ?qC) ?j ?jC) ?a ?aC) ?H ?HC =>
      gen_bound Ty X (count_loop_time o oC q qC j jC a aC H HC) end end.
   repeat match goal with |- context [@cost ?Ty ?X] => match X with
-    | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost Ty X) with 1%nat end end.
+    | extract (extract (make_cost _ _ _) 1001%uint63 _) _ _ =>
+      change (@cost Ty X) with (1000 + 2)%nat
+    | extract (extract (make_cost _ _ _) _ _) _ _ =>
+      let Hmake := fresh "Hmake" in
+      cost_bound X using cost_array_make_saturated_le as Hmake
+    end end.
+  pose proof (count_loop_size a (PArray.length a)
+    (Z.to_nat (gap (PArray.length a) 0)) 0%uint63 0%uint63
+    (Zwf_well_founded 0 (gap (PArray.length a) 0)) (Nat.le_refl _)) as Hcount.
   assert (Hq : Z.to_nat (gap (PArray.length a) 0) = Cost.size a).
   { unfold gap. change (φ 0%uint63) with 0%Z. rewrite Z.sub_0_r.
     reflexivity. }
@@ -3270,5 +3323,11 @@ Proof.
     ((2 * Nat.log2 (Cost.size a) + 1) * 2000 + 1000)%nat in Hc by reflexivity.
   replace (Z.to_nat (gap (PArray.length a) 0)) with (Cost.size a) in Hc0 by (symmetry; exact Hq).
   subst R. set (L := Nat.log2 (Cost.size a)) in *. set (m := Cost.size a) in *.
-  clear - Hc Hc0. nia.
+  change (Z.to_nat (φ 0%uint63)) with 0%nat in Hcount.
+  rewrite Hq in Hcount.
+  clearbody m L.
+  assert (Halloc : (charge <= 1 + m)%nat).
+  { eapply Nat.le_trans; [exact Hmake|].
+    apply (proj1 (Nat.add_le_mono_l _ _ 1)). exact Hcount. }
+  clear - Hc Hc0 Halloc. nia.
 Qed.

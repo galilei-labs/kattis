@@ -1007,33 +1007,19 @@ Proof.
       : (@cost T (G xp xpC tbl tblC c cC q qC H HC) + 100 * zn (fall xp tbl c q H) <= _)%nat) end.
 Qed.
 
-Ltac cost_head f c := lazymatch c with
-  | extract ?g _ _ => cost_head f g
-  | f stepsCM _ _ => idtac end.
-Ltac zero_partial f := repeat match goal with |- context [@cost ?T ?c] =>
-  cost_head f c; change (@cost T c) with 0%nat end.
 Arguments fall_cost : simpl never.
 
 Ltac gen_fall :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc h hc)) with
       (cost (extract (extract (extract (extract (fall_cost stepsCM a ac) b bc) c cc) d dc) h hc)) end;
-  zero_partial fall_cost;
+  zero_partial_calls fall_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (fall_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?h ?hc =>
       let HI := fresh "Hfall" in
       have HI := (fall_time a ac b bc c cc d dc h hc : (@cost T X + 100 * zn (fall a b c d h) <= _)%nat);
       let C := fresh "fallback_cost" in set (C := @cost T X) in *; clearbody C end end.
 
-Ltac set_simpl := repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-    change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-    change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-    change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-    change (cost (set_cost a b c)) with 0%nat end.
 
 Lemma bget_time t tC i iC :
   (cost (extract (bget_cost stepsCM t tC) i iC) <= 20)%nat.
@@ -1041,7 +1027,7 @@ Proof.
   destruct t as [a b]. destruct tC as [aC bC].
   unfold bget_cost, alen_cost. cost_simpl.
   repeat match goal with |- context [if ?c then _ else _] =>
-    rewrite cost_if; destruct c; cost_simpl end; lia.
+    cost_destruct c; cost_simpl end; lia.
 Qed.
 
 Lemma bset_time t tC i iC v vC :
@@ -1050,15 +1036,34 @@ Proof.
   destruct t as [a b]. destruct tC as [aC bC].
   unfold bset_cost, alen_cost. cost_simpl.
   repeat match goal with |- context [if ?c then _ else _] =>
-    rewrite cost_if; destruct c; cost_simpl; set_simpl end; lia.
+    cost_destruct c; cost_simpl; simplify_array_set_costs end; lia.
 Qed.
 
-Lemma bmake_time n nC : (cost (bmake_cost stepsCM n nC) <= 64)%nat.
+Lemma bmake_time n nC : (cost (bmake_cost stepsCM n nC) <= 2 * zn n + 64)%nat.
 Proof.
-  unfold bmake_cost. cost_simpl. rewrite cost_if.
-  destruct (4194303 <? n)%uint63; cost_simpl; zero_partial make_cost;
-    repeat match goal with |- context [@cost ?T ?X] =>
-      cost_head make_cost X; change (@cost T X) with 1%nat end; lia.
+  destruct (4194303 <? n)%uint63 eqn:E;
+    unfold bmake_cost; cost_simpl; rewrite E; cost_simpl; zero_partial_calls make_cost.
+  all: try change
+    (cost (extract (extract (make_cost stepsCM int (int_witness stepsCM))
+      0%uint63 (int_value stepsCM 0)) 0%uint63 (int_value stepsCM 0))) with 1%nat.
+  all: repeat match goal with |- context [@cost ?T ?X] =>
+    cost_bound_selected X make_cost;
+    lazymatch X with
+    | extract (extract (make_cost stepsCM ?A ?W) ?k ?kc) ?d ?dc =>
+      let HM := fresh "HM" in
+      pose proof (cost_array_make_saturated_le A W k kc d dc) as HM;
+      let C := fresh "CM" in
+      set (C := @cost T (extract (extract (make_cost stepsCM A W) k kc) d dc)) in *;
+      clearbody C
+    end end.
+  all: unfold zn in *; pose proof (to_Z_bounded n).
+  all: try change (Z.to_nat (φ 0)) with 0%nat in *.
+  all: try (
+    apply (proj1 (Uint63.ltb_spec _ _)) in E;
+    assert (φ (n - 4194303) <= φ n)%Z by sia;
+    pose proof (to_Z_bounded (n - 4194303)%uint63)
+    ).
+  all: lia.
 Qed.
 
 Arguments bget_cost : simpl never.
@@ -1066,7 +1071,7 @@ Arguments bset_cost : simpl never.
 Arguments bmake_cost : simpl never.
 
 Ltac bound_buffer :=
-  zero_partial bget_cost; zero_partial bset_cost;
+  zero_partial_calls bget_cost; zero_partial_calls bset_cost;
   repeat match goal with
   | |- context [cost (extract (bget_cost stepsCM ?t ?tc) ?i ?ic)] =>
     let H := fresh "Hget" in pose proof (bget_time t tc i ic) as H;
@@ -1097,7 +1102,7 @@ Proof.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hi.
       assert (Ei : φ (i'+1) = (φ i'+1)%Z) by sia.
-      gen_fall. set_simpl.
+      gen_fall. simplify_array_set_costs.
       match goal with |- context [@cost ?T (?G' ?a ?ac ?b ?bc ?t ?tc ?ii ?ic ?r ?rc ?h ?hc)] =>
         have HI := (IH t tc ii ic r rc h hc ltac:(unfold gap in *; rewrite Ei; lia)
           : (@cost T (G' a ac b bc t tc ii ic r rc h hc) <= _)%nat) end.
@@ -1147,7 +1152,7 @@ Proof.
       (cost (G buf bufC res resC c cC k kC H HC) <= 100*N+20)%nat) end.
   { induction N as [|N IH]; intros res' resC' k' kC' [g] HC' HN;
       match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
-      cost_simpl; bound_bdec; cost_destruct (bdec (k' <? c)%uint63); cost_simpl; set_simpl; bound_buffer.
+      cost_simpl; bound_bdec; cost_destruct (bdec (k' <? c)%uint63); cost_simpl; simplify_array_set_costs; bound_buffer.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in HN. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -1167,28 +1172,36 @@ Ltac gen_copy :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc h hc)) with
       (cost (extract (extract (extract (extract (copy_cost stepsCM a ac) b bc) c cc) d dc) h hc)) end;
-  zero_partial copy_cost;
+  zero_partial_calls copy_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (copy_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?h ?hc =>
       let HI := fresh "Hcopy" in
       have HI := (copy_time a ac b bc c cc d dc h hc : (@cost T X <= _)%nat);
       let C := fresh "copy_cost_bound" in set (C := @cost T X) in *; clearbody C end end.
 Ltac make_simpl :=
-  zero_partial make_cost;
+  zero_partial_calls make_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
-    cost_head make_cost X; change (@cost T X) with 1%nat end.
+    cost_bound_selected X make_cost;
+    lazymatch X with
+    | extract (extract (make_cost stepsCM ?A ?W) ?n ?nc) ?d ?dc =>
+      let HM := fresh "HM" in
+      pose proof (cost_array_make_saturated_le A W n nc d dc) as HM;
+      let C := fresh "CM" in
+      set (C := @cost T (extract (extract (make_cost stepsCM A W) n nc) d dc)) in *;
+      clearbody C
+    end end.
 
 Lemma scan_time xp xpC xt xtC tbl tblC m mC n nC buf bufC i iC q qC cnt cntC H HC :
   (forall k, (φ (@PArray.get@{Set} int tbl k) <= φ m)%Z) ->
   (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract
     (scan_cost stepsCM xp xpC) xt xtC) tbl tblC) m mC) n nC) buf bufC) i iC) q qC) cnt cntC) H HC)
-    <= 600 * Z.to_nat (gap n i) + 100 * zn q + 100 * zn cnt + 100)%nat.
+    <= 600 * Z.to_nat (gap n i) + 100 * zn q + 102 * zn cnt + 100)%nat.
 Proof.
   intro Htbl. unfold scan_cost. cbn -[fall_cost copy_cost bset_cost bmake_cost].
   match goal with |- context [@cost ?T (?G xp xpC xt xtC tbl tblC m mC n nC buf bufC i iC q qC cnt cntC H HC)] =>
     assert (HG : forall N buf bufC i iC q qC cnt cntC H HC, (Z.to_nat (gap n i) <= N)%nat ->
       (cost (G xp xpC xt xtC tbl tblC m mC n nC buf bufC i iC q qC cnt cntC H HC)
-        <= 600*N+100*zn q+100*zn cnt+100)%nat) end.
+         <= 600*N+100*zn q+102*zn cnt+100)%nat) end.
   { induction N as [|N IH]; intros buf' bufC' i' iC' q' qC' cnt' cntC' [g] HC' HN;
       match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
       cost_simpl; bound_bdec; cost_destruct (bdec (i' <? n)%uint63); cost_simpl.
@@ -1199,9 +1212,9 @@ Proof.
       unfold zn in *. lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hi.
       assert (Ei : φ (i'+1) = (φ i'+1)%Z) by sia.
-      gen_fall. rewrite cost_if.
-      lazymatch goal with |- context [if ?b then _ else _] => destruct b eqn:Er end;
-        cost_simpl; bound_bdec; set_simpl; bound_buffer.
+      gen_fall.
+      lazymatch goal with |- context [if ?b then _ else _] => cost_destruct_eqn b Er end;
+        cost_simpl; bound_bdec; simplify_array_set_costs; bound_buffer.
       + match goal with |- context [@cost ?T (?G' ?a ?ac ?b ?bc ?t ?tc ?mm ?mc ?nn ?nc ?bb ?bbc ?ii ?ic ?r ?rc ?cc ?ccc ?h ?hc)] =>
           have HI := (IH bb bbc ii ic r rc cc ccc h hc ltac:(unfold gap in *; rewrite Ei; lia)
             : (@cost T (G' a ac b bc t tc mm mc nn nc bb bbc ii ic r rc cc ccc h hc) <= _)%nat) end.
@@ -1244,7 +1257,7 @@ Ltac gen_build :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc e ec h hc)) with
       (cost (extract (extract (extract (extract (extract (build_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc)) end;
-  zero_partial build_cost;
+  zero_partial_calls build_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (extract (build_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?h ?hc =>
       let HI := fresh "Hbuild" in
@@ -1256,7 +1269,7 @@ Ltac gen_scan :=
     change (@cost T (G a ac b bc c cc d dc e ec f fc g gc h hc i ic j jc)) with
       (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract
         (scan_cost stepsCM a ac) b bc) c cc) d dc) e ec) f fc) g gc) h hc) i ic) j jc)) end;
-  zero_partial scan_cost;
+  zero_partial_calls scan_cost;
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract
       (scan_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?f ?fc) ?g ?gc) ?h ?hc) ?i ?ic) ?j ?jc =>
@@ -1270,10 +1283,10 @@ Lemma find_all_time : exists c1 c2, forall pattern_str text_str,
     c1 * (Cost.size pattern_str + Cost.size text_str + 1) + c2)%nat.
 Proof.
   exists 2000%nat, 2000%nat. intros xp xt.
-  unfold cost2, find_all_cost, find_all_impl_cost. cost_simpl.
-  rewrite cost_if. destruct (PrimString.length xt <? PrimString.length xp)%uint63.
-  - cbn -[make_cost bmake_cost]. make_simpl. bound_buffer. lia.
-  - cost_simpl. gen_build. gen_scan. make_simpl. bound_buffer.
+  destruct (PrimString.length xt <? PrimString.length xp)%uint63 eqn:Eshort;
+    unfold cost2, find_all_cost, find_all_impl_cost; cost_simpl; rewrite Eshort; cost_simpl.
+  - make_simpl. bound_buffer. unfold zn in *. cbn in Hmake. lia.
+  - gen_build. gen_scan. make_simpl. bound_buffer.
     change (Cost.size xp) with (zn (PrimString.length xp)).
     change (Cost.size xt) with (zn (PrimString.length xt)).
     unfold gap in Hbuild, Hscan. change (φ 1) with 1%Z in Hbuild.

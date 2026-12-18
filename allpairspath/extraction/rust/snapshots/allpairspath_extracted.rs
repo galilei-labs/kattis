@@ -816,6 +816,24 @@ pub fn apsp_rows(n: Int63, m: Int63, hd: Array<Int63>, nx: Array<Int63>, xe: Arr
   for_loop::<Array<Array<Rc<answer<Int63>>>>>(callback, int63!(0), n, tmp_1)
 }
 
+// Rocq: Allpairspath.allpairspath_implem.apsp_finish
+// Variant: uncurried
+pub fn apsp_finish(n: Int63, m: Int63, xe: Array<((Int63, Int63), Int63)>, hd: Array<Int63>, nx: Array<Int63>, R: Array<bool>, bad: Array<bool>) -> Array<Array<Rc<answer<Int63>>>> {
+  let xe_clone = Clone::clone(&xe);
+  let bad_clone = Clone::clone(&bad);
+  let callback: Rc<dyn Fn(Int63) -> bool> = Rc::new({
+    move |k: Int63| -> bool {
+      let xe = &xe_clone;
+      let tmp = negb(bad_clone.get_cloned(source_at(xe, k)));
+      let tmp_1 = bad_clone.get_cloned(target_at(xe, k));
+      andb(tmp, negb(tmp_1))
+    }
+  });
+  let xe_clone_1 = Clone::clone(&xe);
+  let p = bf(n, m, xe_clone_1, callback);
+  apsp_rows(n, m, hd, nx, xe, R, bad, p)
+}
+
 // Rocq: Allpairspath.allpairspath_implem.apsp_core
 // Variant: uncurried
 pub fn apsp_core(n: Int63, m: Int63, xe: Array<((Int63, Int63), Int63)>, hd: Array<Int63>, nx: Array<Int63>) -> Array<Array<Rc<answer<Int63>>>> {
@@ -850,19 +868,7 @@ pub fn apsp_core(n: Int63, m: Int63, xe: Array<((Int63, Int63), Int63)>, hd: Arr
     }
   });
   let bad = for_loop::<Array<bool>>(callback_1, int63!(0), m, Array::<bool>::make(n, false));
-  let xe_clone_4 = Clone::clone(&xe);
-  let bad_clone = Clone::clone(&bad);
-  let callback_2: Rc<dyn Fn(Int63) -> bool> = Rc::new({
-    move |k: Int63| -> bool {
-      let xe = &xe_clone_4;
-      let tmp_4 = negb(bad_clone.get_cloned(source_at(xe, k)));
-      let tmp_5 = bad_clone.get_cloned(target_at(xe, k));
-      andb(tmp_4, negb(tmp_5))
-    }
-  });
-  let xe_clone_5 = Clone::clone(&xe);
-  let p = bf(n, m, xe_clone_5, callback_2);
-  apsp_rows(n, m, hd, nx, xe, R, bad, p)
+  apsp_finish(n, m, xe, hd, nx, R, bad)
 }
 
 // Rocq: Allpairspath.allpairspath_implem.allpairspath_impl

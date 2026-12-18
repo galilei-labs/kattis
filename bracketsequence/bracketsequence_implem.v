@@ -613,7 +613,7 @@ Proof. unfold opm_cost. cost_simpl. destruct w; cbn; lia. Qed.
 Ltac gen_bound T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  let C := fresh "charge" in set (C := @cost T X) in *; clearbody C.
 
 Ltac gen_costs := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with
@@ -632,7 +632,9 @@ Ltac use_IH IH x xC n nC j Hm :=
   match goal with |- context [@cost ?T (?G' x xC n nC j ?iC ?d ?dC ?a ?aC ?s ?sC ?H ?HC)] =>
     let HI := fresh "HI" in
     pose proof (IH j iC d dC a aC s sC H HC Hm : (@cost T (G' x xC n nC j iC d dC a aC s sC H HC) <= _)%nat) as HI;
-    revert HI; generalize (@cost T (G' x xC n nC j iC d dC a aC s sC H HC)); intros ? HI end.
+    let C := fresh "charge" in
+    set (C := @cost T (G' x xC n nC j iC d dC a aC s sC H HC)) in *;
+    clearbody C end.
 
 Lemma gap_step n i : (i <? n) = true -> forall m, (Z.to_nat (gap n i) <= S m)%nat ->
   (Z.to_nat (gap n (i + 1)) <= m)%nat.
@@ -644,26 +646,29 @@ Qed.
 
 Lemma loop_time x xC n nC i iC d dC add addC stk stkC H HC :
   (cost (extract (extract (extract (extract (extract (extract (loop_cost stepsCM x xC) n nC) i iC) d dC) add addC) stk stkC) H HC)
-     <= Z.to_nat (gap n i) * 100 + 20)%nat.
+     <= Z.to_nat (gap n i) * 98 + 20)%nat.
 Proof.
   unfold loop_cost. cbn.
   match goal with |- context [@cost ?T (?G x xC n nC i iC d dC add addC stk stkC H HC)] =>
     assert (HG : forall m i iC d dC add addC stk stkC H HC, (Z.to_nat (gap n i) <= m)%nat ->
-       (cost (G x xC n nC i iC d dC add addC stk stkC H HC) <= m * 100 + 20)%nat) end.
+        (cost (G x xC n nC i iC d dC add addC stk stkC H HC) <= m * 98 + 20)%nat) end.
   { induction m as [|m IH]; intros i' iC' d' dC' a' aC' s' sC' [g] HC' Hm.
     { cost_simpl.
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB.
-      cost_destruct (bdec (i' <? n)).
+      unfold bool_w in HB.
+      cost_destruct_witness (bdec (i' <? n)) as [e | e].
       - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
       - cost_simpl. lia. }
     cost_simpl.
     pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB.
-    cost_destruct (bdec (i' <? n)).
+    unfold bool_w in HB.
+    cost_destruct_witness (bdec (i' <? n)) as [e | e].
     2:{ cost_simpl. lia. }
     cost_simpl.
     pose proof (gap_step n i' e m Hm) as Hm'. clear Hm.
-    generalize (array_elems xC i').
-    cost_destruct (x.[i']); intros wt.
+    generalize (array_element xC i').
+    generalize (x.[i']); intros t wt.
+    destruct wt.
     all: cost_simpl.
     2: cost_destruct (d' =? 0)%uint63; cost_simpl.
     all: gen_costs.
@@ -683,7 +688,6 @@ Ltac zero_layers := repeat match goal with |- context [@cost ?T ?X] =>
   | extract (extract (extract (extract (extract (loop_cost _ _ _) _ _) _ _) _ _) _ _) _ _ => change (@cost T X) with 0%nat
   | make_cost _ _ _ => change (@cost T X) with 0%nat
   | extract (make_cost _ _ _) _ _ => change (@cost T X) with 0%nat
-  | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost T X) with 1%nat
   end end.
 
 Theorem bracketsequence_time : exists c1 c2 : nat,
@@ -699,11 +703,30 @@ Proof.
   zero_layers.
   match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (loop_cost stepsCM ?x ?xC) ?n ?nC) ?i ?iC) ?d ?dC) ?a ?aC) ?s ?sC) ?H ?HC)] =>
     pose proof (loop_time x xC n nC i iC d dC a aC s sC H HC : (@cost T _ <= _)%nat) as HL;
-    revert HL; generalize (@cost T (extract (extract (extract (extract (extract (extract (loop_cost stepsCM x xC) n nC) i iC) d dC) a aC) s sC) H HC)); intros r HL end.
-  match type of HL with (_ <= Z.to_nat (gap ?l ?z) * 100 + 20)%nat =>
+    set (r := @cost T (extract (extract (extract (extract (extract (extract (loop_cost stepsCM x xC) n nC) i iC) d dC) a aC) s sC) H HC)) in *; clearbody r end.
+  match type of HL with (_ <= Z.to_nat (gap ?l ?z) * 98 + 20)%nat =>
     assert (Eg : Z.to_nat (gap l z) = size x) by
       (unfold gap, size, size_array; change (φ z) with 0%Z; rewrite Z.sub_0_r; reflexivity) end.
-  rewrite Eg in HL. lia.
+  rewrite Eg in HL.
+  (* Leave room in the unchanged public bound for the linear stack allocation. *)
+  match goal with |- context [@cost ?T ?X] =>
+    lazymatch X with
+    | extract (extract (make_cost stepsCM ?A ?AC) ?n ?nC) ?d ?dC =>
+      pose proof (cost_array_make_saturated_le A AC n nC d dC) as HM;
+      assert (Hlen : (Z.to_nat (φ n) <= size x + 1)%nat) by
+        (unfold size, size_array;
+         pose proof (Uint63.to_Z_bounded (PArray.length x));
+         pose proof (Z.mod_le (φ (PArray.length x) + φ 1) Uint63.wB
+           ltac:(change (φ 1) with 1%Z; lia) Uint63.wB_pos) as Hadd;
+         rewrite <- Uint63.add_spec in Hadd;
+         change (φ 1) with 1%Z in Hadd;
+         pose proof (Uint63.to_Z_bounded ((PArray.length x + 1)%uint63));
+         apply Z2Nat.inj_le in Hadd; try lia;
+         rewrite Z2Nat.inj_add in Hadd by lia;
+         exact Hadd);
+      set (allocation := @cost T X) in *; clearbody allocation
+    end end.
+  lia.
 Qed.
 
 Print Assumptions bracketsequence_time.

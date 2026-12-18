@@ -325,7 +325,7 @@ Lemma run_nodup : forall S steps S', run W n S steps S' -> NoDup S ->
   NoDup S' /\ List.length S' = (List.length S + List.length steps)%nat.
 Proof.
   intros S steps S' R; induction R as [S | S p v steps S' Hp Hv HvS Hmin R IH]; intros HS.
-  - simpl. split; auto.
+  - simpl. split; [exact HS | lia].
   - destruct IH as [IH1 IH2]; [constructor; auto |].
     split; [exact IH1 |]. rewrite IH2. simpl. lia.
 Qed.
@@ -2132,7 +2132,8 @@ Proof.
   { induction k as [|k IH]; intros i' iC' s' sC' [g] HC' Hk;
       cost_simpl.
     all: pose proof (bdec_time (i' <? hi) (bool_w (i' <? hi))) as HB;
-      cost_destruct (bdec (i' <? hi)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? hi)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (gap_succ hi i' e). lia.
     - lia.
     - pose proof (gap_succ hi i' e) as Hs.
@@ -2173,8 +2174,8 @@ Ltac dish_cost x xC i j :=
   unfold fst_cost, snd_cost; cost_simpl;
   let a := fresh "dish" in let b := fresh "dish" in
   let aC := fresh "dishC" in let bC := fresh "dishC" in
-  set (aC := array_elems xC i) in *;
-  set (bC := array_elems xC j) in *;
+   set (aC := array_element xC i) in *;
+   set (bC := array_element xC j) in *;
   set (a := x.[i]) in *; set (b := x.[j]) in *;
   clearbody aC bC a b;
   destruct aC as [? aC ? ?], bC as [? bC ? ?];
@@ -2193,7 +2194,7 @@ Lemma amin_step_time n nC inT inTC key keyC v vC st stC :
 Proof.
   destruct stC as [b bC bv bvC].
   unfold amin_step_cost. cost_simpl.
-  generalize (array_elems inTC v). destruct (inT.[v]); intros; cost_simpl; [lia|].
+   generalize (array_element inTC v). destruct (inT.[v]); intros; cost_simpl; [lia|].
   cost_destruct (b =? n); cost_simpl; [lia|].
   cost_destruct ((key.[v] <? bv)%float); cost_simpl; lia.
 Qed.
@@ -2203,10 +2204,10 @@ Lemma upd_step_time x xC inT inTC b bC v vC key keyC :
    cost (extract (extract (extract (extract (upd_step_cost stepsCM x xC) inT inTC) b bC) v vC) key keyC) <= 100)%nat.
 Proof.
   unfold upd_step_cost, wt_cost, dsq_cost. cost_simpl.
-  generalize (array_elems inTC v). destruct (inT.[v]); intros; cost_simpl; [lia|].
+   generalize (array_element inTC v). destruct (inT.[v]); intros; cost_simpl; [lia|].
   dish_cost x xC b v.
   const_costs.
-  match goal with |- context [bool_w ?c] => cost_destruct c end; cost_simpl; const_costs; lia.
+   match goal with |- context [bool_value stepsCM ?c] => cost_destruct c end; cost_simpl; const_costs; lia.
 Qed.
 
 
@@ -2215,7 +2216,9 @@ Ltac gen_loop K := match goal with |- context [@cost ?T ?X] =>
   let Hc := fresh "Hloop" in
   assert (Hc : (@cost T X <= (K + 30) * Z.to_nat (gap hi i) + 20)%nat);
   [ apply (loop_time (St:=St) (StC:=StC) K hi hiC f fC)
-  | revert Hc; generalize (@cost T X); intros ? Hc ] end end.
+   | cost_align Hc;
+     let C := fresh "Cloop" in
+     set (C := @cost T X) in *; clearbody C ] end end.
 
 Lemma gap0 n : Z.to_nat (gap n 0) = Z.to_nat (φ n).
 Proof. unfold gap. change (φ 0) with 0%Z. rewrite Z.sub_0_r. reflexivity. Qed.
@@ -2248,7 +2251,20 @@ Proof.
   destruct pC. cost_simpl. const_costs.
   rewrite gap0 in Hloop. rewrite <- EN in Hloop, Hloop0.
   assert (Z.to_nat (gap (length x) 1) <= N)%nat by (subst N; unfold gap; lia).
-  subst RHS. clear -Hloop Hloop0 H. nia.
+   (* Both initial arrays are charged linearly in their length. *)
+   repeat match goal with
+   | |- context [@cost ?T (extract (extract (make_cost ?cm ?a ?ac) ?n ?nc) ?v ?vc)] =>
+     let Hm := fresh "Hmake" in
+     cost_bound (extract (extract (make_cost cm a ac) n nc) v vc)
+       using cost_array_make_saturated_le as Hm;
+     match type of Hm with
+     | (?charge <= _)%nat =>
+       change (charge <= 1 + Z.to_nat (φ n))%nat in Hm
+     end
+   end.
+   cbv delta [sint uint] in EN, Hmake, Hmake0.
+   rewrite <- EN in Hmake, Hmake0.
+   subst RHS. clear -Hloop Hloop0 H Hmake Hmake0. nia.
 Qed.
 
 Theorem communicationssatellite_time : exists c1 c2 : nat,

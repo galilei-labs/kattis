@@ -1373,8 +1373,9 @@ Open Scope uint63_scope.
 From Stdlib Require Import ssreflect.
 Local Arguments Uint63.to_Z : simpl never.
 
+Local Arguments bdec_cost : simpl never.
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
-Proof. destruct w; cbn; lia. Qed.
+Proof. destruct w; unfold bdec_cost; cost_simpl; lia. Qed.
 
 Lemma rotd_time d dC : (cost (rotd_cost stepsCM d dC) <= 30)%nat.
 Proof.
@@ -1392,11 +1393,13 @@ Proof.
   { induction k as [|k IH]; intros x' xC' r' rC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (0 <? x') (bool_w (0 <? x'))) as HB;
-      cost_destruct (bdec (0 <? x')); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (0 <? x')) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). cbn in Hk. lia.
     - lia.
     - pose proof (rotd_time (x' mod 10) (int_val stepsCM (x' mod 10))) as HR.
-      cost_destruct (rotd (x' mod 10)); cost_simpl.
+      unfold int_val in HR.
+      cost_destruct_witness (rotd (x' mod 10)) as [digit digitC |] eqn: Erot; cost_simpl.
       + assert (Hk' : (φ (x' / 10) < 10 ^ Z.of_nat k)%Z).
         { rewrite Uint63.div_spec. change (φ 10) with 10%Z.
           rewrite Nat2Z.inj_succ Z.pow_succ_r in Hk; [lia|].
@@ -1430,7 +1433,7 @@ Ltac gen_cost X L :=
   match goal with |- context [@cost ?T X] =>
     let Hc := fresh "Hc" in
     have Hc := (L : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end.
 
 Ltac gen_rloop := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (rloop_cost stepsCM ?x ?xC) ?r ?rC) ?H ?HC =>
@@ -1439,21 +1442,10 @@ Ltac gen_rloop := repeat match goal with |- context [@cost ?T ?X] =>
 Lemma alt_time c cC : (cost (alt_cost stepsCM c cC) <= 2000)%nat.
 Proof.
   unfold alt_cost. cost_simpl. zall rloop_cost. gen_rloop.
-  cost_destruct (rloop c 0 (Zwf_well_founded 0 (φ c))); cost_simpl; lia.
+  cost_destruct_witness (rloop c 0 (Zwf_well_founded 0 (φ c))) as [digit digitC |] eqn: Erot;
+    cost_simpl; lia.
 Qed.
 
-
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
 
 Ltac rem_rhs := match goal with |- (_ <= ?r)%nat => let R := fresh "R" in remember r as R eqn:ER end.
 
@@ -1476,12 +1468,13 @@ Proof.
   { induction m as [|m IH]; intros A' AC' i' iC' [g] HC' Hm; rem_rhs;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
     - lia.
     - pose proof (gap_succ n i' e) as Hs.
       assert (Hm' : (Z.to_nat (gap n (i' + 1)) <= m)%nat) by lia.
-      zall alt_cost. gen_alt. set_simpl.
+      zall alt_cost. gen_alt. simplify_array_set_costs.
       match goal with |- context [@cost ?T (?G' y ?yc ?a ?ac n ?nc (i' + 1)%uint63 ?ic ?h ?hc)] =>
         have HI := (IH a ac (i' + 1)%uint63 ic h hc Hm' : (@cost T (G' y yc a ac n nc (i' + 1)%uint63 ic h hc) <= _)%nat) end.
       subst R. lia.
@@ -1499,14 +1492,15 @@ Proof.
   { induction m as [|m IH]; intros dst' dstC' i' iC' j' jC' k' kC' [g] HC' Hm; rem_rhs;
       cost_simpl;
       pose proof (bdec_time (k' <? hi) (bool_w (k' <? hi))) as HB;
-      cost_destruct (bdec (k' <? hi)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (k' <? hi)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
     - lia.
     - pose proof (gap_succ hi k' e) as Hs.
       assert (Hm' : (Z.to_nat (gap hi (k' + 1)) <= m)%nat) by lia.
       cost_destruct (i' <? mid); cost_simpl;
       [cost_destruct (j' <? hi); cost_simpl; [cost_destruct (src.[i'] <=? src.[j']); cost_simpl|]|];
-      set_simpl;
+      simplify_array_set_costs;
       match goal with |- context [@cost ?T (?G' src ?sc ?d ?dc ?i2 ?ic2 mid ?mc ?j2 ?jc2 hi ?hc (k' + 1)%uint63 ?kc ?h ?hc2)] =>
         have HI := (IH d dc i2 ic2 j2 jc2 (k' + 1)%uint63 kc h hc2 Hm' : (@cost T (G' src sc d dc i2 ic2 mid mc j2 jc2 hi hc (k' + 1)%uint63 kc h hc2) <= _)%nat) end;
       subst R; lia.
@@ -1524,12 +1518,13 @@ Proof.
   { induction m as [|m IH]; intros dst' dstC' k' kC' [g] HC' Hm; rem_rhs;
       cost_simpl;
       pose proof (bdec_time (k' <? hi) (bool_w (k' <? hi))) as HB;
-      cost_destruct (bdec (k' <? hi)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (k' <? hi)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
     - lia.
     - pose proof (gap_succ hi k' e) as Hs.
       assert (Hm' : (Z.to_nat (gap hi (k' + 1)) <= m)%nat) by lia.
-      set_simpl;
+      simplify_array_set_costs;
       match goal with |- context [@cost ?T (?G' src ?sc ?d ?dc hi ?hc (k' + 1)%uint63 ?kc ?h ?hc2)] =>
         have HI := (IH d dc (k' + 1)%uint63 kc h hc2 Hm' : (@cost T (G' src sc d dc hi hc (k' + 1)%uint63 kc h hc2) <= _)%nat) end;
       subst R; lia.
@@ -1562,7 +1557,8 @@ Proof.
   { clear Hd0; induction k as [|k IH]; intros lo' loC' hi' hiC' [g] HC' Hd; rem_rhs;
       cost_simpl;
       pose proof (bdec_time (lo' <? hi') (bool_w (lo' <? hi'))) as HB;
-      cost_destruct (bdec (lo' <? hi')); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (lo' <? hi')) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). cbn in Hd. lia.
     - subst R; lia.
     - destruct (lb_halves lo' hi' e) as [E1 E2].
@@ -1604,16 +1600,19 @@ Proof.
   { clear Hd0; induction dd as [|dd IH]; intros a' aC' b' bC' lo' loC' hi' hiC' [g] HC' Hd; rem_rhs;
       cost_simpl;
       pose proof (bdec_time (lo' <? hi') (bool_w (lo' <? hi'))) as HB;
-      cost_destruct (bdec (lo' <? hi')); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (lo' <? hi')) as [e ew | e ew] eqn: Edec; cost_simpl.
     - pose proof (bdec_time (1 <? hi' - lo') (bool_w (1 <? hi' - lo'))) as HB2.
-      cost_destruct (bdec (1 <? hi' - lo')); cost_simpl.
+       unfold bool_w in HB2.
+       cost_destruct_witness (bdec (1 <? hi' - lo')) as [e0 ew0 | e0 ew0] eqn: Edec2; cost_simpl.
       + exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). pose proof (proj1 (Uint63.ltb_spec _ _) e0).
         assert (φ (hi' - lo') = φ hi' - φ lo')%Z by (zify; Z.to_euclidean_division_equations; lia).
         cbn in Hd. lia.
       + subst R. lia.
     - subst R. lia.
     - pose proof (bdec_time (1 <? hi' - lo') (bool_w (1 <? hi' - lo'))) as HB2.
-      cost_destruct (bdec (1 <? hi' - lo')); cost_simpl.
+       unfold bool_w in HB2.
+       cost_destruct_witness (bdec (1 <? hi' - lo')) as [e0 ew0 | e0 ew0] eqn: Edec2; cost_simpl.
       + zall merge_loop_cost. zall copy_loop_cost. gen_merge. gen_copy.
         pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
         pose proof (proj1 (Uint63.ltb_spec _ _) e0) as Hlt2.
@@ -1699,7 +1698,8 @@ Proof.
   { induction k as [|k IH]; intros i' iC' [g] HC' Hk; rem_rhs;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - subst R; lia.
     - pose proof (gap_succ n i' e) as Hs.
@@ -1721,13 +1721,14 @@ Proof. unfold fst_cost. destruct pC; cbn; lia. Qed.
 
 Ltac make_simpl :=
   repeat match goal with
-  | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
-  | |- context [cost (extract (make_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (make_cost a b c) d e)) with 0%nat
-  | |- context [cost (make_cost ?a ?b ?c)] =>
-      change (cost (make_cost a b c)) with 0%nat
-  end.
+  | |- context [@cost ?T (extract (extract (array_make_witness stepsCM ?A ?W) ?n ?wn) ?d ?wd)] =>
+      let H := fresh "Halloc" in
+      pose proof (cost_array_make_saturated_le A W n wn d wd) as H;
+      let C := fresh "allocation" in
+      set (C := @cost T (extract (extract (array_make_witness stepsCM A W) n wn) d wd)) in *;
+      clearbody C
+  end;
+  repeat first [rewrite cost_array_make_partial | rewrite cost_array_make_type].
 
 Ltac gen_build := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (build_cost stepsCM ?y ?yC) ?a ?aC) ?n ?nC) ?i ?iC) ?H ?HC =>
@@ -1743,7 +1744,7 @@ Ltac gen_fst := repeat match goal with |- context [@cost ?T ?X] =>
     gen_cost X (fst_time A AC B BC p pC) end end.
 
 Lemma top_arith (N L : nat) :
-  (N * 4100 + 10 + (2 * N * (L + 2) * 400 + (2 * (2 * N) + 1) * 100) + 5 + (N * ((L + 2) * 400 + 4600) + 10) + 100
+  (N * 4100 + 10 + (2 * N * (L + 2) * 400 + (2 * (2 * N) + 1) * 100) + 5 + (N * ((L + 2) * 400 + 4600) + 10) + 100 + 4 * N + 2
    <= 20 * 1000 * ((N + 1) * (L + 1)) + 1000)%nat.
 Proof. nia. Qed.
 
@@ -1778,6 +1779,8 @@ Proof.
   assert (G2 : Z.to_nat (gap (2 * PArray.length y) 0) = (2 * N)%nat) by (unfold gap; change (φ 0) with 0%Z; rewrite E2 EN; lia).
   assert (SN : size y = N) by (rewrite EN; reflexivity).
   rewrite G1 in Hc Hc2. rewrite G2 in Hc0. rewrite SN in ER.
-  clear -Hc Hc0 Hc1 Hc2 ER.
+  rewrite E2 in Halloc.
+  assert (HA : (allocation <= 2 * N + 1)%nat) by (rewrite EN; lia).
+  clear -Hc Hc0 Hc1 Hc2 ER HA.
   set (L := Nat.log2 N) in *. clearbody L. subst R. pose proof (top_arith N L). lia.
 Qed.

@@ -424,6 +424,43 @@ pub fn hpop(gd: Array<Int63>, s: Int63, n: Int63) -> Array<Int63> {
   sdown_1(gd.set(s, last), s, n - int63!(1), int63!(0))
 }
 
+// Rocq: Kattissquest.kattissquest_implem.after_empty
+// Variant: uncurried
+pub fn after_empty(t: Array<Int63>, v: Array<Int63>, b_1: Int63, k: Int63, y: Int63) -> Array<Int63> {
+  let tmp = v.get_cloned(b_1 + int63!(1));
+  if y == tmp {
+    let sm = v.get_cloned(b_1 + int63!(2) + int63!(1));
+    if sm == __rocq_global_488 {
+      std::mem::drop(t);
+      let tmp_1 = b_1 + int63!(1);
+      let tmp_2 = v.get_cloned(b_1);
+      v.set(tmp_1, tmp_2)
+    } else {
+      let tmp_3 = b_1 + int63!(1);
+      let tmp_4 = sm << kl(k);
+      let tmp_5 = v.get_cloned(clb(t, b_1, k, sm) + int63!(1));
+      v.set(tmp_3, tmp_4 + tmp_5)
+    }
+  } else {
+    std::mem::drop(t);
+    v
+  }
+}
+
+// Rocq: Kattissquest.kattissquest_implem.after_shrink
+// Variant: uncurried
+pub fn after_shrink(v: Array<Int63>, b_1: Int63, k: Int63, y: Int63, hy: Int63, c: Int63) -> Array<Int63> {
+  let tmp = v.get_cloned(b_1 + int63!(1));
+  if y == tmp {
+    let tmp_1 = b_1 + int63!(1);
+    let tmp_2 = hy << kl(k);
+    let tmp_3 = v.get_cloned(c + int63!(1));
+    v.set(tmp_1, tmp_2 + tmp_3)
+  } else {
+    v
+  }
+}
+
 // Rocq: Kattissquest.kattissquest_implem.vdel
 // Variant: uncurried
 pub fn vdel_1(t: Array<Int63>, v: Array<Int63>, b_1: Int63, k: Int63, x: Int63) -> Array<Int63> {
@@ -469,41 +506,15 @@ pub fn vdel(t: Array<Int63>, v: Array<Int63>, b_1: Int63, k: Int63, x: Int63, _H
           let tmp_6 = kh(k);
           let t_clone_3 = Clone::clone(&t);
           let v3 = vdel(t_clone_3, v2, tmp_5, tmp_6, hy, ());
-          let tmp_7 = v3.get_cloned(b_1 + int63!(1));
-          if y == tmp_7 {
-            let sm = v3.get_cloned(b_1 + int63!(2) + int63!(1));
-            if sm == __rocq_global_488 {
-              std::mem::drop(t);
-              let tmp_8 = b_1 + int63!(1);
-              let tmp_9 = v3.get_cloned(b_1);
-              v3.set(tmp_8, tmp_9)
-            } else {
-              let tmp_10 = b_1 + int63!(1);
-              let tmp_11 = sm << kl(k);
-              let tmp_12 = v3.get_cloned(clb(t, b_1, k, sm) + int63!(1));
-              v3.set(tmp_10, tmp_11 + tmp_12)
-            }
-          } else {
-            std::mem::drop(t);
-            v3
-          }
+          after_empty(t, v3, b_1, k, y)
         } else {
-          let tmp_13 = v2.get_cloned(b_1 + int63!(1));
-          if y == tmp_13 {
-            std::mem::drop(t);
-            let tmp_14 = b_1 + int63!(1);
-            let tmp_15 = hy << kl(k);
-            let tmp_16 = v2.get_cloned(c + int63!(1));
-            v2.set(tmp_14, tmp_15 + tmp_16)
-          } else {
-            std::mem::drop(t);
-            v2
-          }
+          std::mem::drop(t);
+          after_shrink(v2, b_1, k, y, hy, c)
         }
       },
       sumbool::right => {
-        let tmp_17 = int63!(0);
-        let r = if x == tmp_17 {
+        let tmp_7 = int63!(0);
+        let r = if x == tmp_7 {
           std::mem::drop(t);
           int63!(1)
         } else {

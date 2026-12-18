@@ -313,7 +313,7 @@ Proof.
 Qed.
 
 Ltac kill_andb b := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with context [bool_w b] =>
+  lazymatch X with context [bool_value stepsCM b] =>
     let H := fresh in assert (H : @cost T X = 0%nat) by (destruct b; reflexivity);
     rewrite H; clear H end end.
 
@@ -329,7 +329,8 @@ Proof.
   { induction k as [|k IH]; intros p' pC' [g] HC' Hk Sq P HSq HP;
       cost_simpl;
       match goal with |- context [cost (bdec_cost stepsCM ?b ?w)] => pose proof (bdec_time b w) as HB end;
-      cost_destruct (bdec ((p' <? n) && (p' * p' <=? n))); cost_simpl; kill_andb (p' <? n).
+      cost_destruct_witness (bdec ((p' <? n) && (p' * p' <=? n))) as [e ew | e ew];
+      cost_simpl; kill_andb (p' <? n).
     - exfalso. pose proof (andb_prop _ _ e) as [e1 _]. rewrite ltb_spec in e1.
       unfold gap in Hk. lia.
     - lia.
@@ -361,9 +362,12 @@ Proof.
     as HL.
   rewrite E -ESq in HL. change (Nof 2) with 2%nat in HL.
   unfold cost1, pascal_cost, pascal_impl_cost. cost_simpl.
+  cost_align HL.
   change (cost (sd_loop_cost stepsCM x (witness x))) with 0%nat.
   change (cost (extract (sd_loop_cost stepsCM x (witness x)) 2%uint63 (int_val stepsCM 2))) with 0%nat.
-  revert HL. generalize (cost (extract (extract (sd_loop_cost stepsCM x (witness x)) 2%uint63
-    (int_val stepsCM 2)) (Zwf_well_founded 0 (gap x 2)) erased_I)). intros c HL.
+  match type of HL with (?charge <= _)%nat =>
+    set (c := charge) in *; clearbody c end.
+  change (cost (extract (sd_loop_cost stepsCM x (witness x))
+    2%uint63 (int_value stepsCM 2))) with 0%nat.
   lia.
 Qed.

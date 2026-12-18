@@ -1307,7 +1307,7 @@ Ltac gcost_ f n L := repeat match goal with |- context [@cost ?T ?X] =>
   let b := eval compute in (Nat.eqb k n) in constr_eq b true;
   let Hc := fresh "Hc" in
   eassert (Hc : (@cost T X <= _)%nat) by (apply L);
-  revert Hc; generalize (@cost T X); intros ? Hc end.
+  abstract_bound_charge Hc (@cost T X) end.
 
 Tactic Notation "zpart" constr(f) constr(n) := zpart_ f n.
 Tactic Notation "gcost" constr(f) constr(n) constr(L) := gcost_ f n L.
@@ -1342,7 +1342,8 @@ Proof.
       intros kk' kkC' t' tC' r' rC' c' cC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (0 <? t')%uint63 (bool_w (0 <? t')%uint63)) as HB;
-      cost_destruct (bdec (0 <? t')%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (0 <? t')%uint63) as [e ew | e ew]; cost_peel.
     - zpart pcode_cost 1%nat. zpart ixi_cost 2%nat. gcost pcode_cost 1%nat pcode_time. gcost ixi_cost 2%nat ixi_time. gcost capm_cost 0%nat capm_time.
       assert (Hk' : (1 <= k /\ Z.to_nat (meas (t' - 1)%uint63) <= k - 1)%nat).
       { pose proof (proj1 (Uint63.ltb_spec _ _) e). change (φ 0%uint63) with 0%Z in *. unfold meas in *.
@@ -1350,23 +1351,13 @@ Proof.
       destruct Hk' as [Hk1 Hk'].
       match goal with |- context [@cost ?T (?G' x xC tb tbC W WC ci ciC ii iiC j jC (kk' + 2)%uint63 ?w (t' - 1)%uint63 ?w2 ?a1 ?a2 ?a3 ?a4 ?a5 ?a6)] =>
         have HI := (IH (k - 1)%nat ltac:(lia) (kk' + 2)%uint63 w (t' - 1)%uint63 w2 a1 a2 a3 a4 a5 a6 Hk' : (@cost T (G' x xC tb tbC W WC ci ciC ii iiC j jC (kk' + 2)%uint63 w (t' - 1)%uint63 w2 a1 a2 a3 a4 a5 a6) <= _)%nat) end.
-      lia.
+      match type of HI with (?charge <= _)%nat =>
+        abstract_bound_charge HI charge end.
+      cost_simpl; lia.
     - lia. }
   match goal with |- context [@cost ?T (?G x xC tb tbC W WC ci ciC ii iiC j jC kk kkC t tC r rC c cC H HC)] =>
     exact (HG _ kk kkC t tC r rC c cC H HC (le_n _) : (@cost T (G x xC tb tbC W WC ci ciC ii iiC j jC kk kkC t tC r rC c cC H HC) <= _)%nat) end.
 Qed.
-
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
 
 Lemma middle_time x xC W WC h hC L LC m mC ii iiC tb tbC H HC :
   (cost (extract (extract (extract (extract (extract (extract (extract
@@ -1382,14 +1373,15 @@ Proof.
       intros ii' iiC' tb' tbC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (ii' <? m) (bool_w (ii' <? m))) as HB;
-      cost_destruct (bdec (ii' <? m)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (ii' <? m)) as [e ew | e ew]; cost_peel.
     - zpart inner_cost 10%nat. zpart ixi_cost 2%nat. gcost inner_cost 10%nat inner_time. gcost ixi_cost 2%nat ixi_time.
-      set_simpl.
-      match goal with |- context [@cost ?T (?F (bool_w ?b))] =>
-        replace (@cost T (F (bool_w b))) with 0%nat by (destruct b; reflexivity) end.
+      simplify_array_set_costs.
+      match goal with |- context [@cost ?T (?F (bool_value stepsCM ?b))] =>
+        replace (@cost T (F (bool_value stepsCM b))) with 0%nat by (destruct b; reflexivity) end.
       match goal with |- context [inner ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11] =>
         cost_destruct (inner a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11) end.
-      cost_simpl. set_simpl.
+      cost_simpl. simplify_array_set_costs.
       assert (Hk' : (1 <= k /\ Z.to_nat (gap m (ii' + 1)) <= k - 1)%nat).
       { pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in *.
         assert (φ (ii' + 1) = φ ii' + 1)%Z by (zify; Z.to_euclidean_division_equations; lia). lia. }
@@ -1398,7 +1390,12 @@ Proof.
       { destruct k as [|k0]; [lia|]. rewrite Nat.sub_succ Nat.sub_0_r Nat.mul_succ_l. reflexivity. }
       match goal with |- context [@cost ?T (?G' x xC W WC h hC L LC m mC (ii' + 1)%uint63 ?w ?a1 ?a2 ?a3 ?a4)] =>
         have HI := (IH (k - 1)%nat ltac:(lia) (ii' + 1)%uint63 w a1 a2 a3 a4 Hk' : (@cost T (G' x xC W WC h hC L LC m mC (ii' + 1)%uint63 w a1 a2 a3 a4) <= _)%nat) end.
-      lia.
+      match type of HI with (?charge <= _)%nat =>
+        abstract_bound_charge HI charge end.
+      destruct (pair_witness_components w) as [wa [wb Ew]].
+      rewrite Ew. unfold fst_cost, snd_cost.
+      cbn [extract pure step bind m_case].
+      cost_simpl; lia.
     - lia. }
   match goal with |- context [@cost ?T (?G x xC W WC h hC L LC m mC ii iiC tb tbC H HC)] =>
     exact (HG _ ii iiC tb tbC H HC (le_n _) : (@cost T (G x xC W WC h hC L LC m mC ii iiC tb tbC H HC) <= _)%nat) end.
@@ -1425,7 +1422,8 @@ Proof.
       try rewrite Nat.mul_succ_l;
       cost_simpl;
       pose proof (bdec_time (h' <? hm) (bool_w (h' <? hm))) as HB;
-      cost_destruct (bdec (h' <? hm)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (h' <? hm)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - zpart middle_cost 7%nat. gcost middle_cost 7%nat middle_time.
@@ -1444,7 +1442,9 @@ Proof.
       clear E2 E3.
       match goal with |- context [@cost ?T (?G' x xC n nC W WC hm hmC (h' + 1)%uint63 ?w ?a1 ?a2 ?a3 ?a4)] =>
         have HI := (IH (h' + 1)%uint63 w a1 a2 a3 a4 Hk' : (@cost T (G' x xC n nC W WC hm hmC (h' + 1)%uint63 w a1 a2 a3 a4) <= _)%nat) end.
-      lia.
+      match type of HI with (?charge <= _)%nat =>
+        abstract_bound_charge HI charge end.
+      cost_simpl; lia.
     - lia. }
   match goal with |- context [@cost ?T (?G x xC n nC W WC hm hmC h hC tb tbC H HC)] =>
     exact (HG _ h hC tb tbC H HC (le_n _) : (@cost T (G x xC n nC W WC hm hmC h hC tb tbC H HC) <= _)%nat) end.
@@ -1456,16 +1456,16 @@ Ltac gcost_side_ f n L tac := repeat match goal with |- context [@cost ?T ?X] =>
   let b := eval compute in (Nat.eqb k n) in constr_eq b true;
   let Hc := fresh "Hc" in
   eassert (Hc : (@cost T X <= _)%nat) by (apply L; tac);
-  revert Hc; generalize (@cost T X); intros ? Hc end.
+  abstract_bound_charge Hc (@cost T X) end.
 Tactic Notation "gcost_side" constr(f) constr(n) constr(L) tactic(tac) := gcost_side_ f n L tac.
 
 Lemma make_time n nC v vC :
-  (cost (extract (extract (make_cost stepsCM int (int_cost stepsCM)) n nC) v vC) <= 1)%nat.
-Proof. unfold make_cost. cbn. lia. Qed.
+  (cost (extract (extract (make_cost stepsCM int (int_cost stepsCM)) n nC) v vC) <= 1 + Z.to_nat (φ n))%nat.
+Proof. apply cost_array_make_saturated_le. Qed.
 
 Lemma final_bound (N g c : nat) :
   (g <= N + 1)%nat -> (c <= g * ((N + 1) * (N * 400 + 100) + 100) + 10)%nat ->
-  (c <= (N + 1) * (N + 1) * (N + 1) * 500 + 10)%nat.
+  (c <= (N + 1) * (N + 1) * (N + 1) * 450 + 10)%nat.
 Proof. intros. nia. Qed.
 
 Lemma zapis_impl_time x xC : (φ (PrimString.length x) <= 1000)%Z ->
@@ -1487,7 +1487,16 @@ Proof.
   rewrite <- Hs in *.
   match goal with Hc : (?c <= Z.to_nat (gap _ _) * _ + _)%nat |- _ =>
     pose proof (final_bound _ _ c Hg Hc) as Hfin; clear Hc end.
-  lia.
+  assert (Ealloc :
+    (φ (2 * ((PrimString.length x + 1) * (PrimString.length x + 1))) =
+     2 * (φ (PrimString.length x) + 1) * (φ (PrimString.length x) + 1))%Z).
+  { clear -Hn. pose proof (to_Z_bounded (PrimString.length x)).
+    zify; Z.to_euclidean_division_equations; nia. }
+  change (Ccall0 <= 1 + Z.to_nat
+    (φ (2 * ((PrimString.length x + 1) * (PrimString.length x + 1)))))%nat in Hc0.
+  rewrite Ealloc in Hc0.
+  rewrite !Z2Nat.inj_mul in Hc0;
+    pose proof (to_Z_bounded (PrimString.length x)); lia.
 Qed.
 
 Theorem zapis_time : exists c1 c2 : nat,

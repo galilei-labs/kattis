@@ -1453,7 +1453,7 @@ Arguments fst_cost : simpl never.
 Ltac gen_bound T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  let C := fresh "charge" in set (C := @cost T X) in *; clearbody C.
 
 Ltac zl := repeat match goal with |- context [@cost ?T ?X] =>
   change (@cost T X) with 0%nat end.
@@ -1529,7 +1529,10 @@ Ltac prim_simpl :=
     | extract (extract (extract (set_cost _ _ _) _ _) _ _) _ _ => change (@cost T X) with 1%nat
     | make_cost _ _ _ => change (@cost T X) with 0%nat
     | extract (make_cost _ _ _) _ _ => change (@cost T X) with 0%nat
-    | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost T X) with 1%nat
+    | extract (extract (make_cost _ ?W ?WX) ?n ?nC) ?d ?dC =>
+        let HM := fresh "Hmake" in
+        pose proof (cost_array_make_saturated_le W WX n nC d dC) as HM;
+        let C := fresh "charge" in set (C := @cost T X) in *; clearbody C
     end end.
 
 Ltac gen_basic :=
@@ -1607,15 +1610,16 @@ Qed.
 Lemma simp_time nb nbC dg dgC rm rmC v vC :
   (cost (extract (extract (extract (simp_cost stepsCM nb nbC) dg dgC) rm rmC) v vC) <= 100 * 100)%nat.
 Proof.
-  cbv [simp_cost]. cost_simpl. zl.
+  unfold simp_cost. cost_bookkeeping. zl.
   match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (forall4_cost stepsCM ?f ?fC) ?d ?dC =>
-      gen_bound T X (forall4_time f fC d dC 2000 ltac:(intros j jC; cost_simpl; zl;
+      gen_bound T X (forall4_time f fC d dC 2000 ltac:(intros j jC; abstract (cost_bookkeeping; zl;
         match goal with |- context [@cost ?T ?X] =>
           lazymatch X with extract (forall4_cost stepsCM ?f ?fC) ?d ?dC =>
-            gen_bound T X (forall4_time f fC d dC 400 ltac:(intros j2 j2C; cost_simpl; zl; gen_basic; gen_adjb; gen_small; lia)) end end;
-        lia)) end end.
-  lia.
+            gen_bound T X (forall4_time f fC d dC 400 ltac:(intros j2 j2C;
+              abstract (cost_simpl; zl; gen_basic; gen_adjb; gen_small; lia))) end end;
+        lia))) end end.
+  cost_simpl. zl. lia.
 Qed.
 
 Elpi Command cost_fix_def.
@@ -1666,12 +1670,14 @@ Ltac gen_call F B tac :=
     let h := head_of X in constr_eq h F;
     let Hc := fresh "Hc" in
     assert (Hc : (@cost T X <= B)%nat) by tac;
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end.
 
 Ltac bdestruct b :=
   let HB := fresh "HB" in
   pose proof (bdec_time b (bool_w b)) as HB;
-  cost_destruct (bdec b); cost_simpl.
+  unfold bool_w in HB;
+  let E := fresh "e" in cost_destruct_witness (bdec b) as [E | E];
+  cost_bookkeeping.
 
 Lemma gap_pos m lo : (lo <? m) = true -> (0 < Z.to_nat (gap m lo))%nat.
 Proof. intros H. rewrite ltb_spec in H. unfold gap. lia. Qed.
@@ -1711,7 +1717,8 @@ Qed.
 Ltac hide_bdec := match goal with |- context [@cost ?T (expr_app (pure (bdec_cost stepsCM)) ?b ?mb)] =>
   let Hb := fresh "Hbd" in
   pose proof (bdec_expr_time b mb : (@cost T (expr_app (pure (bdec_cost stepsCM)) b mb) <= _)%nat) as Hb;
-  revert Hb; generalize (@cost T (expr_app (pure (bdec_cost stepsCM)) b mb)); intros ? Hb;
+  let C := fresh "charge" in
+  set (C := @cost T (expr_app (pure (bdec_cost stepsCM)) b mb)) in *; clearbody C;
   cbn in Hb end.
 
 Ltac pair_rec F := repeat match goal with |- context [?t] =>
@@ -1720,8 +1727,10 @@ Ltac pair_rec F := repeat match goal with |- context [?t] =>
     let r := fresh "r" in let Er := fresh "Er" in
     remember t as r eqn:Er; destruct r as [? ?] end end.
 
-Ltac loop_unfold F t := cost_unfold_fix; cbn beta iota zeta; rewrite ?cost_cast, ?cost_expr_step, ?cost_expr_seq;
-  hide_bdec; cost_destruct t; cbn beta iota zeta delta [Acc_inv]; pair_rec F; cost_simpl.
+Ltac loop_unfold F t :=
+  PhasedNormalization.unfold_fix; cost_simpl;
+  lazymatch t with bdec ?b => bdestruct b end;
+  cbn beta iota zeta delta [Acc_inv]; pair_rec F; cost_bookkeeping.
 
 Ltac rec_bound Er solver :=
   match type of Er with (?c, ?a) = ?t =>
@@ -1876,8 +1885,12 @@ Proof.
       match goal with |- context [@cost ?T ?Y] =>
         lazymatch Y with extract (extract (extract (extract (extract (node_cost stepsCM ?a1 ?a2) ?a3 ?a4) ?a5 ?a6) ?rc ?rcC) ?a7 ?a8) ?a9 ?a10 =>
           gen_bound T Y (node_time a1 a2 a3 a4 a5 a6 rc rcC a7 a8 a9 a10 (X - M + 10)%nat
-            ltac:(intros r rC; cbn beta; repeat (cost_rewrite; cost_reduce);
-                  pose proof (IH n nC nb nbC dg dgC (k - 1) (int_val stepsCM (k - 1)) r rC (g (φ (k - 1)) (dec_k k e)) erased_I (k_dec k m e Hk) HM);
+            ltac:(intros r rC; cbn beta; cost_bookkeeping;
+                  pose proof (IH n nC nb nbC dg dgC (k - 1) (int_val stepsCM (k - 1)) r rC (g (φ (k - 1)) (dec_k k e)) erased_I (k_dec k m e Hk) HM) as Hr;
+                  cost_align Hr;
+                  match type of Hr with context [@cost ?U ?Z] =>
+                    let C := fresh "charge" in set (C := @cost U Z) in *; clearbody C
+                  end;
                   lia)) end end.
       subst RHS. lia.
 Qed.
@@ -1954,14 +1967,14 @@ Proof.
     | extract (extract (extract (extract (extract (search_cost stepsCM ?a1 ?a2) ?a3 ?a4) ?a5 ?a6) ?a7 ?a8) ?a9 ?a10) ?a11 ?a12 =>
         let Hc := fresh "Hs" in
         pose proof (search_time M a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 ltac:(rewrite gap0; lia) : (@cost T X + M <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+         let C := fresh "charge" in set (C := @cost T X) in *; clearbody C
     end end.
   rewrite !gap0 in *.
   match goal with |- context [@cost ?T ?X] =>
     lazymatch X with extract (extract (fst_cost stepsCM _ _) _ _) ?p ?pC =>
       let Hc := fresh "Hf" in
       assert (Hc : (@cost T X <= 2)%nat) by (destruct pC; cbv [fst_cost]; cbn; lia);
-      revert Hc; generalize (@cost T X); intros ? Hc end end.
+      let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
   subst RHS. lia.
 Qed.
 

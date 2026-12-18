@@ -734,11 +734,14 @@ Definition antiarithmetic_correct : forall (p : list N) (x : array uint),
 
 From Stdlib Require Import ssreflect.
 
+Local Arguments bdec_cost : simpl never.
+Local Arguments negb_cost : simpl never.
+
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
-Proof. destruct w; cbn; lia. Qed.
+Proof. destruct w; unfold bdec_cost; cost_simpl; lia. Qed.
 
 Lemma negb_time b (w : bool_cost stepsCM b) : (cost (negb_cost stepsCM b w) <= 2)%nat.
-Proof. destruct w; cbn; lia. Qed.
+Proof. destruct w; unfold negb_cost; cost_simpl; lia. Qed.
 
 Ltac negb_bound := match goal with |- context [cost (negb_cost stepsCM ?b ?w)] => pose proof (negb_time b w) end.
 
@@ -767,7 +770,9 @@ Proof.
   { induction k as [|k IH]; intros aS' aSC' aR' aRC' rem' remC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (rem' <=? 63) (bool_w (rem' <=? 63))) as HB;
-      cost_destruct (bdec (rem' <=? 63)); cost_simpl; try (negb_bound; lia).
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (rem' <=? 63)) as [e ew | e ew] eqn:Edec;
+      cost_simpl; try (negb_bound; lia).
     - exfalso. pose proof (rem_big rem' e). lia.
     - pose proof (rem_big rem' e) as [Hb1 Hb2].
       assert (Hk' : (Nat.div (Z.to_nat (to_Z (rem' - 63))) 63 <= k)%nat) by lia.
@@ -779,51 +784,14 @@ Proof.
     exact (HG _ aS aSC aR aRC rem remC H HC (le_n _) : (@cost T (G S SC R RC rS rSC lS lSC rR rRC lR lRC aS aSC aR aRC rem remC H HC) <= _)%nat) end.
 Qed.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
-
 Lemma setbit_time t tC v vC : (cost (extract (setbit_cost stepsCM t tC) v vC) <= 30)%nat.
-Proof. unfold setbit_cost. cost_simpl. set_simpl. lia. Qed.
+Proof. unfold setbit_cost. cost_simpl. simplify_array_set_costs. lia. Qed.
 
-Ltac gen_inner := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (inner_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC) ?i ?iC) ?j ?jC =>
-    let Hc := fresh "Hinner" in
-    have Hc := (inner_time a aC b bC c cC d dC e eC f fC g gC h hC i iC j jC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
 Ltac gen_setbit := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (setbit_cost stepsCM ?a ?aC) ?b ?bC =>
     let Hc := fresh "Hset" in
     have Hc := (setbit_time a aC b bC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
-
-Ltac zpart f := repeat match goal with
-  | |- context [cost (f stepsCM ?a ?b)] => change (cost (f stepsCM a b)) with 0%nat
-  | |- context [cost (extract (f stepsCM ?a ?b) ?c ?d)] =>
-      change (cost (extract (f stepsCM a b) c d)) with 0%nat
-  | |- context [cost (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1)] =>
-      change (cost (extract (extract (f stepsCM a b) c d) c1 d1)) with 0%nat
-  | |- context [cost (extract (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1) ?c2 ?d2)] =>
-      change (cost (extract (extract (extract (f stepsCM a b) c d) c1 d1) c2 d2)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1) ?c2 ?d2) ?c3 ?d3)] =>
-      change (cost (extract (extract (extract (extract (f stepsCM a b) c d) c1 d1) c2 d2) c3 d3)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1) ?c2 ?d2) ?c3 ?d3) ?c4 ?d4)] =>
-      change (cost (extract (extract (extract (extract (extract (f stepsCM a b) c d) c1 d1) c2 d2) c3 d3) c4 d4)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1) ?c2 ?d2) ?c3 ?d3) ?c4 ?d4) ?c5 ?d5)] =>
-      change (cost (extract (extract (extract (extract (extract (extract (f stepsCM a b) c d) c1 d1) c2 d2) c3 d3) c4 d4) c5 d5)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1) ?c2 ?d2) ?c3 ?d3) ?c4 ?d4) ?c5 ?d5) ?c6 ?d6)] =>
-      change (cost (extract (extract (extract (extract (extract (extract (extract (f stepsCM a b) c d) c1 d1) c2 d2) c3 d3) c4 d4) c5 d5) c6 d6)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (extract (extract (extract (f stepsCM ?a ?b) ?c ?d) ?c1 ?d1) ?c2 ?d2) ?c3 ?d3) ?c4 ?d4) ?c5 ?d5) ?c6 ?d6) ?c7 ?d7)] =>
-      change (cost (extract (extract (extract (extract (extract (extract (extract (extract (f stepsCM a b) c d) c1 d1) c2 d2) c3 d3) c4 d4) c5 d5) c6 d6) c7 d7)) with 0%nat
-  end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma L_le (n m : int) : (φ m < φ n)%Z ->
   (φ (if (m <? n - 1 - m)%uint63 then m else (n - 1 - m)%uint63) < φ n)%Z.
@@ -851,21 +819,23 @@ Proof.
   { induction m as [|m IH]; intros S' SC' R' RC' pos' posC' [g] HC' Hm;
       cost_simpl;
       pose proof (bdec_time (pos' <? n) (bool_w (pos' <? n))) as HB;
-      cost_destruct (bdec (pos' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (pos' <? n)) as [e ew | e ew] eqn:Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
       assert (Hm' : (Z.to_nat (gap n (pos' + 1)) <= m)%nat).
       { unfold gap in *. assert (φ (pos' + 1) = φ pos' + 1)%Z by (zify; Z.to_euclidean_division_equations; lia). lia. }
-      zpart inner_cost. gen_inner.
+      zero_partial_calls inner_cost. cost_bound inner_cost using inner_time as Hinner.
       match type of Hinner with (?c <= 100 * Nat.div (Z.to_nat (to_Z ?L)) 63 + 100)%nat =>
         assert (HD : (Nat.div (Z.to_nat (to_Z L)) 63 <= D)%nat)
           by (rewrite ED; apply div_mono_to_nat; apply L_le; exact (Hx pos' Hlt));
         assert (Hin : (c <= 100 * D + 100)%nat) by lia end.
       clear Hinner HD.
-      (match goal with |- context [inner ?a ?b ?c ?d ?e ?f ?g ?h ?i ?j] => cost_destruct (inner a b c d e f g h i j) end).
-      all: cost_simpl; zpart setbit_cost; gen_setbit; zpart scan_cost.
-      all: match goal with |- context [bool_w ?b] => destruct b end; cbn [cost].
+      (match goal with |- context [inner ?a ?b ?c ?d ?e ?f ?g ?h ?i ?j] =>
+        cost_destruct_witness (inner a b c d e f g h i j) as [|] eqn:Einner end).
+      all: cost_simpl; zero_partial_calls setbit_cost; gen_setbit; zero_partial_calls scan_cost.
+      all: try (match goal with |- context [bool_value stepsCM ?b] => cost_destruct b end); cost_simpl.
       all: try lia.
       + match goal with |- context [@cost ?T (?G' x xC n nC ?S1 ?SC1 ?R1 ?RC1 (pos' + 1)%uint63 ?w ?a ?e)] =>
           have HI := (IH S1 SC1 R1 RC1 (pos' + 1)%uint63 w a e Hm' : (@cost T (G' x xC n nC S1 SC1 R1 RC1 (pos' + 1)%uint63 w a e) <= _)%nat) end;
@@ -873,7 +843,7 @@ Proof.
       + match goal with |- context [@cost ?T (?G' x xC n nC ?S1 ?SC1 ?R1 ?RC1 (pos' + 1)%uint63 ?w ?a ?e)] =>
           have HI := (IH S1 SC1 R1 RC1 (pos' + 1)%uint63 w a e Hm' : (@cost T (G' x xC n nC S1 SC1 R1 RC1 (pos' + 1)%uint63 w a e) <= _)%nat) end;
         nia.
-    - lia. }
+    }
   match goal with |- context [@cost ?T (?G x xC n nC S SC R RC pos posC H HC)] =>
     exact (HG _ S SC R RC pos posC H HC (le_n _) : (@cost T (G x xC n nC S SC R RC pos posC H HC) <= _)%nat) end.
 Qed.
@@ -883,26 +853,46 @@ Ltac gen_scan Hx := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (scan_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
     let Hc := fresh "Hscan" in
     have Hc := (scan_time a aC b bC c cC d dC e eC f fC Hx : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
+
+Lemma bitset_words_size n :
+  (Z.to_nat (φ (n / 63 + 1)%uint63) <= Nat.div (Z.to_nat (φ n)) 63 + 1)%nat.
+Proof.
+  pose proof (to_Z_bounded n).
+  rewrite Uint63.add_spec Uint63.div_spec.
+  change (φ 63) with 63%Z. change (φ 1) with 1%Z.
+  assert (HD : (0 <= φ n / 63)%Z) by (apply Z.div_pos; lia).
+  pose proof (Z.mod_le (φ n / 63 + 1) wB ltac:(lia) ltac:(unfold wB; lia)) as HM.
+  apply Z2Nat.inj_le in HM; try (apply Z.mod_pos_bound; unfold wB; lia); try lia.
+  rewrite Z2Nat.inj_add in HM; try lia.
+  rewrite Z2Nat.inj_div in HM; try lia. exact HM.
+Qed.
 
 Lemma impl_time x xC :
   (forall i : int, (φ i < φ (PArray.length x))%Z -> (φ x.[i] < φ (PArray.length x))%Z) ->
   (cost (antiarithmetic_impl_cost stepsCM x xC)
-     <= (100 * Nat.div (Z.to_nat (φ (PArray.length x))) 63 + 300) * Z.to_nat (φ (PArray.length x)) + 50)%nat.
+     <= (100 * Nat.div (Z.to_nat (φ (PArray.length x))) 63 + 300) * Z.to_nat (φ (PArray.length x))
+        + (2 * Nat.div (Z.to_nat (φ (PArray.length x))) 63 + 60))%nat.
 Proof.
   intros Hx.
-  remember ((100 * Nat.div (Z.to_nat (φ (PArray.length x))) 63 + 300) * Z.to_nat (φ (PArray.length x)) + 50)%nat as RHS eqn:ERHS.
+  remember ((100 * Nat.div (Z.to_nat (φ (PArray.length x))) 63 + 300) * Z.to_nat (φ (PArray.length x))
+    + (2 * Nat.div (Z.to_nat (φ (PArray.length x))) 63 + 60))%nat as RHS eqn:ERHS.
   unfold antiarithmetic_impl_cost. cost_simpl.
-  zpart make_cost.
   repeat match goal with
-  | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
+  | |- context [@cost ?T (extract (extract (array_make_witness stepsCM ?A ?W) ?n ?wn) ?d ?wd)] =>
+      let HA := fresh "Halloc" in
+      pose proof (cost_array_make_saturated_le A W n wn d wd) as HA;
+      let C := fresh "allocation" in
+      set (C := @cost T (extract (extract (array_make_witness stepsCM A W) n wn) d wd)) in *;
+      clearbody C
   end.
-  zpart scan_cost. gen_scan Hx.
+  rewrite ?cost_array_make_partial ?cost_array_make_type.
+  zero_partial_calls scan_cost. gen_scan Hx.
   unfold gap in Hscan. change (φ 0) with 0%Z in Hscan. rewrite Z.sub_0_r in Hscan.
   subst RHS.
   match type of Hscan with (_ <= (100 * Nat.div (Z.to_nat (to_Z ?m)) 63 + 300) * Z.to_nat (to_Z ?m) + 10)%nat =>
     assert (E : m = PArray.length x) by reflexivity; rewrite E in Hscan end.
+  pose proof (bitset_words_size (PArray.length x)) as Hwords.
   lia.
 Qed.
 

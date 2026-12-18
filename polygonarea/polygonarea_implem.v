@@ -350,18 +350,25 @@ Proof.
   { induction k as [|k IH]; intros i' iC' acc' accC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? m) (bool_w (i' <? m))) as HB;
-      cost_destruct (bdec (i' <? m)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? m)) as [e ew | e ew]; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
       assert (Hk' : (Z.to_nat (gap m (i' + 1)) <= k)%nat).
       { unfold gap in *. assert (φ (i' + 1) = φ i' + 1)%Z by sia. lia. }
-      generalize (array_elems xC (i' + 1)) (array_elems xC i').
+      generalize (array_element xC (i' + 1)) (array_element xC i').
       generalize x.[i' + 1] x.[i']. intros [px py] [qx qy] wp wq.
       cost_simpl.
       match goal with |- context [@cost ?T (?G' x xC m mC (i' + 1)%uint63 ?w ?c ?wc ?h ?e)] =>
         have HI := (IH (i' + 1)%uint63 w c wc h e : _ -> (@cost T (G' x xC m mC (i' + 1)%uint63 w c wc h e) <= _)%nat) end.
-      specialize (HI Hk'). lia.
+      specialize (HI Hk').
+      cost_align HI.
+      match type of HI with (?charge <= _)%nat =>
+        set (Crec := charge) in *; clearbody Crec end.
+      destruct (pair_witness_components wp) as [wx [wy Ewp]].
+      destruct (pair_witness_components wq) as [vx [vy Ewq]].
+      rewrite Ewp Ewq. cost_simpl. lia.
     - lia. }
   match goal with |- context [@cost ?T (?G x xC m mC i iC acc accC H HC)] =>
     exact (HG _ i iC acc accC H HC (le_n _) : (@cost T (G x xC m mC i iC acc accC H HC) <= _)%nat) end.
@@ -377,7 +384,9 @@ Proof.
   match goal with |- context [@cost ?T (?G x ?xw ?m ?mw 0%uint63 ?w1 0%uint63 ?w2 ?h ?e)] =>
     have HS := (area_loop_time x xw m mw 0 w1 0 w2 h e
                 : (@cost T (G x xw m mw 0%uint63 w1 0%uint63 w2 h e) <= _)%nat);
-    revert HS; generalize (@cost T (G x xw m mw 0%uint63 w1 0%uint63 w2 h e)); intros C HS end.
+    cost_align HS;
+    match type of HS with (?charge <= _)%nat =>
+      set (C := charge) in *; clearbody C end end.
   change (Z.to_nat (gap (PArray.length x - 1) 0)) with (loop_meas x) in HS.
   set (p := x.[PArray.length x - 1]) in *.
   set (q := x.[0]) in *.

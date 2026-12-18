@@ -904,20 +904,10 @@ Definition ada_correct : forall (v : list Z) (x : array sint),
 From Stdlib Require Import ssreflect.
 Open Scope uint63_scope.
 
+Local Arguments bdec_cost : simpl never.
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
-Proof. destruct w; cbn; lia. Qed.
+Proof. destruct w; unfold bdec_cost; cost_simpl; lia. Qed.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
 Ltac z0 f := repeat match goal with |- context [cost (f ?a ?b ?c)] => change (cost (f a b c)) with 0%nat end.
 Ltac z1 f := repeat match goal with |- context [cost (extract (f ?a ?b ?c) ?d ?e)] =>
   change (cost (extract (f a b c) d e)) with 0%nat end.
@@ -930,8 +920,9 @@ Ltac z4 f := repeat match goal with |- context [cost (extract (extract (extract 
 Ltac z5 f := repeat match goal with |- context [cost (extract (extract (extract (extract (extract (f ?a ?b ?c) ?d ?e) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3) ?d4 ?e4)] =>
   change (cost (extract (extract (extract (extract (extract (f a b c) d e) d1 e1) d2 e2) d3 e3) d4 e4)) with 0%nat end.
 
+Local Arguments negb_cost : simpl never.
 Lemma negb_time b (w : bool_cost stepsCM b) : (cost (negb_cost stepsCM b w) <= 2)%nat.
-Proof. destruct w; cbn; lia. Qed.
+Proof. destruct w; unfold negb_cost; cost_simpl; lia. Qed.
 
 Lemma gap_step m j : (j <? m) = true -> (S (Z.to_nat (gap m (j + 1))) <= Z.to_nat (gap m j))%nat.
 Proof.
@@ -950,13 +941,15 @@ Proof.
   { induction k as [|k IH]; intros j' jC' t' tC' nz' nzC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? m) (bool_w (j' <? m))) as HB;
-      cost_destruct (bdec (j' <? m)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? m)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (gap_step m j' e). lia.
     - lia.
     - pose proof (gap_step m j' e) as Hs.
       assert (Hk' : (Z.to_nat (gap m (j' + 1)) <= k)%nat) by lia.
-      set_simpl.
+      simplify_array_set_costs.
       pose proof (negb_time _ (bool_w (t'.[j' + 1] - t'.[j'] =? 0))) as HN.
+      unfold bool_w in HN.
       destruct nzC'; cost_simpl;
       (match goal with |- context [@cost ?T (?G' m mC (j' + 1)%uint63 ?w ?tt ?tC ?b ?bC ?a ?e)] =>
         have HI := (IH (j' + 1)%uint63 w tt tC b bC a e Hk' : (@cost T (G' m mC (j' + 1)%uint63 w tt tC b bC a e) <= _)%nat) end);
@@ -976,7 +969,8 @@ Proof.
   { induction m as [|m IH]; intros k' kC' acc' accC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (k' <? e) (bool_w (k' <? e))) as HB;
-      cost_destruct (bdec (k' <? e)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (k' <? e)) as [e0 ew | e0 ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (gap_step e k' e0). lia.
     - lia.
     - pose proof (gap_step e k' e0) as Hs.
@@ -994,7 +988,7 @@ Ltac gen_row := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (row_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC =>
     let Hc := fresh "Hrow" in
     have Hc := (row_loop_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma gap_sub n k : (k <? n) = true -> (Z.to_nat (gap (n - k) 0) <= Z.to_nat (φ n))%nat.
 Proof.
@@ -1014,7 +1008,8 @@ Proof.
   { induction m as [|m IH]; intros k' kC' t' tC' d' dC' [g] HC' Hm;
       cost_simpl;
       pose proof (bdec_time (k' <? n) (bool_w (k' <? n))) as HB;
-      cost_destruct (bdec (k' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (k' <? n)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (gap_step n k' e). lia.
     - lia.
     - pose proof (gap_step n k' e) as Hs.
@@ -1022,9 +1017,11 @@ Proof.
       pose proof (gap_sub n k' e) as Hsub. rewrite <- EGN in Hsub.
       z0 row_loop_cost; z1 row_loop_cost; z2 row_loop_cost; z3 row_loop_cost.
       gen_row.
-      cost_destruct (row_loop (n - k') 0 t' false (Zwf_well_founded 0 (gap (n - k') 0))).
+       unfold fst_cost, snd_cost.
+       cost_destruct_witness (row_loop (n - k') 0 t' false (Zwf_well_founded 0 (gap (n - k') 0)))
+         as [rt rtC nz nzC] eqn: Erow.
       cost_simpl.
-      destruct w1; cost_simpl;
+       destruct nzC; cost_simpl;
       (match goal with |- context [@cost ?T (?G' n nC (k' + 1)%uint63 ?w ?tt ?tC ?b ?bC ?a ?e)] =>
         have HI := (IH (k' + 1)%uint63 w tt tC b bC a e Hm' : (@cost T (G' n nC (k' + 1)%uint63 w tt tC b bC a e) <= _)%nat) end);
       nia.
@@ -1046,24 +1043,30 @@ Proof.
   - exact Hd.
 Qed.
 
-Lemma acopy_time t w : (cost (acopy_cost stepsCM t w) <= 5)%nat.
-Proof. unfold acopy_cost. cost_simpl. unfold copy_cost. cbn. lia. Qed.
+Lemma acopy_time t w : (cost (acopy_cost stepsCM t w) <= size t + 5)%nat.
+Proof.
+  unfold acopy_cost. cost_simpl.
+  rewrite cost_array_copy_saturated array_linear_price_nat cost_array_copy_type.
+  (* Share the same instantiated length term on both sides for arithmetic. *)
+  let n := constr:(Z.to_nat (φ (length t))) in change (3 + n <= n + 5)%nat.
+  lia.
+Qed.
 
 Ltac gen_rows := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (rows_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC =>
     let Hc := fresh "Hrows" in
     have Hc := (rows_loop_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 Ltac gen_sum := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (sum_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
     let Hc := fresh "Hsum" in
     have Hc := (sum_loop_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 Ltac gen_copy := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with acopy_cost stepsCM ?a ?aC =>
     let Hc := fresh "Hcopy" in
     have Hc := (acopy_time a aC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 
 Theorem ada_time : exists c1 c2 : nat,
   forall (values : list Z)
@@ -1077,6 +1080,9 @@ Proof.
   unfold cost1, ada_cost, ada_impl_cost. cost_simpl.
   z0 rows_loop_cost; z1 rows_loop_cost; z2 rows_loop_cost; z3 rows_loop_cost.
   gen_rows. gen_copy.
+  match type of Hcopy with (?C <= _)%nat =>
+    assert (HcopyN : (C <= N + 5)%nat) by (rewrite EN; exact Hcopy) end.
+  clear Hcopy. rename HcopyN into Hcopy.
   match type of Hrows with context [gap ?L 1] =>
     assert (HN : Z.to_nat (φ L) = N) by (rewrite EN; reflexivity);
     pose proof (to_Z_bounded L) as HL0;
@@ -1087,9 +1093,11 @@ Proof.
     rewrite HN in Hrows;
     match goal with |- context [rows_loop ?a ?b ?c ?d ?e] =>
       pose proof (rows_loop_d a _ b c d e (le_n _) ltac:(change (φ 0) with 0%Z; lia)) as Hd;
-      revert Hd; cost_destruct (rows_loop a b c d e) end;
+      revert Hd;
+      cost_destruct_witness (rows_loop a b c d e) as [rt rtC degree degreeC] eqn: Erows end;
     intros Hd; cbn [snd] in Hd
   end.
+  unfold fst_cost, snd_cost.
   cost_simpl.
   z0 sum_loop_cost; z1 sum_loop_cost; z2 sum_loop_cost; z3 sum_loop_cost; z4 sum_loop_cost.
   gen_sum.
@@ -1101,7 +1109,7 @@ Proof.
       apply Z.mod_small; rewrite wB_val; lia
     | rewrite E1; lia ]
   | ] end.
-  clear -Hrows Hcopy Hsum Hg1 Hg2 ER.
+  clear -Hrows Hcopy Hsum Hg1 Hg2 ER EN.
   subst RHS. nia.
 Qed.
 

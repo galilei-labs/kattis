@@ -1012,7 +1012,8 @@ Ltac zero_partials :=
 Ltac gen_bound T X L :=
   let H := fresh "Hk" in
   pose proof (L : (@cost T X <= _)%nat) as H;
-  revert H; generalize (@cost T X); intros ? H.
+  let C := fresh "charge" in
+  set (C := @cost T X) in *; clearbody C.
 Ltac call_lemmas T X := fail.
 Ltac call_bounds :=
   zero_partials;

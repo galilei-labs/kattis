@@ -1724,8 +1724,8 @@ Proof.
     destruct (good_remove a (remove b s) M A1 ltac:(lia) HM) as [A2 S2]. apply depth_Dm; [exact A2 | lia]. }
   set (D := Dm M) in *. clearbody D.
   unfold step_cost, bottom_of_cost, top_of_cost. rhs. cost_simpl.
-  set (pC := array_elems rectsC v) in *.
-  set (qC := array_elems rectsC (v - n)) in *.
+  set (pC := array_element rectsC v) in *.
+  set (qC := array_element rectsC (v - n)) in *.
   set (p := rects.[v]) in *; set (q := rects.[v - n]) in *.
   clearbody pC qC p q.
   destruct pC as [pl plC pb pbC p3 p3C p4 p4C],
@@ -1841,7 +1841,7 @@ Proof.
     assert (Ei : φ (i + 1) = (φ i + 1)%Z) by (rewrite add_spec; change (φ 1) with 1%Z; rewrite Z.mod_small; [lia|]; rewrite wB_val; lia).
      set (M := (2 * Z.to_nat (φ n))%nat) in *.
      unfold left_of_cost, right_of_cost.
-     set (pC := array_elems rectsC i) in *; set (p := rects.[i]) in *.
+     set (pC := array_element rectsC i) in *; set (p := rects.[i]) in *.
      clearbody pC p.
      destruct pC as [pl plC pb pbC pr prC p4 p4C]. cost_simpl.
      destruct (good_insert pl i t M A ltac:(lia) ltac:(lia)) as [A1 S1].
@@ -1877,12 +1877,15 @@ Proof.
   destruct (build_good rects n N 0 Leaf (Zwf_well_founded 0 (gap n 0)) ltac:(unfold gap, N; change (φ 0) with 0%Z; lia) I
      ltac:(simpl; lia) ltac:(change (φ 0) with 0%Z; lia) ltac:(lia)) as [Aev Sev].
   fold ev in Aev, Sev.
-  match goal with |- context [extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) rects rectsC) ev ?W] =>
-    pose proof (swF_time n (int_val stepsCM n) rects rectsC (4 * N) ev W Leaf (Leaf_cost stepsCM) I ltac:(simpl; lia) ltac:(lia)) as HS;
-    rewrite <- sweep_cost_eq in HS; cost_align HS; revert HS;
-    generalize (cost (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) rects rectsC) ev W)),
-      (cost (extract (extract (extract (sweep_cost stepsCM n (int_val stepsCM n)) rects rectsC) ev W) Leaf (Leaf_cost stepsCM)));
-    intros c1 c2 HS end.
+  match goal with |- context [extract (extract (sweep_cost stepsCM n ?nC) rects rectsC) ev ?W] =>
+    pose proof (swF_time n nC rects rectsC (4 * N) ev W Leaf (Leaf_cost stepsCM) I ltac:(simpl; lia) ltac:(lia)) as HS;
+    rewrite <- sweep_cost_eq in HS; cost_align HS;
+    let C := fresh "Csweep" in
+    set (C := cost (extract (extract (extract (sweep_cost stepsCM n nC) rects rectsC) ev W) Leaf (Leaf_cost stepsCM))) in *;
+    clearbody C;
+    let Cpartial := fresh "Csweep_partial" in
+    set (Cpartial := cost (extract (extract (sweep_cost stepsCM n nC) rects rectsC) ev W)) in *;
+    clearbody Cpartial end.
   cost_destruct_witness (sweep n rects ev Leaf) as [t tC|] eqn:E; cost_simpl.
   all: assert (L4 : (Dm (4 * N) <= 3 * Nat.log2 N + 11)%nat) by (
          unfold Dm; pose proof (Nat.log2_le_mono (S (4 * N)) (N * 2 ^ 3) ltac:(simpl; lia));

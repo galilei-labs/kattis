@@ -1292,15 +1292,26 @@ Ltac gen_call L :=
   match goal with |- context [@cost ?T ?X] =>
     let Hc := fresh "Hcall" in
     eassert (Hc : (@cost T X <= _)%nat) by (eapply L);
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end.
 Ltac gen_call_with L tac :=
   match goal with |- context [@cost ?T ?X] =>
     let Hc := fresh "Hcall" in
     eassert (Hc : (@cost T X <= _)%nat) by (eapply L; tac);
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end.
 Ltac prim_simpl := repeat match goal with |- context [@cost ?T ?X] =>
    let h := chead X in (constr_eq h make_cost + constr_eq h set_cost);
-   first [change (@cost T X) with 0%nat | change (@cost T X) with 1%nat] end.
+   first [change (@cost T X) with 0%nat |
+     constr_eq h set_cost; change (@cost T X) with 1%nat] end.
+
+Ltac bound_makes :=
+  repeat match goal with |- context [@cost ?T ?X] =>
+    lazymatch X with
+    | extract (extract (make_cost ?cm ?A ?W) ?n ?wn) ?d ?wd =>
+      let HM := fresh "Hmake" in
+      pose proof (cost_array_make_saturated_le A W n wn d wd) as HM;
+      let C := fresh "allocation" in set (C := @cost T X) in *; clearbody C
+    end
+  end.
 
 Lemma mulmod_time a aC b bC :
   (cost (extract (mulmod_cost stepsCM a aC) b bC) <= 40)%nat.
@@ -1349,16 +1360,16 @@ Ltac loop_body :=
 
 Lemma pre_loop_time r rC s sC n nC i iC t tC acc accC H HC :
   (cost (extract (extract (extract (extract (extract (extract (pre_loop_cost stepsCM r rC) s sC) n nC) i iC) t tC) acc accC) H HC)
-    <= Z.to_nat (gap n i) * 100 + 10)%nat.
+    <= Z.to_nat (gap n i) * 95 + 10)%nat.
 Proof.
   unfold pre_loop_cost. cbn.
   match goal with |- (@cost ?T (?G r rC s sC n nC i iC t tC acc accC H HC) <= _)%nat =>
     assert (HG : forall k i iC t tC acc accC H HC, (Z.to_nat (gap n i) <= k)%nat ->
-       (cost (G r rC s sC n nC i iC t tC acc accC H HC) <= k * 100 + 10)%nat) end.
+       (cost (G r rC s sC n nC i iC t tC acc accC H HC) <= k * 95 + 10)%nat) end.
   { clear i iC t tC acc accC H HC.
     induction k as [|k IH]; intros i iC t tC acc accC H HC Hk; destruct H as [g];
     cost_simpl;
-    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; cost_destruct (bdec b) end; cost_simpl;
+    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; unfold bool_w in HB; cost_destruct_witness (bdec b) as [e | e] end; cost_bookkeeping;
     [ exfalso; pose proof (gap_succ _ _ e); lia
     | lia
     | pose proof (gap_succ _ _ e); loop_body; use_IH IH; lia
@@ -1369,16 +1380,16 @@ Qed.
 
 Lemma pow_loop_time r rC n nC i iC t tC acc accC H HC :
   (cost (extract (extract (extract (extract (extract (pow_loop_cost stepsCM r rC) n nC) i iC) t tC) acc accC) H HC)
-    <= Z.to_nat (gap n i) * 100 + 10)%nat.
+    <= Z.to_nat (gap n i) * 95 + 10)%nat.
 Proof.
   unfold pow_loop_cost. cbn.
   match goal with |- (@cost ?T (?G r rC n nC i iC t tC acc accC H HC) <= _)%nat =>
     assert (HG : forall k i iC t tC acc accC H HC, (Z.to_nat (gap n i) <= k)%nat ->
-       (cost (G r rC n nC i iC t tC acc accC H HC) <= k * 100 + 10)%nat) end.
+       (cost (G r rC n nC i iC t tC acc accC H HC) <= k * 95 + 10)%nat) end.
   { clear i iC t tC acc accC H HC.
     induction k as [|k IH]; intros i iC t tC acc accC H HC Hk; destruct H as [g];
     cost_simpl;
-    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; cost_destruct (bdec b) end; cost_simpl;
+    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; unfold bool_w in HB; cost_destruct_witness (bdec b) as [e | e] end; cost_bookkeeping;
     [ exfalso; pose proof (gap_succ _ _ e); lia
     | lia
     | pose proof (gap_succ _ _ e); loop_body; use_IH IH; lia
@@ -1389,21 +1400,21 @@ Qed.
 
 Lemma q_loop_time pre preC pw pwC qs qsC q qC j jC out outC H HC :
   (cost (extract (extract (extract (extract (extract (extract (q_loop_cost stepsCM pre preC) pw pwC) qs qsC) q qC) j jC) out outC) H HC)
-    <= Z.to_nat (gap q j) * 200 + 10)%nat.
+    <= Z.to_nat (gap q j) * 195 + 10)%nat.
 Proof.
   unfold q_loop_cost. cbn.
   match goal with |- (@cost ?T (?G pre preC pw pwC qs qsC q qC j jC out outC H HC) <= _)%nat =>
     assert (HG : forall k j jC out outC H HC, (Z.to_nat (gap q j) <= k)%nat ->
-       (cost (G pre preC pw pwC qs qsC q qC j jC out outC H HC) <= k * 200 + 10)%nat) end.
+       (cost (G pre preC pw pwC qs qsC q qC j jC out outC H HC) <= k * 195 + 10)%nat) end.
   { clear j jC out outC H HC.
     induction k as [|k IH]; intros j jC out outC H HC Hk; destruct H as [g];
     cost_simpl;
-    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; cost_destruct (bdec b) end; cost_simpl;
+    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; unfold bool_w in HB; cost_destruct_witness (bdec b) as [e | e] end; cost_bookkeeping;
     [ exfalso; pose proof (gap_succ _ _ e); lia
     | lia
     | pose proof (gap_succ _ _ e);
       unfold fst_cost, snd_cost;
-      set (pC := array_elems qsC j) in *;
+      set (pC := array_element qsC j) in *;
       set (p := qs.[j]) in *; clearbody pC p;
       destruct pC; cost_simpl; loop_body; use_IH IH; lia
     | lia ].
@@ -1420,7 +1431,11 @@ Proof.
   remember (Z.to_nat (φ n)) as N eqn:EN.
   unfold prefix_hashes_cost. cost_simpl. prim_simpl.
   zero_partial pre_loop_cost 6%nat. repeat gen_call pre_loop_time.
-  rewrite gap0, <- EN in Hcall. lia.
+  rewrite gap0, <- EN in Hcall. bound_makes.
+  pose proof (uint_succ_size_le n) as Hsize.
+  match type of Hmake with (?C <= _)%nat =>
+    change (C <= 1 + Z.to_nat (φ (n + 1)))%nat in Hmake end.
+  lia.
 Qed.
 
 Lemma powers_time r rC n nC :
@@ -1429,7 +1444,11 @@ Proof.
   remember (Z.to_nat (φ n)) as N eqn:EN.
   unfold powers_cost. cost_simpl. prim_simpl.
   zero_partial pow_loop_cost 5%nat. repeat gen_call pow_loop_time.
-  rewrite gap0, <- EN in Hcall. lia.
+  rewrite gap0, <- EN in Hcall. bound_makes.
+  pose proof (uint_succ_size_le n) as Hsize.
+  match type of Hmake with (?C <= _)%nat =>
+    change (C <= 1 + Z.to_nat (φ (n + 1)))%nat in Hmake end.
+  lia.
 Qed.
 
 #[local] Arguments prefix_hashes : simpl never.
@@ -1444,6 +1463,7 @@ Proof.
   zero_partial prefix_hashes_cost 2%nat. zero_partial powers_cost 1%nat. zero_partial q_loop_cost 6%nat.
   gen_call prefix_hashes_time. gen_call powers_time. gen_call q_loop_time.
   rewrite gap0 in Hcall1. rewrite <- EN in Hcall, Hcall0. rewrite <- EQ in Hcall1.
+  bound_makes.
   lia.
 Qed.
 

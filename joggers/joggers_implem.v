@@ -224,6 +224,7 @@ Qed.
    k - m seen from b_{k-m} otherwise.  [ep] is its tail, [oth] its head,
    [eid] its trail. *)
 Definition trail_array := array (uint * uint * uint).
+Elpi complexity trail_array.
 Definition start_at (xe : trail_array) i : int := fst (fst xe.[i]).
 Definition end_at (xe : trail_array) i : int := snd (fst xe.[i]).
 Definition length_at (xe : trail_array) i : int := snd xe.[i].
@@ -2772,13 +2773,15 @@ Proof. destruct w; cbn; lia. Qed.
 
 Ltac abstract_trail xe xeC i :=
   let w := fresh "trailC" in let row := fresh "trail" in
-  set (w := array_elems xeC i) in *; clearbody w;
+  set (w := array_element xeC i) in *; clearbody w;
   set (row := @PArray.get (uint * uint * uint) xe i) in *;
   change (prod_cost stepsCM (uint * uint)
     (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM))
     uint (int_cost stepsCM) row) in w;
   clearbody row; destruct w as [ab abC d dC]; destruct abC;
-  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+  unfold fst_cost, snd_cost;
+  cbn [extract pure step bind m_case projT1 projT2 fst snd cost] in *;
+  cost_simpl.
 
 Lemma start_at_time xe xeC i iC : (cost (extract (start_at_cost stepsCM xe xeC) i iC) <= 12)%nat.
 Proof. unfold start_at_cost; cost_simpl; abstract_trail xe xeC i; lia. Qed.
@@ -2787,6 +2790,10 @@ Proof. unfold end_at_cost; cost_simpl; abstract_trail xe xeC i; lia. Qed.
 Lemma length_at_time xe xeC i iC : (cost (extract (length_at_cost stepsCM xe xeC) i iC) <= 12)%nat.
 Proof. unfold length_at_cost; cost_simpl; abstract_trail xe xeC i; lia. Qed.
 
+Ltac abstract_bound_charge H charge :=
+  cost_align H;
+  let C := fresh "n" in set (C := charge) in *; clearbody C.
+
 Ltac gen_trail := repeat match goal with |- context [@cost ?T ?X] =>
   let B := lazymatch X with
   | extract (start_at_cost stepsCM ?a ?aC) ?i ?iC => constr:(start_at_time a aC i iC)
@@ -2794,7 +2801,7 @@ Ltac gen_trail := repeat match goal with |- context [@cost ?T ?X] =>
   | extract (length_at_cost stepsCM ?a ?aC) ?i ?iC => constr:(length_at_time a aC i iC)
   end in
   let H := fresh in pose proof (B : (@cost T X <= 12)%nat) as H;
-  revert H; generalize (@cost T X); intros ? H
+  abstract_bound_charge H (@cost T X)
   end.
 
 Lemma ep_time xe xeC m mC k kC :
@@ -2836,43 +2843,38 @@ Ltac zero_partials :=
     lazymatch T with forall _, _ => change (@cost T X) with 0%nat end end.
 Ltac zero_pairs := repeat match goal with |- context [@cost ?T (?z, ?x)] => change (@cost T (z, x)) with 0%nat end.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  end.
-
 Ltac gen_simple :=
   repeat match goal with |- context [@cost ?T ?X] =>
     lazymatch X with
     | bdec_cost stepsCM ?b ?w =>
         let Hc := fresh "HB" in
         pose proof (bdec_time b w : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        unfold bool_w in Hc;
+        abstract_bound_charge Hc (@cost T X)
     | extract (andb_cost stepsCM ?a ?aC) ?b ?bC =>
         let Hc := fresh "Hand" in
         pose proof (andb_time a aC b bC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (orb_cost stepsCM ?a ?aC) ?b ?bC =>
         let Hc := fresh "Hor" in
         pose proof (orb_time a aC b bC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | negb_cost stepsCM ?a ?aC =>
         let Hc := fresh "Hneg" in
         pose proof (negb_time a aC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (extract (ep_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
         let Hc := fresh "Hep" in
         pose proof (ep_time a aC b bC c cC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (extract (oth_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
         let Hc := fresh "Hoth" in
         pose proof (oth_time a aC b bC c cC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (eid_cost stepsCM ?c ?cC) ?d ?dC =>
         let Hc := fresh "Heid" in
         pose proof (eid_time c cC d dC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     end end.
 
 Lemma lamp_loop_time xl xlC L LC i iC inl inlC H HC :
@@ -2886,14 +2888,14 @@ Proof.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (i' <? L)); cost_simpl.
-    - zero_partials. set_simpl.
+    cost_destruct_witness (bdec (i' <? L)) as [e ew | e ew]; cost_peel.
+    - zero_partials. repeat rewrite cost_array_set_saturated.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap L (i' + 1)) < N)%nat) by lia.
       match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
           : (@cost T (G' a1 a2 a3 a4 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 i2 iC2 P2 PC2 a e)); intros ? HI
+        abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 i2 iC2 P2 PC2 a e))
       end.
       lia.
     - lia. }
@@ -2912,14 +2914,14 @@ Proof.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (i' <? K)); cost_simpl.
-    - zero_partials. gen_simple. set_simpl.
+    cost_destruct_witness (bdec (i' <? K)) as [e ew | e ew]; cost_peel.
+    - zero_partials. gen_simple. repeat rewrite cost_array_set_saturated.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap K (i' + 1)) < N)%nat) by lia.
       match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
           : (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 a e)); intros ? HI
+        abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 a e))
       end.
       lia.
     - lia. }
@@ -2938,14 +2940,14 @@ Proof.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' o' oC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (i' <? V)); cost_simpl.
-    - zero_partials. gen_simple. set_simpl.
+    cost_destruct_witness (bdec (i' <? V)) as [e ew | e ew]; cost_peel.
+    - zero_partials. gen_simple. repeat rewrite cost_array_set_saturated.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap V (i' + 1)) < N)%nat) by lia.
       match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?i2 ?iC2 ?P2 ?PC2 ?Q2 ?QC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 Q2 QC2 a e (le_n _)
           : (@cost T (G' a1 a2 a3 a4 i2 iC2 P2 PC2 Q2 QC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 i2 iC2 P2 PC2 Q2 QC2 a e)); intros ? HI
+        abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 i2 iC2 P2 PC2 Q2 QC2 a e))
       end.
       lia.
     - zero_pairs. lia. }
@@ -2964,14 +2966,14 @@ Proof.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' o' oC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (i' <? K)); cost_simpl.
-    - zero_partials. gen_simple. set_simpl.
+    cost_destruct_witness (bdec (i' <? K)) as [e ew | e ew]; cost_peel.
+    - zero_partials. gen_simple. repeat rewrite cost_array_set_saturated.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap K (i' + 1)) < N)%nat) by lia.
       match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?i2 ?iC2 ?P2 ?PC2 ?Q2 ?QC2 ?a ?e)] =>
         pose proof (IH _ HN2 i2 iC2 P2 PC2 Q2 QC2 a e (le_n _)
           : (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 Q2 QC2 a e) <= _)%nat) as HI;
-        revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 Q2 QC2 a e)); intros ? HI
+        abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 a5 a6 i2 iC2 P2 PC2 Q2 QC2 a e))
       end.
       lia.
     - lia. }
@@ -2992,24 +2994,24 @@ Proof.
     intros i' iC' st' stC' [g] HC' HN.
     destruct stC' as [sv svC sd sdC sp spC se seC so soC st0 stC0].
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (i' <? hi)); cost_simpl.
-    - zero_partials. gen_simple. set_simpl.
+    cost_destruct_witness (bdec (i' <? hi)) as [e ew | e ew]; cost_peel.
+    - zero_partials. gen_simple. repeat rewrite cost_array_set_saturated.
       pose proof (gap_S _ _ e) as E.
       assert (HN2 : (Z.to_nat (gap hi (i' + 1)) < N)%nat) by lia.
-      generalize (array_elems svC (oth xe m adj.[i'])).
+      generalize (array_element svC (oth xe m adj.[i'])).
       cost_destruct (sv.[oth xe m adj.[i']]); intros wv; cost_simpl.
       + zero_partials.
         match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
           pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
             : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e)); intros ? HI
+          abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e))
         end.
         lia.
-      + zero_partials. set_simpl. gen_simple. gen_trail.
+      + zero_partials. repeat rewrite cost_array_set_saturated. gen_simple. gen_trail.
         match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12 ?i2 ?iC2 ?P2 ?PC2 ?a ?e)] =>
           pose proof (IH _ HN2 i2 iC2 P2 PC2 a e (le_n _)
             : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e)); intros ? HI
+          abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 i2 iC2 P2 PC2 a e))
         end.
         lia.
     - zero_pairs. lia. }
@@ -3052,7 +3054,7 @@ Proof.
     intros h' hC' st' stC' [g] HC' HN HI'.
     destruct stC' as [sv svC sd sdC sp spC se seC so soC st0 stC0].
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (h' <? st0)); cost_simpl.
+    cost_destruct_witness (bdec (h' <? st0)) as [e ew | e ew]; cost_peel.
     - zero_partials. gen_simple.
       match goal with |- context [@cost ?T ?X] =>
         lazymatch X with
@@ -3060,7 +3062,7 @@ Proof.
             (scan_loop_cost stepsCM ?x1 ?x1C) ?x2 ?x2C) ?x3 ?x3C) ?x4 ?x4C) ?x5 ?x5C) ?x6 ?x6C) ?x7 ?x7C) ?x8 ?x8C) ?x9 ?x9C =>
           pose proof (scan_loop_time x1 x1C x2 x2C x3 x3C x4 x4C x5 x5C x6 x6C x7 x7C x8 x8C x9 x9C
             : (@cost T X <= _)%nat) as Hscan;
-          revert Hscan; generalize (@cost T X); intros ? Hscan
+          abstract_bound_charge Hscan (@cost T X)
         end end.
       pose proof (bfs_step_pot xe m n adj off Hn HA HB HD HC1 HC2 h' _ HI' (proj1 (ltb_spec h' st0) e)) as [Hinv2 HP].
       cbv zeta in Hinv2, HP. cbn [ord dst tl] in Hinv2, HP.
@@ -3073,7 +3075,7 @@ Proof.
       match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?h2 ?hC2 ?s2 ?sC2 ?a ?e)] =>
         pose proof (IH _ HN2 h2 hC2 s2 sC2 a e (le_n _) Hinv2
           : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 h2 hC2 s2 sC2 a e) <= _)%nat) as HIc;
-        revert HIc; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 h2 hC2 s2 sC2 a e)); intros ? HIc
+        abstract_bound_charge HIc (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 h2 hC2 s2 sC2 a e))
       end.
       lia.
     - lia. }
@@ -3101,16 +3103,16 @@ Proof.
   { induction N as [N IH] using lt_wf_ind.
     intros i' iC' ch' chC' c' cC' [g] HC' HN.
     cost_simpl. zero_partials. gen_simple.
-    cost_destruct (bdec (0 <? i')); cost_simpl.
+    cost_destruct_witness (bdec (0 <? i')) as [e ew | e ew]; cost_peel.
     - zero_partials. gen_simple.
       pose proof (down_S _ e) as E.
       assert (HN2 : (Z.to_nat (φ (i' - 1)) < N)%nat) by lia.
       cost_destruct ((dst.[par.[ord.[i']]] + dst.[par.[ord.[i']]] <? s) && negb (inl.[ord.[i']] || ch'.[ord.[i']]) && negb (inl.[par.[ord.[i']]] || ch'.[par.[ord.[i']]])); cost_simpl;
-        zero_partials; set_simpl;
+        zero_partials; repeat rewrite cost_array_set_saturated;
         (match goal with |- context [@cost ?T (?G' ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?i2 ?iC2 ?P2 ?PC2 ?Q2 ?QC2 ?a ?e)] =>
           pose proof (IH _ HN2 i2 iC2 P2 PC2 Q2 QC2 a e (le_n _)
             : (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 i2 iC2 P2 PC2 Q2 QC2 a e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 i2 iC2 P2 PC2 Q2 QC2 a e)); intros ? HI
+          abstract_bound_charge HI (@cost T (G' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 i2 iC2 P2 PC2 Q2 QC2 a e))
         end); lia.
     - lia. }
   match goal with |- context [@cost ?T (?G s sC inl inlC ord ordC par parC dst dstC i iC ch chC c cC H HC)] =>
@@ -3120,7 +3122,12 @@ Qed.
 Ltac make_simpl :=
   repeat match goal with
   | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
+      let X := constr:(extract (extract (make_cost a b c) d e) f g) in
+      let H := fresh "Hmake" in
+      cost_bound X using cost_array_make_saturated_le as H;
+      match type of H with (?charge <= _)%nat =>
+        change (charge <= 1 + Z.to_nat (φ d))%nat in H
+      end
   end.
 
 Lemma ord_time st (w : bst_cost stepsCM st) : (cost (ord_cost stepsCM st w) <= 1)%nat.
@@ -3137,16 +3144,16 @@ Ltac gen_proj :=
     lazymatch X with
     | ord_cost stepsCM ?s ?w =>
         let Hc := fresh "Hpr" in pose proof (ord_time s w : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | par_cost stepsCM ?s ?w =>
         let Hc := fresh "Hpr" in pose proof (par_time s w : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | dst_cost stepsCM ?s ?w =>
         let Hc := fresh "Hpr" in pose proof (dst_time s w : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | tl_cost stepsCM ?s ?w =>
         let Hc := fresh "Hpr" in pose proof (tl_time s w : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     end end.
 
 Ltac gen_loops :=
@@ -3155,23 +3162,23 @@ Ltac gen_loops :=
     | extract (extract (extract (extract (lamp_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC =>
         let Hc := fresh "Hlamp" in
         pose proof (lamp_loop_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (extract (extract (extract (extract (cnt_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
         let Hc := fresh "Hcnt" in
         pose proof (cnt_loop_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (extract (extract (extract (extract (off_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
         let Hc := fresh "Hoff" in
         pose proof (off_loop_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (extract (extract (extract (extract (extract (fill_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
         let Hc := fresh "Hfill" in
         pose proof (fill_loop_time a aC b bC c cC d dC e eC f fC g gC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     | extract (extract (extract (extract (extract (extract (extract (extract (sweep_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC) ?i ?iC =>
         let Hc := fresh "Hsweep" in
         pose proof (sweep_loop_time a aC b bC c cC d dC e eC f fC g gC h hC i iC : (@cost T X <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
     end end.
 
 Definition zn (x : int) : nat := Z.to_nat (φ x).
@@ -3200,6 +3207,26 @@ Lemma phi_arith (P : Z) (xa xn : int) :
   (P <= 2 * φ xa + φ xn + 1)%Z -> (Z.to_nat P <= 2 * zn xa + zn xn + 1)%nat.
 Proof. intros H. unfold zn. pose proof (to_Z_bounded xa). pose proof (to_Z_bounded xn). lia. Qed.
 
+Local Opaque lamp_loop cnt_loop off_loop fill_loop scan_loop bfs_loop sweep_loop.
+
+(* Bound one translated let-binding before opening its continuation.  Only
+   the numeric charge and the result witness are needed by later stages. *)
+Local Ltac bound_bind bound :=
+  lazymatch goal with |- context [cost (bind ?c _)] =>
+    let H := fresh "Hcharge" in assert (H : (cost c <= bound)%nat);
+    [ | let w := fresh "producer" in set (w := c) in H |- *; clearbody w;
+        destruct w as [? ?]; rewrite cost_bind; cbn [cost extract] in H |- * ]
+  end.
+
+Local Ltac charge_arith :=
+  repeat match goal with H : (?c <= 1 + Uint63.to_nat ?x)%nat |- _ =>
+    change (c <= 1 + Z.to_nat (φ x))%nat in H; revert H end;
+  repeat match goal with E : Z.to_nat _ = _ |- _ => rewrite E in *; clear E end;
+  lia.
+
+Local Ltac simple_charge :=
+  cost_simpl; zero_partials; gen_simple; gen_loops; make_simpl; charge_arith.
+
 Lemma joggers_impl_time_raw (n s : N) (trails : list trail_record) (l : list N) (xn xs : int) (xe : trail_array) (xl : array int) xnC xsC xeC xlC :
   valid_input n s trails l -> repr (xn : uint) n -> repr (xs : uint) s ->
   φ (PArray.length xe) = Z.of_nat (List.length (map trail_start trails)) ->
@@ -3221,39 +3248,78 @@ Proof.
   pose proof (M_off n s trails l xn xe Hv Rn La Ra Rb) as (_ & _ & O1 & _).
   pose proof (M_tl n s trails l xn xe Hv Rn La Ra Rb Rd) as Tl.
   remember ((zn xn + zn (PArray.length xe) + zn (PArray.length xl) + 1) * 1000)%nat as RHS eqn:ER.
-  unfold joggers_impl_cost. cost_simpl. zero_partials. set_simpl. gen_simple. make_simpl. gen_loops.
-  lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract
+  unfold joggers_impl_cost.
+  cbn [extract pure expr_app expr_indc step bind m_case].
+  destruct (gaps_val (PArray.length xl) (PArray.length xe) xn Hnb Lm) as (A1 & A2 & A3).
+  assert (EN2 : (Z.to_nat (φ (xn + 1 + 1)) <= zn xn + 2)%nat).
+  { clear -Hnb MV. unfold zn.
+    assert (E : (φ (xn + 1 + 1) = φ xn + 2)%Z).
+    { rewrite add_spec MV. change (φ 1) with 1%Z.
+      replace (φ xn + 2)%Z with (φ xn + 1 + 1)%Z by lia.
+      apply Z.mod_small. rewrite wB_val. lia. }
+    rewrite E. rewrite Z2Nat.inj_add; lia. }
+  pose proof A2 as AK. pose proof A3 as AV. unfold gap in AK, AV.
+  change (φ 0) with 0%Z in AK, AV. rewrite Z.sub_0_r in AK. rewrite Z.sub_0_r in AV.
+  bound_bind 10%nat.
+  { cost_simpl; lia. }
+  bound_bind 10%nat.
+  { cost_simpl; lia. }
+  bound_bind 10%nat.
+  { cost_simpl; lia. }
+  bound_bind (zn (PArray.length xl) * 40 + zn xn + 50)%nat.
+  { simple_charge. }
+  bound_bind (zn (PArray.length xe) * 120 + zn xn + 50)%nat.
+  { simple_charge. }
+  bound_bind (zn xn * 62 + 150)%nat.
+  { simple_charge. }
+  bound_bind (zn (PArray.length xe) * 162 + 60)%nat.
+  { cost_simpl. zero_partials. gen_simple. gen_loops. make_simpl.
+    match goal with |- context [off_loop ?a ?b ?c ?d ?e ?f] =>
+      cost_destruct_eqn (off_loop a b c d e f) E end.
+    match goal with w : prod_cost _ _ _ _ _ _ |- _ => destruct w end.
+    unfold snd_cost. cost_simpl. zero_partials. charge_arith. }
+  bound_bind (zn xn * 5 + 80)%nat.
+  { cost_simpl. repeat rewrite cost_array_set_saturated.
+    zero_partials. gen_simple. make_simpl. charge_arith. }
+  bound_bind ((2 * zn (PArray.length xe) + zn xn + 1) * 300 + 50)%nat.
+  { cost_simpl; zero_partials; gen_simple.
+    lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract
         (bfs_loop_cost stepsCM ?x1 ?x1C) ?x2 ?x2C) ?x3 ?x3C) ?x4 ?x4C) ?x5 ?x5C) ?x6 ?x6C) ?x7 ?x7C)] =>
       pose proof (bfs_loop_time x1 x2 xn x3 x4 Hnb HA' HB' HD' HC1' HC2' x1C x2C x3C x4C x5 x5C x6 x6C x7 x7C Hinv0
         : (@cost T (extract (extract (extract (extract (extract (extract
         (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C) <=  _)%nat) as Hbfs;
-      revert Hbfs; generalize (@cost T (extract (extract (extract (extract (extract (extract
-        (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C)); intros ? Hbfs
+      abstract_bound_charge Hbfs (@cost T (extract (extract (extract (extract (extract (extract
+        (bfs_loop_cost stepsCM x1 x1C) x2 x2C) x3 x3C) x4 x4C) x5 x5C) x6 x6C) x7 x7C))
     end.
-  match goal with |- context [off_loop ?a1 ?a2 ?a3 ?a4 ?a5 ?a6] =>
-    cost_destruct_eqn (off_loop a1 a2 a3 a4 a5 a6) EO end.
-  cost_simpl.
-  zero_partials. gen_proj.
-  match type of Hbfs with context [Z.to_nat (Phi ?o ?nn ?hh ?st)] =>
-    assert (O1' : forall ww : int, (φ ww <= φ xn + 1)%Z -> φ o.[ww] = offZ xe (PArray.length xe) (φ ww))
-      by (intros ww Hw; apply O1; rewrite MV; exact Hw);
-    pose proof (Phi_init o xn (offZ xe (PArray.length xe)) (2 * φ (PArray.length xe))%Z Hnb
-      (offZ_mono xe (PArray.length xe) xn) O1' ltac:(eapply offZ_nonneg; exact xn) ltac:(eapply offZ_total; exact xn)
-      : (Phi o nn hh st <= _)%Z) as PB;
-    pose proof (phi_arith _ (PArray.length xe) xn PB) as A4;
-    revert Hbfs A4; generalize (Z.to_nat (Phi o nn hh st)); intros PP Hbfs A4
-  end.
+    match type of Hbfs with context [Z.to_nat (Phi ?o ?nn ?hh ?st)] =>
+      assert (O1' : forall ww : int, (φ ww <= φ xn + 1)%Z -> φ o.[ww] = offZ xe (PArray.length xe) (φ ww))
+        by (intros ww Hw; apply O1; rewrite MV; exact Hw);
+      pose proof (Phi_init o xn (offZ xe (PArray.length xe)) (2 * φ (PArray.length xe))%Z Hnb
+        (offZ_mono xe (PArray.length xe) xn) O1' ltac:(eapply offZ_nonneg; exact xn) ltac:(eapply offZ_total; exact xn)
+        : (Phi o nn hh st <= _)%Z) as PB;
+      pose proof (phi_arith _ (PArray.length xe) xn PB) as A4;
+      revert Hbfs A4; generalize (Z.to_nat (Phi o nn hh st)); intros PP Hbfs A4
+    end.
+    match goal with |- context [off_loop ?a1 ?a2 ?a3 ?a4 ?a5 ?a6] =>
+      cost_destruct_eqn (off_loop a1 a2 a3 a4 a5 a6) EO end.
+    match goal with w : prod_cost stepsCM _ _ _ _ _ |- _ => destruct w end.
+    unfold fst_cost, snd_cost. cost_simpl. zero_partials; gen_proj; lia. }
+  cost_simpl. zero_partials. gen_loops. gen_simple. gen_proj.
   match type of Hsweep with context [Z.to_nat (φ (tl ?B - 1))] =>
     pose proof (sweep_arith (tl B) xn Tl ltac:(lia)) as A5;
     revert Hsweep A5; generalize (Z.to_nat (φ (tl B - 1))); intros TT Hsweep A5
   end.
-  destruct (gaps_val (PArray.length xl) (PArray.length xe) xn Hnb Lm) as (A1 & A2 & A3).
-  rewrite A1 in Hlamp. rewrite A2 in Hcnt Hfill. rewrite A3 in Hoff.
-  subst RHS.
-  clear - Hlamp Hcnt Hoff Hfill Hbfs Hsweep A4 A5 Hpr Hpr0 Hpr1 Hpr2.
-  match type of Hcnt with context [zn ?LA] => match type of Hlamp with context [zn ?LL] =>
-    apply (Nat.le_trans _ ((zn xn + zn LA + zn LL + 1) * 1000)); [lia | apply le_n] end end.
+  subst RHS. make_simpl. rewrite AV in Hmake.
+  clear - Hcharge Hcharge0 Hcharge1 Hcharge2 Hcharge3 Hcharge4 Hcharge5 Hcharge6 Hcharge7
+    Hpr Hpr0 Hpr1 Hpr2 Hsweep A5 Hmake.
+  match type of Hcharge3 with context [zn ?la] =>
+    match type of Hcharge2 with context [zn ?ll] =>
+      apply (Nat.le_trans _ ((zn xn + zn la + zn ll + 1) * 1000)); [lia | apply le_n]
+    end end.
 Qed.
+
+(* The wrapper only needs the bound just proved for the implementation. *)
+Local Opaque joggers_impl_cost.
 
 Theorem joggers_time : exists c1 c2 : nat,
   forall (n s : N) (trails : list trail_record) (lamps : list N)

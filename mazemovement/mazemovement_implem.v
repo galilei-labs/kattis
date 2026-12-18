@@ -434,16 +434,20 @@ Definition guard (x : array int) : bool :=
   (2 <=? nn x) && (nn x <=? 1000) && rng_ok x (nn x) 0 (wf0 (nn x) 0) && negb (ss x =? tt x).
 Elpi complexity guard.
 
+Definition init_labels (n s t : int) (p : array int * array int * array int * int) : st :=
+  let h0 := (PArray.make n 0).[s <- n] in
+  let h1 := glob (fst (fst (fst p))) n t h0 in
+  mkst (fst (fst (fst p))) (snd (fst (fst p))) h1 (PArray.make n 0) (count h1 n)
+       (snd (fst p)) 0 (snd p) n 0.
+Elpi complexity init_labels.
+
 Definition init_state (x : array int) : st :=
   let n := nn x in
   let s := ss x in
   let t := tt x in
   let tbl0 := fill_tab x n (PArray.make (n * n) 0) 0 (wf0 n 0) in
   let p := sat n s t tbl0 (PArray.make n 0) (PArray.make n 0) 0 0 (wf0 n 0) in
-  let h0 := (PArray.make n 0).[s <- n] in
-  let h1 := glob (fst (fst (fst p))) n t h0 in
-  mkst (fst (fst (fst p))) (snd (fst (fst p))) h1 (PArray.make n 0) (count h1 n)
-       (snd (fst p)) 0 (snd p) n 0.
+  init_labels n s t p.
 Elpi complexity init_state.
 
 (* ================================================================== *)
@@ -973,7 +977,7 @@ Definition tab_ok (i j : int) (tbl : array int) : Prop :=
 Lemma fill_row_spec : forall i, ((φ i) < (φ n))%Z ->
   forall (z : Z) j tbl H, gap n j = z -> ((φ i) <= (φ j))%Z -> tab_ok i j tbl ->
   tab_ok i n (fill_row x n i tbl j H).
-Proof.
+Proof using Type Hn.
   intros i Hi z. gind z IH. intros j tbl H Hz Hij [Hl Hc].
   rewrite fill_row_eq. destruct (bdec (j <? n)) as [Hj | Hj].
   - cbv zeta. pose proof Hj as Hj'. bnorm. pose proof (succ_lt j n Hj') as Hs.
@@ -1338,7 +1342,7 @@ Qed.
 Lemma cancel : forall (m : Z) g, pos_mass g = m -> gok g ->
   exists g', gok g' /\ (forall v, (v < N)%nat -> v <> s -> v <> t -> exs g' v = 0) /\
              exs g' t = exs g t.
-Proof.
+Proof using Type c_nonneg Hst Ht Hs.
   intros m. induction m as [m IH] using (well_founded_ind (Zwf_well_founded 0)).
   intros g Hm Hg.
   destruct (dec_exists_lt (fun v => v <> s /\ v <> t /\ exs g v <> 0)) with (k := N)
@@ -1579,7 +1583,7 @@ Lemma push_tab : forall tbl ex u v d tbl1 tbl2 ex1 ex2,
   (forall a b, lt a -> lt b -> RD tbl2 a b =
      (RD tbl a b - ind (Uint63.eqb a u && Uint63.eqb b v) (φ d) + ind (Uint63.eqb a v && Uint63.eqb b u) (φ d))%Z) /\
   (forall y, (φ (ex2.[y])) = ((φ (ex.[y])) - ind (Uint63.eqb y u) (φ d) + ind (Uint63.eqb y v) (φ d))%Z).
-Proof.
+Proof using Type cp_rng Hst Ht Hn.
   intros tbl ex u v d tbl1 tbl2 ex1 ex2 T Hu Hv Huv Us Vs Ut Hd0 Hd1 Hd2 E1 E2 E3 E4.
   pose proof (t_ltbl _ _ T) as Lt. pose proof (t_lex _ _ T) as Le.
   assert (Pp : ((φ (u * n + v)) < (φ (PArray.length tbl)))%Z) by (rewrite Lt, nn_spec by lia; apply idx_lt; lia).
@@ -1685,10 +1689,10 @@ Lemma lscan_spec : forall tbl L, ((φ L) < (φ n))%Z ->
   (forall x, lt x -> ((φ (d'.[x])) <= (φ L) + 1)%Z \/ (φ (d'.[x])) = (φ n)) /\
   (forall b, lt b -> ((φ (d'.[b])) <= (φ L))%Z -> Pd tbl d' b) /\
   (φ (d'.[t])) = 0%Z.
-Proof.
+Proof using Type Hst Ht s.
   intros tbl L HL z. gind z IH. intros d j H Hz Ld B1 B2 B3 Bt. cbv zeta.
   rewrite lscan_eq. destruct (bdec (j <? n)) as [Hj | Hj].
-  - pose proof Hj as Hj'. bnorm. pose proof (succ_lt j n Hj') as Hs1.
+  - { pose proof Hj as Hj'. bnorm. pose proof (succ_lt j n Hj') as Hs1.
     assert (HL1 : (φ (L + 1)) = ((φ L) + 1)%Z) by (apply (succ_lt L n HL)).
     apply (IH (gap n (j + 1))); [rewrite <- Hz; apply dec_step; exact Hj | reflexivity | | | | | ].
     all: destruct (d.[j] =? L) eqn:EjL; bnorm.
@@ -1725,7 +1729,7 @@ Proof.
       destruct (Z.eq_dec (φ b) (φ j)) as [Ebj|Ebj]; [|right; lia].
       apply int_eq in Ebj. subst b. exfalso. apply EjL. apply int_eq. exact X.
     + rewrite R2 by exact Ht. rewrite Bt. destruct (_ && _)%bool eqn:E; bnorm; lia.
-    + exact Bt.
+    + exact Bt. }
   - bnorm. split; [exact Ld|]. split; [exact B1|]. split; [exact B2|]. split; [|exact Bt].
     intros b Hb Cb. apply B3; [exact Hb|]. lia.
 Qed.
@@ -1873,7 +1877,7 @@ Lemma relabel_heights : forall tbl ex h cur u (g gl : bool) nh h1 cur1 h2 h3 cur
   (g = true -> (0 < (φ (h.[u])))%Z /\ no_height h1 n (h.[u]) 0 (wf0 n 0) = true) ->
   HOK tbl h3 /\ COK tbl h3 cur2 /\ (forall y, lt y -> ((φ (h.[y])) <= (φ (h3.[y])))%Z) /\
   ((φ (h.[u])) < (φ (h3.[u])))%Z.
-Proof.
+Proof using Type Hst Ht Hs Hn.
   intros tbl ex h cur u g gl nh h1 cur1 h2 h3 cur2 T Hh Hc Hu Lu Cu Enh Eh1 Ec1 Eh2 Eh3 Ec2 Eg.
   destruct (Hu Lu) as [U1 [U2 [U3 U4]]].
   pose proof (h_len _ _ Hh) as Lh. pose proof (c_len _ _ _ Hc) as Lc.
@@ -1981,7 +1985,7 @@ Lemma hp1 : forall tbl h v, HOK tbl h -> lt v -> (φ (h.[v] + 1)) = ((φ (h.[v])
 Proof. intros tbl h v Hh Hv. pose proof (h_le _ _ Hh v Hv). apply add_nowrap. change (φ 1) with 1%Z. rewrite wB_val. lia. Qed.
 
 Lemma step_ok : forall S S', Inv S -> Step n s t S S' -> Inv S' /\ lexlt S' S.
-Proof.
+Proof using Type cp_rng Hst Ht Hs Hn.
   intros S S' I HS. destruct HS as
     [tbl ex h cur cnt q qh ql cu rl H1 H2 H3 | tbl ex h cur cnt q qh ql cu rl H1 H2 H3
     | tbl ex h cur cnt q qh ql cu rl H1 H2 | tbl ex h cur cnt q qh ql cu rl H1 H4
@@ -2220,7 +2224,7 @@ Lemma sat_spec : forall (z : Z) tbl ex q ql v H, gap n v = z -> ((φ v) <= (φ n
   PArray.length (fst (fst (fst p))) = n * n /\ PArray.length (snd (fst (fst p))) = n /\
   (forall a b, lt a -> lt b -> (φ ((fst (fst (fst p))).[a * n + b])) = SV n a b) /\
   (forall y, lt y -> (φ ((snd (fst (fst p))).[y])) = cp s y).
-Proof.
+Proof using Type Hx Hs Hn.
   intros z. gind z IH. intros tbl ex q ql v H Hz Hv Lt Le Ct Ce. cbv zeta.
   rewrite sat_eq. destruct (bdec (v <? n)) as [Hvn | Hvn].
   - cbv zeta. pose proof Hvn as Hv'. bnorm. pose proof (succ_lt v n Hv') as Hs1.
@@ -2328,7 +2332,7 @@ Local Notation lt a := ((φ a) < (φ (nn x)))%Z.
 Lemma init_inv : Inv n s t cp (init_state x).
 Proof.
   destruct (guard_facts x Hg) as [Hn [Hs [Ht [Hst [Hx [Hmin Hmax]]]]]].
-  unfold init_state. cbv zeta.
+  unfold init_state, init_labels. cbv zeta.
   destruct (table_spec n Hn x) as [T1 T2].
   set (tbl0 := fill_tab x n (PArray.make (n * n) 0) 0 (wf0 n 0)) in *.
   assert (L0 : PArray.length (PArray.make n 0) = n) by (apply make_n; exact Hn).
@@ -2405,12 +2409,26 @@ Qed.
 (* The function                                                        *)
 (* ------------------------------------------------------------------ *)
 
+Definition run_from (n s t : int) (S : st)
+    (H : Acc (StepR n s t)
+      (mkst (s_tbl S) (s_ex S) (s_h S) (s_cur S) (s_cnt S)
+        (s_q S) (s_qh S) (s_ql S) (s_cu S) (s_rl S))) : int :=
+  mloop n s t (s_tbl S) (s_ex S) (s_h S) (s_cur S) (s_cnt S) (s_q S)
+        (s_qh S) (s_ql S) (s_cu S) (s_rl S) H.
+Elpi complexity run_from.
+Arguments run_from_cost : simpl never.
+
+Definition run_guarded (x : array uint) (Hg : guard x = true) : uint :=
+  let S := init_state x in
+  run_from (nn x) (ss x) (tt x) S (acc_init x Hg).
+Elpi complexity run_guarded.
+Arguments run_guarded_cost : simpl never.
+
 Definition mazemovement_impl (x : array uint) : uint :=
   match bdec (guard x) with
   | left Hg =>
       let S := init_state x in
-      mloop (nn x) (ss x) (tt x) (s_tbl S) (s_ex S) (s_h S) (s_cur S) (s_cnt S) (s_q S)
-            (s_qh S) (s_ql S) (s_cu S) (s_rl S) (acc_init x Hg)
+      run_from (nn x) (ss x) (tt x) S (acc_init x Hg)
   | right _ => 0
   end.
 Elpi complexity mazemovement_impl.
@@ -2522,7 +2540,7 @@ Qed.
 
 Theorem mazemovement_impl_correct :
   exists ans : N, repr (mazemovement_impl x) ans /\ mazemovement_spec rooms ans.
-Proof.
+Proof using Type Hr Hv.
   pose proof f_guard as Hg.
   destruct (guard_facts x Hg) as [Hn [Hs [Ht [Hst [Hx' [Hmin Hmax]]]]]].
   pose proof f_len as Lx.
@@ -2530,7 +2548,7 @@ Proof.
   destruct (mloop_spec (nn x) (ss x) (tt x) (cpx x (nn x)) Hn Hs Ht Hst (cp_rng (nn x) 0 0 x Hx')
               _ (acc_init x Hg') _ _ _ _ _ _ _ _ _ _ (acc_init x Hg') eq_refl (init_inv x Hg'))
     as [S' [I' [NA R]]].
-  cbv zeta. rewrite R.
+  unfold run_from. cbv zeta. rewrite R.
   exists (Z.to_N (φ ((s_ex S').[tt x]))). split; [reflexivity|].
   destruct I' as [T [Hh [_ _]]].
   set (n := nn x) in *. set (sn := Z.to_nat (φ (ss x))). set (tn := Z.to_nat (φ (tt x))).
@@ -2933,7 +2951,7 @@ Lemma push_case tbl ex h cur cnt q qh ql cu rl :
   (mK (mkst tbl2 ex2 h cur cnt q1 qh ql1 cu1 rl)
      + (if (ex.[cu] <? tbl.[cu * n + v])%uint63 then 0 else 1) <= mK (mkst tbl ex h cur cnt q qh ql cu rl))%Z /\
   (mQ n (mkst tbl2 ex2 h cur cnt q1 qh ql1 cu1 rl) <= mQ n (mkst tbl ex h cur cnt q qh ql cu rl) + 3)%Z.
-Proof.
+Proof using Type Hcp Hst Ht Hn.
   intros I Q H1 H2 H3 v d tbl2 ex2 b q1 ql1 cu1.
   change (cur.[cu]) with v in H2, H3.
   destruct I as [T [Hh [Hc Hu]]]; cbn [s_tbl s_ex s_h s_cur s_cu s_ql] in T, Hh, Hc, Hu.
@@ -3425,11 +3443,12 @@ Proof.
   assert (P4 : (C <= X)%Z) by (unfold X, A; nia).
   assert (P5 : (Qm <= X)%Z) by (unfold X, A; nia).
   assert (P6 : (r <= X)%Z) by (unfold X, A; nia).
-  assert (Q1 : (P <= X * X)%Z) by nia.
+  assert (XX : (X <= X * X)%Z) by (clear - HA HX; nia).
+  assert (Q1 : (P <= X * X)%Z) by (exact (Z.le_trans _ _ _ P1 XX)).
   assert (Q2 : (A * Kc <= X * X)%Z) by (apply Z.mul_le_mono_nonneg; lia).
   assert (Q3 : (X * H <= X * X)%Z) by (apply Z.mul_le_mono_nonneg_l; lia).
-  assert (Q4 : (C <= X * X)%Z) by nia.
-  assert (Q5 : (Qm <= X * X)%Z) by nia.
+  assert (Q4 : (C <= X * X)%Z) by (exact (Z.le_trans _ _ _ P4 XX)).
+  assert (Q5 : (Qm <= X * X)%Z) by (exact (Z.le_trans _ _ _ P5 XX)).
   assert (Q6 : (X * r <= X * X)%Z) by (apply Z.mul_le_mono_nonneg_l; lia).
   assert (E : (4 * P + 4 * (A * Kc) + 12 * (X * H) + C + Qm + 4 * (X * r) <= 30 * (X * X))%Z) by lia.
   assert (L : (K * (4 * P + 4 * (A * Kc) + 12 * (X * H) + C + Qm + 4 * (X * r)) <= K * (30 * (X * X)))%Z)
@@ -3554,7 +3573,7 @@ End SatQ.
 Lemma init_qok x : guard x = true -> QOK (nn x) (ss x) (tt x) (init_state x).
 Proof.
   intros Hg. destruct (guard_facts x Hg) as [Hn [Hs [Ht [Hst [Hx _]]]]].
-  unfold init_state. cbv zeta.
+  unfold init_state, init_labels. cbv zeta.
   set (n := nn x) in *. set (s := ss x) in *. set (t := tt x) in *.
   assert (S0 : SQ n s t 0 (PArray.make n 0) (PArray.make n 0) 0).
   { split; [apply make_n; exact Hn|]. split; [apply make_n; exact Hn|].
@@ -3622,11 +3641,26 @@ From Stdlib Require Import ssreflect.
 
 
 
+Ltac abstract_bound H :=
+  lazymatch type of H with
+  | context [@cost ?T ?X] =>
+    let C := fresh "charge" in
+    set (C := @cost T X) in *; clearbody C
+  end.
+
 Ltac strip_ex X := lazymatch X with extract ?Y _ _ => strip_ex Y | ?f _ _ _ => f | _ => X end.
 Ltac prim_simpl := repeat match goal with |- context [@cost ?T ?X] =>
-  let h := strip_ex X in
-  first [constr_eq h set_cost | constr_eq h make_cost];
-  let v := eval lazy in (@cost T X) in change (@cost T X) with v end.
+  first [
+    lazymatch X with
+    | extract (extract (make_cost _ ?A ?W) ?n ?wn) ?d ?wd =>
+      let HM := fresh "Hmake" in
+      pose proof (cost_array_make_saturated_le A W n wn d wd) as HM;
+      abstract_bound HM
+    end
+  | let h := strip_ex X in
+    first [constr_eq h set_cost | constr_eq h make_cost];
+    let v := eval lazy in (@cost T X) in progress change (@cost T X) with v
+  ] end.
 
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
 Proof. unfold bdec_cost; destruct w; cbn; lia. Qed.
@@ -3652,7 +3686,8 @@ Proof.
   { induction k as [|k IH]; intros j' jC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? n) (bool_w (j' <? n))) as HB;
-      cost_destruct (bdec (j' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (d.[j'] =? L); cost_simpl; [lia|].
@@ -3677,14 +3712,15 @@ Proof.
   { induction k as [|k IH]; intros a' aC' i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? m) (bool_w (i' <? m))) as HB;
-      cost_destruct (bdec (i' <? m)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? m)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
-    - have HF1 := HF i' iC' a'.[i'] (array_elems aC' i').
-      cost_destruct (F i' a'.[i'] =? a'.[i']); cost_simpl; prim_simpl; cost_align HF1;
+    - have HF1 := HF i' iC' a'.[i'] (array_element aC' i').
+      cost_destruct (F i' a'.[i'] =? a'.[i']); cost_bookkeeping; prim_simpl; cost_align HF1;
       match goal with |- context [@cost ?T (?G' F FC ?a2 ?aC2 (i' + 1)%uint63 ?w m mC ?hh ?ee)] =>
           have HI := (IH a2 aC2 (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' F FC a2 aC2 (i' + 1)%uint63 w m mC hh ee) <= _)%nat) end;
-      lia.
+      abstract_bound HI; lia.
     - lia. }
   match goal with |- context [@cost ?T (?G F FC a aC i iC m mC H HC)] =>
     exact (HG _ a aC i iC H HC (le_n _) : (@cost T (G F FC a aC i iC m mC H HC) <= _)%nat) end.
@@ -3702,8 +3738,10 @@ Ltac zl f n := repeat match goal with |- context [@cost ?T ?X] =>
   let b := eval compute in (Nat.ltb d n) in
   lazymatch b with true => change (@cost T X) with 0%nat end end.
 
-Ltac fin_if := repeat (rewrite cost_if; cbn beta iota);
-  repeat match goal with |- context [if ?b then _ else _] => destruct b end; cbn; lia.
+Ltac fin_if_steps := cost_bookkeeping;
+  repeat match goal with |- context [if ?b then _ else _] => cost_destruct b; cost_bookkeeping end;
+  repeat match goal with w : bool_cost _ _ |- _ => destruct w end; cbn.
+Ltac fin_if := fin_if_steps; lia.
 
 Lemma andb_time1 b w : (cost (andb_cost stepsCM b w) = 0)%nat.
 Proof. reflexivity. Qed.
@@ -3723,7 +3761,7 @@ Proof. unfold gap. change (φ 0) with 0%Z. f_equal. lia. Qed.
 Ltac gen_amap KF HF := match goal with |- context [@cost ?T (extract (extract (extract (extract (amap_cost _ ?F ?FC) ?a ?aC) ?i ?iC) ?m ?mC) ?H ?HC)] =>
     let Hc := fresh "Hamap" in
     have Hc := (amap_time F FC a aC i iC m mC H HC KF ltac:(intros; HF) : (@cost T (extract (extract (extract (extract (amap_cost _ F FC) a aC) i iC) m mC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (amap_cost _ F FC) a aC) i iC) m mC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma lscan_time tbl tblC n nC L LC d dC j jC H HC :
   (cost (extract (extract (extract (extract (extract (lscan_cost stepsCM tbl tblC) n nC) L LC) d dC) j jC) H HC)
@@ -3736,7 +3774,8 @@ Proof.
   { induction k as [|k IH]; intros d' dC' j' jC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? n) (bool_w (j' <? n))) as HB;
-      cost_destruct (bdec (j' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (d'.[j'] =? L); cost_simpl.
@@ -3762,7 +3801,8 @@ Proof.
   { induction kk as [|kk IH]; intros i' iC' best' bestC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (x.[i'] <? x.[best']); cost_simpl; match goal with |- context [@cost ?T (?G' x xC n nC (i' + 1)%uint63 ?w ?best2 ?bestC2 ?hh ?ee)] => have HI := (IH (i' + 1)%uint63 w best2 bestC2 hh ee (gap_S _ _ _ Hk e) : (@cost T (G' x xC n nC (i' + 1)%uint63 w best2 bestC2 hh ee) <= _)%nat) end; lia.
@@ -3781,7 +3821,8 @@ Proof.
   { induction kk as [|kk IH]; intros i' iC' best' bestC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (x.[best'] <? x.[i']); cost_simpl; match goal with |- context [@cost ?T (?G' x xC n nC (i' + 1)%uint63 ?w ?best2 ?bestC2 ?hh ?ee)] => have HI := (IH (i' + 1)%uint63 w best2 bestC2 hh ee (gap_S _ _ _ Hk e) : (@cost T (G' x xC n nC (i' + 1)%uint63 w best2 bestC2 hh ee) <= _)%nat) end; lia.
@@ -3800,7 +3841,8 @@ Proof.
   { induction kk as [|kk IH]; intros i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (2 <=? x.[i']); cost_simpl; try cost_destruct (x.[i'] <=? 2000000000); cost_simpl; first [lia | match goal with |- context [@cost ?T (?G' x xC n nC (i' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' x xC n nC (i' + 1)%uint63 w hh ee) <= _)%nat) end; lia].
@@ -3810,16 +3852,17 @@ Proof.
 Qed.
 
 Lemma cntl_time h hC cnt cntC n nC i iC H HC :
-  (cost (extract (extract (extract (extract (cntl_cost stepsCM h hC) cnt cntC) n nC) i iC) H HC) <= 100 * Z.to_nat (gap n i) + 10)%nat.
+  (cost (extract (extract (extract (extract (cntl_cost stepsCM h hC) cnt cntC) n nC) i iC) H HC) <= 95 * Z.to_nat (gap n i) + 10)%nat.
 Proof.
   unfold cntl_cost. cbn.
   match goal with |- context [@cost ?T (?G h hC cnt cntC n nC i iC H HC)] =>
     assert (HG : forall kk cnt cntC i iC H HC, (Z.to_nat (gap n i) <= kk)%nat ->
-       (cost (G h hC cnt cntC n nC i iC H HC) <= 100 * kk + 10)%nat) end.
+       (cost (G h hC cnt cntC n nC i iC H HC) <= 95 * kk + 10)%nat) end.
   { induction kk as [|kk IH]; intros cnt' cntC' i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - prim_simpl; match goal with |- context [@cost ?T (?G' h hC ?cnt2 ?cntC2 n nC (i' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH cnt2 cntC2 (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' h hC cnt2 cntC2 n nC (i' + 1)%uint63 w hh ee) <= _)%nat) end; lia.
@@ -3838,7 +3881,8 @@ Proof.
   { induction kk as [|kk IH]; intros i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (h.[i'] =? k); cost_simpl; [lia | match goal with |- context [@cost ?T (?G' h hC n nC k kC (i' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' h hC n nC k kC (i' + 1)%uint63 w hh ee) <= _)%nat) end; lia].
@@ -3857,7 +3901,8 @@ Proof.
   { induction kk as [|kk IH]; intros cnt' cntC' i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (k <? h.[i']); cost_simpl; try cost_destruct (h.[i'] <? n); cost_simpl; prim_simpl; match goal with |- context [@cost ?T (?G' h hC ?cnt2 ?cntC2 n nC k kC (i' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH cnt2 cntC2 (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' h hC cnt2 cntC2 n nC k kC (i' + 1)%uint63 w hh ee) <= _)%nat) end; lia.
@@ -3876,7 +3921,8 @@ Proof.
   { induction kk as [|kk IH]; intros b' bC' acc' accC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (b' <? n) (bool_w (b' <? n))) as HB;
-      cost_destruct (bdec (b' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (b' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - cost_destruct (0 <? tbl.[u * n + b']); cost_simpl; try cost_destruct (h.[b'] + 1 <? acc'); cost_simpl; match goal with |- context [@cost ?T (?G' tbl tblC n nC u uC h hC (b' + 1)%uint63 ?w ?acc2 ?accC2 ?hh ?ee)] => have HI := (IH (b' + 1)%uint63 w acc2 accC2 hh ee (gap_S _ _ _ Hk e) : (@cost T (G' tbl tblC n nC u uC h hC (b' + 1)%uint63 w acc2 accC2 hh ee) <= _)%nat) end; lia.
@@ -3890,56 +3936,62 @@ Qed.
 Ltac gen_has_val := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (has_val_cost _ ?d ?dC) ?n ?nC) ?L ?LC) ?j ?jC) ?H ?HC)] =>
     let Hc := fresh "Hhas_val" in
     have Hc := (has_val_time d dC n nC L LC j jC H HC : (@cost T (extract (extract (extract (extract (has_val_cost stepsCM d dC) n nC) L LC) j jC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (has_val_cost stepsCM d dC) n nC) L LC) j jC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_lscan := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (lscan_cost _ ?tbl ?tblC) ?n ?nC) ?L ?LC) ?d ?dC) ?j ?jC) ?H ?HC)] =>
     let Hc := fresh "Hlscan" in
     have Hc := (lscan_time tbl tblC n nC L LC d dC j jC H HC : (@cost T (extract (extract (extract (extract (extract (lscan_cost stepsCM tbl tblC) n nC) L LC) d dC) j jC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (lscan_cost stepsCM tbl tblC) n nC) L LC) d dC) j jC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_amin := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (amin_cost _ ?x ?xC) ?n ?nC) ?i ?iC) ?best ?bestC) ?H ?HC)] =>
     let Hc := fresh "Hamin" in
     have Hc := (amin_time x xC n nC i iC best bestC H HC : (@cost T (extract (extract (extract (extract (amin_cost stepsCM x xC) n nC) i iC) best bestC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (amin_cost stepsCM x xC) n nC) i iC) best bestC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_amax := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (amax_cost _ ?x ?xC) ?n ?nC) ?i ?iC) ?best ?bestC) ?H ?HC)] =>
     let Hc := fresh "Hamax" in
     have Hc := (amax_time x xC n nC i iC best bestC H HC : (@cost T (extract (extract (extract (extract (amax_cost stepsCM x xC) n nC) i iC) best bestC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (amax_cost stepsCM x xC) n nC) i iC) best bestC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_rng_ok := repeat match goal with |- context [@cost ?T (extract (extract (extract (rng_ok_cost _ ?x ?xC) ?n ?nC) ?i ?iC) ?H ?HC)] =>
     let Hc := fresh "Hrng_ok" in
     have Hc := (rng_ok_time x xC n nC i iC H HC : (@cost T (extract (extract (extract (rng_ok_cost stepsCM x xC) n nC) i iC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (rng_ok_cost stepsCM x xC) n nC) i iC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_cntl := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (cntl_cost _ ?h ?hC) ?cnt ?cntC) ?n ?nC) ?i ?iC) ?H ?HC)] =>
     let Hc := fresh "Hcntl" in
     have Hc := (cntl_time h hC cnt cntC n nC i iC H HC : (@cost T (extract (extract (extract (extract (cntl_cost stepsCM h hC) cnt cntC) n nC) i iC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (cntl_cost stepsCM h hC) cnt cntC) n nC) i iC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_no_height := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (no_height_cost _ ?h ?hC) ?n ?nC) ?k ?kC) ?i ?iC) ?H ?HC)] =>
     let Hc := fresh "Hno_height" in
     have Hc := (no_height_time h hC n nC k kC i iC H HC : (@cost T (extract (extract (extract (extract (no_height_cost stepsCM h hC) n nC) k kC) i iC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (no_height_cost stepsCM h hC) n nC) k kC) i iC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_cnt_lift := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (cnt_lift_cost _ ?h ?hC) ?cnt ?cntC) ?n ?nC) ?k ?kC) ?i ?iC) ?H ?HC)] =>
     let Hc := fresh "Hcnt_lift" in
     have Hc := (cnt_lift_time h hC cnt cntC n nC k kC i iC H HC : (@cost T (extract (extract (extract (extract (extract (cnt_lift_cost stepsCM h hC) cnt cntC) n nC) k kC) i iC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (cnt_lift_cost stepsCM h hC) cnt cntC) n nC) k kC) i iC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_rmin := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (rmin_cost _ ?tbl ?tblC) ?n ?nC) ?u ?uC) ?h ?hC) ?b ?bC) ?acc ?accC) ?H ?HC)] =>
     let Hc := fresh "Hrmin" in
     have Hc := (rmin_time tbl tblC n nC u uC h hC b bC acc accC H HC : (@cost T (extract (extract (extract (extract (extract (extract (rmin_cost stepsCM tbl tblC) n nC) u uC) h hC) b bC) acc accC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (extract (rmin_cost stepsCM tbl tblC) n nC) u uC) h hC) b bC) acc accC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma negb_time b w : (cost (negb_cost stepsCM b w) <= 2)%nat.
 Proof. unfold negb_cost. destruct w; cbn; lia. Qed.
 Ltac gen_negb := repeat match goal with |- context [@cost ?T (negb_cost stepsCM ?b ?w)] =>
     let Hc := fresh "Hnegb" in
     have Hc := (negb_time b w : (@cost T (negb_cost stepsCM b w) <= _)%nat);
-    revert Hc; generalize (@cost T (negb_cost stepsCM b w)); intros ? Hc end.
-Ltac fin_if2 := gen_negb; repeat (rewrite cost_if; cbn beta iota);
-  repeat match goal with |- context [if ?b then _ else _] => destruct b end; cbn; lia.
+    abstract_bound Hc end.
+Ltac fin_if2 := gen_negb; fin_if.
 
 Lemma active_time ex exC h hC n nC s sC t tC v vC :
   (cost (extract (extract (extract (extract (extract (active_cost stepsCM ex exC) h hC) n nC) s sC) t tC) v vC) <= 60)%nat.
-Proof. unfold active_cost. cost_simpl. fin_if2. Qed.
+Proof.
+  destruct (0 <? ex.[v]) eqn:Eex;
+    destruct (h.[v] <? n) eqn:Eh;
+    destruct (v =? s) eqn:Es;
+    destruct (v =? t) eqn:Et;
+    unfold active_cost, negb_cost; cost_simpl;
+    rewrite ?Eex ?Eh ?Es ?Et; cost_simpl; lia.
+Qed.
 Ltac gen_active := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (active_cost _ ?ex ?exC) ?h ?hC) ?n ?nC) ?s ?sC) ?t ?tC) ?v ?vC)] =>
     let Hc := fresh "Hactive" in
     have Hc := (active_time ex exC h hC n nC s sC t tC v vC : (@cost T (extract (extract (extract (extract (extract (active_cost stepsCM ex exC) h hC) n nC) s sC) t tC) v vC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (active_cost stepsCM ex exC) h hC) n nC) s sC) t tC) v vC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma adm_time tbl tblC h hC n nC u uC v vC :
   (cost (extract (extract (extract (extract (adm_cost stepsCM tbl tblC) h hC) n nC) u uC) v vC) <= 60)%nat.
@@ -3958,16 +4010,17 @@ Lemma liftF_time n nC k kC y yC o oC :
 Proof. unfold liftF_cost. cost_simpl. fin_if. Qed.
 
 Lemma layers_time tbl tblC n nC L LC d dC H HC :
-  (cost (extract (extract (extract (extract (layers_cost stepsCM tbl tblC) n nC) L LC) d dC) H HC) <= Z.to_nat (gap n L) * ((Z.to_nat (φ n) * 90 + 100) * Z.to_nat (φ n) + Z.to_nat (φ n) * 30 + 100) + 10)%nat.
+   (cost (extract (extract (extract (extract (layers_cost stepsCM tbl tblC) n nC) L LC) d dC) H HC) <= Z.to_nat (gap n L) * ((Z.to_nat (φ n) * 90 + 100) * Z.to_nat (φ n) + Z.to_nat (φ n) * 30 + 98) + 10)%nat.
 Proof.
   unfold layers_cost. cbn.
   match goal with |- context [@cost ?T (?G tbl tblC n nC L LC d dC H HC)] =>
     assert (HG : forall kk L LC d dC H HC, (Z.to_nat (gap n L) <= kk)%nat ->
-       (cost (G tbl tblC n nC L LC d dC H HC) <= kk * ((Z.to_nat (φ n) * 90 + 100) * Z.to_nat (φ n) + Z.to_nat (φ n) * 30 + 100) + 10)%nat) end.
+       (cost (G tbl tblC n nC L LC d dC H HC) <= kk * ((Z.to_nat (φ n) * 90 + 100) * Z.to_nat (φ n) + Z.to_nat (φ n) * 30 + 98) + 10)%nat) end.
   { induction kk as [|kk IH]; intros L' LC' d' dC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (L' <? n) (bool_w (L' <? n))) as HB;
-      cost_destruct (bdec (L' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (L' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - zl has_val_cost 4%nat. gen_has_val. rewrite gap0 in Hhas_val. cost_destruct (has_val d' n L' 0 (wf0 n 0)); cost_simpl; [zl lscan_cost 5%nat; gen_lscan; rewrite gap0 in Hlscan; match goal with |- context [@cost ?T (?G' tbl tblC n nC (L' + 1)%uint63 ?w ?d2 ?dC2 ?hh ?ee)] => have HI := (IH (L' + 1)%uint63 w d2 dC2 hh ee (gap_S _ _ _ Hk e) : (@cost T (G' tbl tblC n nC (L' + 1)%uint63 w d2 dC2 hh ee) <= _)%nat) end; nia | lia].
@@ -3986,7 +4039,8 @@ Proof.
   { induction kk as [|kk IH]; intros i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - zl active_cost 6%nat. gen_active. cost_destruct (active ex h n s t i'); cost_simpl; [lia | match goal with |- context [@cost ?T (?G' ex exC h hC n nC s sC t tC (i' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' ex exC h hC n nC s sC t tC (i' + 1)%uint63 w hh ee) <= _)%nat) end; lia].
@@ -4000,29 +4054,30 @@ Qed.
 Ltac gen_layers := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (layers_cost _ ?tbl ?tblC) ?n ?nC) ?L ?LC) ?d ?dC) ?H ?HC)] =>
     let Hc := fresh "Hlayers" in
     have Hc := (layers_time tbl tblC n nC L LC d dC H HC : (@cost T (extract (extract (extract (extract (layers_cost stepsCM tbl tblC) n nC) L LC) d dC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (layers_cost stepsCM tbl tblC) n nC) L LC) d dC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_find_act := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (find_act_cost _ ?ex ?exC) ?h ?hC) ?n ?nC) ?s ?sC) ?t ?tC) ?i ?iC) ?H ?HC)] =>
     let Hc := fresh "Hfind_act" in
     have Hc := (find_act_time ex exC h hC n nC s sC t tC i iC H HC : (@cost T (extract (extract (extract (extract (extract (extract (find_act_cost stepsCM ex exC) h hC) n nC) s sC) t tC) i iC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (extract (find_act_cost stepsCM ex exC) h hC) n nC) s sC) t tC) i iC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_adm := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (adm_cost _ ?tbl ?tblC) ?h ?hC) ?n ?nC) ?u ?uC) ?v ?vC)] =>
     let Hc := fresh "Hadm" in
     have Hc := (adm_time tbl tblC h hC n nC u uC v vC : (@cost T (extract (extract (extract (extract (adm_cost stepsCM tbl tblC) h hC) n nC) u uC) v vC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (adm_cost stepsCM tbl tblC) h hC) n nC) u uC) v vC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_enq_pos := repeat match goal with |- context [@cost ?T (extract (extract (enq_pos_cost _ ?qh ?qhC) ?ql ?qlC) ?n ?nC)] =>
     let Hc := fresh "Henq_pos" in
     have Hc := (enq_pos_time qh qhC ql qlC n nC : (@cost T (extract (extract (enq_pos_cost stepsCM qh qhC) ql qlC) n nC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (enq_pos_cost stepsCM qh qhC) ql qlC) n nC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma bfs_time tbl tblC n nC t tC :
   (cost (extract (extract (bfs_cost stepsCM tbl tblC) n nC) t tC) <= Z.to_nat (φ n) * ((Z.to_nat (φ n) * 90 + 100) * Z.to_nat (φ n) + Z.to_nat (φ n) * 30 + 100) + 40)%nat.
 Proof.
-  unfold bfs_cost. cost_simpl. prim_simpl. zl layers_cost 4%nat. gen_layers. rewrite gap0 in Hlayers. lia.
+  unfold bfs_cost. cost_simpl. prim_simpl. zl layers_cost 4%nat. gen_layers. rewrite gap0 in Hlayers.
+  nia.
 Qed.
 Ltac gen_bfs := repeat match goal with |- context [@cost ?T (extract (extract (bfs_cost _ ?tbl ?tblC) ?n ?nC) ?t ?tC)] =>
     let Hc := fresh "Hbfs" in
     have Hc := (bfs_time tbl tblC n nC t tC : (@cost T (extract (extract (bfs_cost stepsCM tbl tblC) n nC) t tC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (bfs_cost stepsCM tbl tblC) n nC) t tC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma glob_time tbl tblC n nC t tC h hC :
   (cost (extract (extract (extract (glob_cost stepsCM tbl tblC) n nC) t tC) h hC)
@@ -4042,20 +4097,25 @@ Qed.
 Lemma count_time h hC n nC :
   (cost (extract (count_cost stepsCM h hC) n nC) <= Z.to_nat (φ n) * 100 + 100)%nat.
 Proof.
-  unfold count_cost. cost_simpl. prim_simpl. zl cntl_cost 4%nat. gen_cntl. rewrite gap0 in Hcntl. lia.
+  unfold count_cost. cost_simpl. prim_simpl. zl cntl_cost 4%nat. gen_cntl. rewrite gap0 in Hcntl.
+  pose proof (uint_succ_size_le n) as Hsize.
+  match type of Hmake with (?c <= _)%nat =>
+    change (c <= 1 + Z.to_nat (φ (n + 1)))%nat in Hmake
+  end.
+  lia.
 Qed.
 Ltac gen_glob := repeat match goal with |- context [@cost ?T (extract (extract (extract (glob_cost _ ?tbl ?tblC) ?n ?nC) ?t ?tC) ?h ?hC)] =>
     let Hc := fresh "Hglob" in
     have Hc := (glob_time tbl tblC n nC t tC h hC : (@cost T (extract (extract (extract (glob_cost stepsCM tbl tblC) n nC) t tC) h hC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (glob_cost stepsCM tbl tblC) n nC) t tC) h hC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_lift := repeat match goal with |- context [@cost ?T (extract (extract (lift_cost _ ?h ?hC) ?n ?nC) ?k ?kC)] =>
     let Hc := fresh "Hlift" in
     have Hc := (lift_time h hC n nC k kC : (@cost T (extract (extract (lift_cost stepsCM h hC) n nC) k kC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (lift_cost stepsCM h hC) n nC) k kC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_count := repeat match goal with |- context [@cost ?T (extract (count_cost _ ?h ?hC) ?n ?nC)] =>
     let Hc := fresh "Hcount" in
     have Hc := (count_time h hC n nC : (@cost T (extract (count_cost stepsCM h hC) n nC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (count_cost stepsCM h hC) n nC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 
 
@@ -4063,12 +4123,15 @@ Ltac fix_of f := let b := eval cbv beta delta [f] in (f stepsCM) in
   match b with context [?F] => is_fix F; exact F end.
 Definition mloop_fix := ltac:(fix_of mloop_cost).
 
-Ltac head_of t := lazymatch t with ?f _ => head_of f | _ => t end.
-Ltac pair_rec F := repeat match goal with |- context [?t] =>
-  let h := head_of t in constr_eq h F;
-  lazymatch type of t with CostM _ =>
+(* Each transition makes exactly one recursive call, with paired value
+   and witness arguments. Select it before examining the call's arguments. *)
+Ltac pair_rec F := match goal with
+  | |- context [F ?n ?nC ?s ?sC ?t ?tC ?a ?aC ?b ?bC ?d ?dC ?e ?eC
+      ?f ?fC ?g ?gC ?h ?hC ?i ?iC ?j ?jC ?k ?kC ?p ?pC] =>
     let r := fresh "r" in let Er := fresh "Er" in
-    remember t as r eqn:Er; destruct r as [? ?] end end.
+    remember (F n nC s sC t tC a aC b bC d dC e eC f fC g gC h hC i iC
+      j jC k kC p pC) as r eqn:Er; destruct r as [? ?]
+  end.
 Lemma bdec_expr_time b (mb : CostM (bool_cost stepsCM b)) :
   (cost (expr_app (pure (bdec_cost stepsCM)) b mb) <= cost mb + 3)%nat.
 Proof.
@@ -4077,11 +4140,34 @@ Qed.
 Ltac hide_bdec := match goal with |- context [@cost ?T (expr_app (pure (bdec_cost stepsCM)) ?b ?mb)] =>
   let Hb := fresh "Hbd" in
   have Hb := (bdec_expr_time b mb : (@cost T (expr_app (pure (bdec_cost stepsCM)) b mb) <= _)%nat);
-  revert Hb; generalize (@cost T (expr_app (pure (bdec_cost stepsCM)) b mb)); intros ? Hb;
+  abstract_bound Hb;
   cbn in Hb end.
 
 
-Ltac rnd t := rewrite ?cost_cast ?cost_expr_step ?cost_expr_seq; hide_bdec; cost_destruct t; cbn beta iota zeta delta [Acc_inv].
+Ltac rnd t :=
+  first [hide_bdec | lazymatch t with bdec ?b =>
+    let HB := fresh "Hbd" in
+    pose proof (bdec_time b (bool_w b)) as HB; unfold bool_w in HB;
+    cost_align HB; abstract_bound HB
+  end];
+  repeat match goal with
+  | |- context [@cost ?T (bdec_cost stepsCM ?b ?w)] =>
+    let HB := fresh "Hdecision" in
+    pose proof (bdec_time b w) as HB;
+    abstract_bound HB
+  end;
+  let E := fresh "e" in
+  first [cost_destruct_witness t as [E | E] |
+    hide_indexed_charges t;
+    match goal with
+    | w : sumbool_cost stepsCM _ _ ?index |- _ =>
+      unify index t;
+      generalize w; clear w; generalize index;
+      let result := fresh "result" in
+      let witness := fresh "witness" in
+      intros result witness; destruct witness as [E | E]
+    end];
+  cbn beta iota zeta delta [Acc_inv].
 
 Ltac zlH f n H := repeat match type of H with context [@cost ?T ?X] =>
   let d := depth_of f X in
@@ -4095,7 +4181,11 @@ Ltac gen_all := gen_adm; gen_enq_pos; gen_active; gen_rmin; gen_no_height; gen_c
   gen_count; gen_find_act; gen_negb.
 
 
-Ltac procH H := rewrite ?cost_price ?cost_step ?extract_step in H.
+Ltac procH H :=
+  repeat progress (
+    rewrite ?cost_bind ?cost_step ?extract_step
+      ?cost_expr_app ?cost_expr_indc ?extract_pure ?cost_pure in H;
+    cbn beta iota in H).
 Ltac genH_adm H := match type of H with context [@cost ?T (extract (extract (extract (extract (adm_cost _ ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC)] =>
   let Hc := fresh "Hadm" in
   have Hc := (adm_time a aC b bC c cC d dC e eC : (@cost T (extract (extract (extract (extract (adm_cost stepsCM a aC) b bC) c cC) d dC) e eC) <= _)%nat) end.
@@ -4104,14 +4194,82 @@ Ltac genH_find_act H := match type of H with context [@cost ?T (extract (extract
   have Hc := (find_act_time a aC b bC c cC d dC e eC f fC g gC : (@cost T (extract (extract (extract (extract (extract (extract (find_act_cost stepsCM a aC) b bC) c cC) d dC) e eC) f fC) g gC) <= _)%nat) end.
 Lemma if_same_nat (b : bool) (x : nat) : (if b then x else x) = x.
 Proof. destruct b; reflexivity. Qed.
-Ltac fin_br := repeat (rewrite cost_if; cbn beta iota); cbn [cost]; rewrite ?if_same_nat;
+Lemma bool_apply_cost_bound (W V : bool -> Type)
+    (run : forall b, W b -> (nat * V b)%type) b (w : W b) c :
+  (forall z, (cost (run true z) <= c)%nat) ->
+  (forall z, (cost (run false z) <= c)%nat) ->
+  (cost (run b w) <= c)%nat.
+Proof. destruct b; auto. Qed.
+
+Ltac bound_bool_charges :=
+  repeat match goal with
+  | |- context [@cost ?T ?m] =>
+    lazymatch m with ?f ?w =>
+    lazymatch f with (if ?b then _ else _) =>
+      let abs := eval pattern b in f in
+      lazymatch abs with ?run b =>
+        let HB := fresh "Hbranch" in
+        assert (HB : (@cost T m <= 100)%nat) by
+          (apply (bool_apply_cost_bound _ _ run b w 100);
+            intros; cbn [cost]; lia);
+        abstract_bound HB
+      end
+    end end
+  end.
+Ltac zero_bool_charges :=
+  repeat match goal with
+  | |- context [@cost ?T (?f ?w)] =>
+    lazymatch f with
+    | (if ?b then _ else _) => cost_bool_charge b 0%nat
+    end
+  end.
+Ltac fin_br := cost_bookkeeping; cbn [cost]; rewrite ?if_same_nat;
   repeat match goal with |- context [match ?b with true => ?x | false => ?y end] =>
     let Hif := fresh "Hif" in
     assert (Hif : ((if b then x else y) <= x + y)%nat) by (destruct b; lia);
-    revert Hif; generalize (if b then x else y); intros ? Hif end; cbn [cost] in *.
+    revert Hif; generalize (if b then x else y); intros ? Hif end;
+  cbn [cost] in *; zero_bool_charges;
+  repeat rewrite Pos2Z.inj_succ;
+  rewrite ?Zpos_P_of_succ_nat.
 
 Lemma glob_le M : (M * ((M * 90 + 100) * M + M * 30 + 100) + M * 90 + 100 <= (M + 1) * (M + 1) * (M + 1) * 400)%nat.
 Proof. nia. Qed.
+
+Lemma amort_step_bound (c : nat) (p q b : Z) :
+  (Z.of_nat c <= p + b)%Z -> (p + 1000 <= q)%Z ->
+  (Z.of_nat (c + 1000) <= q + b)%Z.
+Proof. rewrite Nat2Z.inj_add. lia. Qed.
+
+Lemma amort_relabel_bound (c N : nat) (n p q : Z) (b : bool) :
+  Z.of_nat N = n ->
+  (Z.of_nat c <= p + 1000 * (n + 1))%Z ->
+  (p + (1000 * (n + 1) +
+    (if b then 1000 * (n + 1) * (n + 1) * (n + 1) else 0)) <= q)%Z ->
+  (Z.of_nat ((c + (N + 1) * 1000 +
+    (if b then (N + 1) * (N + 1) * (N + 1) * 1000 else 0))%nat) <=
+    q + 1000 * (n + 1))%Z.
+Proof.
+  intros E Hc Hp; destruct b;
+    repeat first [rewrite Nat2Z.inj_add | rewrite Nat2Z.inj_mul];
+    change (Z.of_nat 1000) with 1000%Z;
+    change (Z.of_nat 1) with 1%Z;
+    rewrite E; nia.
+Qed.
+
+Ltac nat_of_positive_cost p :=
+  lazymatch p with
+  | Pos.succ ?q =>
+    let n := nat_of_positive_cost q in constr:(S n)
+  | Pos.of_succ_nat ?n => constr:(S n)
+  end.
+
+Ltac restore_nat_cost_goal :=
+  lazymatch goal with
+  | |- (Z.pos ?p <= Z.of_nat ?b)%Z =>
+    let a := nat_of_positive_cost p in
+    change (Z.of_nat a <= Z.of_nat b)%Z;
+    apply (proj1 (Nat2Z.inj_le a b))
+  end.
 
 Ltac get_rec IH St I' Q' :=
   match goal with Er : (?c0, ?a0) = mloop_fix _ ?nC1 _ ?sC1 _ ?tC1 ?tb ?tbC ?e1 ?eC ?h1 ?hC1 ?cr ?crC ?cn ?cnC ?q1 ?qC1 ?qh1 ?qhC1 ?ql1 ?qlC1 ?cu1 ?cuC1 ?rl1 ?rlC1 ?H1 ?HC1 |- _ =>
@@ -4126,21 +4284,30 @@ Hypothesis Ht : (φ t < φ n)%Z.
 Hypothesis Hst : s <> t.
 Hypothesis Hcp : forall a b, (0 <= cp a b <= 2147483648)%Z.
 
+Local Opaque mloop.
 Lemma mloop_time : forall S, Acc (StepR n s t) S -> Inv n s t cp S -> QOK n s t S ->
   forall nC sC tC tbl tblC ex exC h hC cur curC cnt cntC q qC qh qhC ql qlC cu cuC rl rlC H HC,
   S = mkst tbl ex h cur cnt q qh ql cu rl ->
   (Z.of_nat (cost (mloop_fix n nC s sC t tC tbl tblC ex exC h hC cur curC cnt cntC q qC qh qhC ql qlC cu cuC rl rlC H HC))
      <= Pot n s t 1000 S + 1000 * (φ n + 1))%Z.
-Proof.
+Proof using Hcp Hst Ht Hs Hn.
   intros S A. induction A as [S _ IH].
   intros I Q nC sC tC tbl tblC ex exC h hC cur curC cnt cntC q qC qh qhC ql qlC cu cuC rl rlC H HC ES. subst S.
   assert (PN : (0 <= Pot n s t 1000 (mkst tbl ex h cur cnt q qh ql cu rl))%Z) by (eapply Pot_nonneg; eauto; lia).
   assert (EM : Z.of_nat (Z.to_nat (φ n)) = φ n) by lia.
   destruct H as [g].
-  cost_unfold_fix. cbn beta iota zeta.
-  rnd (bdec (cu <? n)).
-  - rnd (bdec (cur.[cu] <? n)).
-    + rnd (bdec (adm tbl h n cu cur.[cu])).
+  PhasedNormalization.unfold_fix. cbn beta iota zeta.
+  (* Expose the guard before normalizing the large, mutually exclusive
+     continuations.  Bookkeeping only needs the natural cost projection. *)
+  Ltac expose_mloop_guard := match goal with |- (Z.of_nat ?c <= _)%Z =>
+    let c' := fresh "normalized" in evar (c' : nat);
+    let E := fresh "Ecost" in
+    assert (E : c = c') by (unfold c'; cost_bookkeeping; reflexivity);
+    rewrite E; subst c'; clear E
+  end.
+  expose_mloop_guard. rnd (bdec (cu <? n)).
+  - expose_mloop_guard. rnd (bdec (cur.[cu] <? n)).
+    + expose_mloop_guard. rnd (bdec (adm tbl h n cu cur.[cu])).
       * (* push *)
         pair_rec mloop_fix.
         pose proof (step_push n s t tbl ex h cur cnt q qh ql cu rl e e0 e1) as St.
@@ -4150,10 +4317,15 @@ Proof.
         unfold scost in Am. cbn [s_cu s_cur] in Am. rewrite e e0 in Am.
         match goal with |- (Z.of_nat (cost (?c0, _) + _) <= _)%Z => idtac | _ => idtac end.
         match type of HI with (Z.of_nat ?c0 <= _)%Z =>
-          apply (Z.le_trans _ (Z.of_nat (c0 + 1000))); [|lia] end.
-        apply Nat2Z.inj_le. cost_simpl. zl_all. gen_all. prim_simpl.
-        procH Hbd1. zlH adm_cost 4%nat Hbd1. genH_adm Hbd1.
-        fin_br; lia.
+          apply (Z.le_trans _ (Z.of_nat (c0 + 1000)));
+          [|eapply amort_step_bound; [exact HI | exact Am]] end.
+        cost_simpl. zl_all. gen_all. prim_simpl.
+        fin_br; cost_simpl; zl_all; gen_all; prim_simpl;
+          zero_bool_charges;
+          bound_bool_charges;
+          repeat rewrite Pos2Z.inj_succ;
+          rewrite ?Zpos_P_of_succ_nat;
+          first [restore_nat_cost_goal | idtac]; lia.
       * (* advance *)
         pair_rec mloop_fix.
         pose proof (step_adv n s t tbl ex h cur cnt q qh ql cu rl e e0 e1) as St.
@@ -4162,9 +4334,9 @@ Proof.
         get_rec IH St I' Q'.
         unfold scost in Am. cbn [s_cu s_cur] in Am. rewrite e e0 in Am.
         match type of HI with (Z.of_nat ?c0 <= _)%Z =>
-          apply (Z.le_trans _ (Z.of_nat (c0 + 1000))); [|lia] end.
-        apply Nat2Z.inj_le. cost_simpl. zl_all. gen_all. prim_simpl.
-        procH Hbd1. zlH adm_cost 4%nat Hbd1. genH_adm Hbd1.
+          apply (Z.le_trans _ (Z.of_nat (c0 + 1000)));
+          [|eapply amort_step_bound; [exact HI | exact Am]] end.
+        cost_simpl. zl_all. gen_all. prim_simpl.
         fin_br; lia.
     + (* relabel *)
       pair_rec mloop_fix.
@@ -4175,15 +4347,41 @@ Proof.
       unfold scost in Am. cbn [s_cu s_cur s_rl] in Am. rewrite e e0 in Am.
       match type of HI with (Z.of_nat ?c0 <= _)%Z =>
         apply (Z.le_trans _ (Z.of_nat (c0 + (Z.to_nat (φ n) + 1) * 1000 + (if (n <=? rl + 1)%uint63 then (Z.to_nat (φ n) + 1) * (Z.to_nat (φ n) + 1) * (Z.to_nat (φ n) + 1) * 1000 else 0)%nat)));
-        [|match type of Am with (?P1 + _ <= _)%Z => revert HI Am; generalize P1; intros p1 HI Am end; clear -HI Am PN EM Hn; destruct (n <=? rl + 1)%uint63; nia] end.
-      apply Nat2Z.inj_le. clear St I' Q' HI Am IH.
-      cost_simpl. clear i. zl_all. gen_all. prim_simpl.
+        [|eapply amort_relabel_bound; [exact EM | exact HI | exact Am]] end.
+       clear St I' Q' HI Am IH.
+       apply (proj1 (Nat2Z.inj_le _ _)).
+       match goal with |- (?lhs <= ?rhs)%nat =>
+         pose (budget := rhs); assert (Ebudget : budget = rhs) by reflexivity;
+         change (lhs <= budget)%nat; clearbody budget
+       end.
+       cost_simpl. clear i. zl_all. gen_all. prim_simpl. rewrite Ebudget. clear Ebudget budget.
       rewrite ?gap0 in Hrmin Hno_height Hcnt_lift.
       pose proof (Nat.le_trans _ _ _ Hglob (glob_le (Z.to_nat (φ n)))) as HG. clear Hglob.
       revert HG. generalize ((Z.to_nat (φ n) + 1) * (Z.to_nat (φ n) + 1) * (Z.to_nat (φ n) + 1))%nat. intros Q3 HG.
       cost_destruct (n <=? rl + 1); cost_simpl;
-      fin_br; lia.
-  - rnd (bdec (0 <? ql)).
+      fin_br; zero_bool_charges; bound_bool_charges;
+        repeat match goal with
+        | |- context [@cost ?T ?m] =>
+          lazymatch m with ?f ?w =>
+          lazymatch f with (if ?b then _ else _) =>
+            let abs := eval pattern b in f in
+            lazymatch abs with ?run b =>
+              let HB := fresh "Hrelabel_branch" in
+              assert (HB : (@cost T m <= 200 * Z.to_nat (φ n) + 150)%nat) by
+                (apply (bool_apply_cost_bound _ _ run b w _);
+                  intros; cost_simpl; zl_all; gen_all; prim_simpl;
+                  zero_bool_charges;
+                  repeat match goal with H : context [gap _ 0] |- _ =>
+                    progress rewrite gap0 in H end;
+                  lia);
+              abstract_bound HB
+            end
+          end end
+        end;
+        repeat rewrite Pos2Z.inj_succ;
+        rewrite ?Zpos_P_of_succ_nat;
+        first [restore_nat_cost_goal | idtac]; lia.
+  - expose_mloop_guard. rnd (bdec (0 <? ql)).
     + (* pop *)
       pair_rec mloop_fix.
       pose proof (step_pop n s t tbl ex h cur cnt q qh ql cu rl e e0) as St.
@@ -4192,14 +4390,31 @@ Proof.
       get_rec IH St I' Q'.
       unfold scost in Am. cbn [s_cu] in Am. rewrite e in Am.
       match type of HI with (Z.of_nat ?c0 <= _)%Z =>
-        apply (Z.le_trans _ (Z.of_nat (c0 + 1000))); [|lia] end.
-      apply Nat2Z.inj_le. clear St I' Q' HI Am IH. cost_simpl. clear i. zl_all. gen_all. prim_simpl.
-      fin_br; destruct (qh + 1 =? n); lia.
-    + rnd (bdec (find_act ex h n s t 0 (wf0 n 0) <? n)).
+        apply (Z.le_trans _ (Z.of_nat (c0 + 1000)));
+        [|eapply amort_step_bound; [exact HI | exact Am]] end.
+      clear St I' Q' HI Am IH. cost_simpl. clear i. zl_all. gen_all. prim_simpl.
+      fin_br; cost_simpl; zl_all; gen_all; prim_simpl;
+        zero_bool_charges; bound_bool_charges;
+        repeat rewrite Pos2Z.inj_succ;
+        rewrite ?Zpos_P_of_succ_nat;
+        first [restore_nat_cost_goal | idtac]; lia.
+    + expose_mloop_guard. rnd (bdec (find_act ex h n s t 0 (wf0 n 0) <? n)).
       * exfalso. eapply scan_case; eauto.
-      * apply (Z.le_trans _ (Z.of_nat ((Z.to_nat (φ n) + 1) * 1000))); [|nia].
-        apply Nat2Z.inj_le. cost_simpl. zl_all. gen_all. prim_simpl.
-        rewrite gap0 in Hfind_act. lia.
+       * apply (Z.le_trans _ (Z.of_nat ((Z.to_nat (φ n) + 1) * 1000))).
+         2: { rewrite Nat2Z.inj_mul Nat2Z.inj_add EM.
+              change (Z.of_nat 1) with 1%Z.
+              change (Z.of_nat 1000) with 1000%Z.
+              clear -PN.
+              match type of PN with (0 <= ?P)%Z =>
+                change ((φ n + 1) * 1000 <= P + 1000 * (φ n + 1))%Z
+              end.
+              lia. }
+         cost_simpl. zl_all. gen_all. prim_simpl.
+         rewrite gap0 in Hfind_act.
+         fin_br; zero_bool_charges; bound_bool_charges;
+           repeat rewrite Pos2Z.inj_succ;
+           rewrite ?Zpos_P_of_succ_nat;
+           first [restore_nat_cost_goal | idtac]; lia.
 Qed.
 End ML.
 
@@ -4236,7 +4451,8 @@ Proof.
   { clear H HC. induction j as [|j IH]; intros a' aC' b' bC' [g] HC' Hle Hlt;
       cost_simpl;
       pose proof (bdec_time (b' =? 0)%uint63 (bool_w (b' =? 0)%uint63)) as HB;
-      cost_destruct (bdec (b' =? 0)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (b' =? 0)%uint63) as [e | e]; cost_bookkeeping.
     - lia.
     - exfalso. pose proof (to_Z_bounded b'). pose proof (to_Z_bounded a').
       pose proof (eqb0_false b' e).
@@ -4251,7 +4467,7 @@ Proof.
       match goal with |- context [@cost ?T (?G' b' ?w1 (a' mod b')%uint63 ?w2 ?hh ?ee)] =>
         have HI := (IH b' w1 (a' mod b')%uint63 w2 hh ee
                     : _ -> _ -> (@cost T (G' b' w1 (a' mod b')%uint63 w2 hh ee) <= _)%nat) end.
-      specialize (HI Hle' Hlt'). lia. }
+      specialize (HI Hle' Hlt'). cost_align HI. abstract_bound HI. lia. }
   match goal with |- context [@cost ?T (?G a aC b bC H HC)] =>
     exact (HG _ a aC b bC H HC : _ -> _ -> (@cost T (G a aC b bC H HC) <= _)%nat) end.
 Qed.
@@ -4268,14 +4484,15 @@ Proof.
   destruct H as [g].
   unfold gcd_loop_cost. cost_simpl.
   pose proof (bdec_time (b =? 0)%uint63 (bool_w (b =? 0)%uint63)) as HB.
-  cost_destruct (bdec (b =? 0)%uint63); cost_simpl.
+  unfold bool_w in HB.
+  cost_destruct_witness (bdec (b =? 0)%uint63) as [e | e]; cost_bookkeeping.
   - lia.
   - assert (Hle' : (φ (a mod b) <= φ b)%Z) by lia.
     assert (Hlt' : (φ b * φ (a mod b) < 2 ^ Z.of_nat k)%Z) by (rewrite Hm; lia).
     match goal with |- context [@cost ?T (?G' b ?w1 (a mod b)%uint63 ?w2 ?hh ?ee)] =>
       have HI := (gcd_ord_time b w1 (a mod b)%uint63 w2 hh ee k
                   : _ -> _ -> (@cost T (G' b w1 (a mod b)%uint63 w2 hh ee) <= _)%nat) end.
-    specialize (HI Hle' Hlt'). lia.
+    specialize (HI Hle' Hlt'). cost_align HI. abstract_bound HI. lia.
 Qed.
 
 Lemma prod126 a b : (φ a * φ b < 2 ^ Z.of_nat 126)%Z.
@@ -4291,13 +4508,13 @@ Proof.
   unfold igcd_cost. cost_simpl. zl gcd_loop_cost 2%nat.
   match goal with |- context [@cost ?T (extract (extract (gcd_loop_cost _ a ?aC1) b ?bC1) ?H ?HC)] =>
     have Hc := (gcd_time a aC1 b bC1 H HC 126 (prod126 a b) : (@cost T (extract (extract (gcd_loop_cost stepsCM a aC1) b bC1) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (gcd_loop_cost stepsCM a aC1) b bC1) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
   lia.
 Qed.
 Ltac gen_igcd := repeat match goal with |- context [@cost ?T (extract (igcd_cost _ ?a ?aC) ?b ?bC)] =>
     let Hc := fresh "Higcd" in
     have Hc := (igcd_time a aC b bC : (@cost T (extract (igcd_cost stepsCM a aC) b bC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (igcd_cost stepsCM a aC) b bC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 
 
@@ -4309,7 +4526,7 @@ Qed.
 Ltac gen_capf := repeat match goal with |- context [@cost ?T (extract (extract (capf_cost _ ?x ?xC) ?i ?iC) ?j ?jC)] =>
     let Hc := fresh "Hcapf" in
     have Hc := (capf_time x xC i iC j jC : (@cost T (extract (extract (capf_cost stepsCM x xC) i iC) j jC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (capf_cost stepsCM x xC) i iC) j jC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma gap_le n i : (Z.to_nat (gap n i) <= Z.to_nat (φ n))%nat.
 Proof. unfold gap. pose proof (to_Z_bounded i). lia. Qed.
@@ -4324,7 +4541,8 @@ Proof.
   { induction kk as [|kk IH]; intros tbl' tblC' j' jC' [g] HC' Hk;
       match goal with |- (_ <= ?R)%nat => remember R as RR eqn:ERR end; cost_simpl;
       pose proof (bdec_time (j' <? n) (bool_w (j' <? n))) as HB;
-      cost_destruct (bdec (j' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - zl capf_cost 2%nat. gen_capf. prim_simpl. match goal with |- context [@cost ?T (?G' x xC n nC i iC ?tbl2 ?tblC2 (j' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH tbl2 tblC2 (j' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' x xC n nC i iC tbl2 tblC2 (j' + 1)%uint63 w hh ee) <= _)%nat) end. lia.
@@ -4335,7 +4553,7 @@ Qed.
 Ltac gen_fill_row := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (fill_row_cost _ ?x ?xC) ?n ?nC) ?i ?iC) ?tbl ?tblC) ?j ?jC) ?H ?HC)] =>
     let Hc := fresh "Hfill_row" in
     have Hc := (fill_row_time x xC n nC i iC tbl tblC j jC H HC : (@cost T (extract (extract (extract (extract (extract (fill_row_cost stepsCM x xC) n nC) i iC) tbl tblC) j jC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (fill_row_cost stepsCM x xC) n nC) i iC) tbl tblC) j jC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma fill_tab_time x xC n nC tbl tblC i iC H HC :
   (cost (extract (extract (extract (extract (fill_tab_cost stepsCM x xC) n nC) tbl tblC) i iC) H HC) <= Z.to_nat (gap n i) * (Z.to_nat (φ n) * (100 * 80) + 100) + 10)%nat.
@@ -4347,7 +4565,8 @@ Proof.
   { induction kk as [|kk IH]; intros tbl' tblC' i' iC' [g] HC' Hk;
       match goal with |- (_ <= ?R)%nat => remember R as RR eqn:ERR end; cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
     - zl fill_row_cost 5%nat. gen_fill_row. pose proof (gap_le n i'). match goal with |- context [@cost ?T (?G' x xC n nC ?tbl2 ?tblC2 (i' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH tbl2 tblC2 (i' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' x xC n nC tbl2 tblC2 (i' + 1)%uint63 w hh ee) <= _)%nat) end. nia.
@@ -4358,7 +4577,7 @@ Qed.
 Ltac gen_fill_tab := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (fill_tab_cost _ ?x ?xC) ?n ?nC) ?tbl ?tblC) ?i ?iC) ?H ?HC)] =>
     let Hc := fresh "Hfill_tab" in
     have Hc := (fill_tab_time x xC n nC tbl tblC i iC H HC : (@cost T (extract (extract (extract (extract (fill_tab_cost stepsCM x xC) n nC) tbl tblC) i iC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (fill_tab_cost stepsCM x xC) n nC) tbl tblC) i iC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma sat_time n nC s sC t tC tbl tblC ex exC q qC ql qlC v vC H HC :
   (cost (extract (extract (extract (extract (extract (extract (extract (extract (sat_cost stepsCM n nC) s sC) t tC) tbl tblC) ex exC) q qC) ql qlC) v vC) H HC) <= Z.to_nat (gap n v) * (300) + 10)%nat.
@@ -4370,10 +4589,18 @@ Proof.
   { induction kk as [|kk IH]; intros tbl' tblC' ex' exC' q' qC' ql' qlC' v' vC' [g] HC' Hk;
       match goal with |- (_ <= ?R)%nat => remember R as RR eqn:ERR end; cost_simpl;
       pose proof (bdec_time (v' <? n) (bool_w (v' <? n))) as HB;
-      cost_destruct (bdec (v' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (v' <? n)) as [e | e]; cost_bookkeeping.
     - exfalso. exact (gap_0 _ _ Hk e).
     - lia.
-    - cost_destruct (0 <? tbl'.[s * n + v']); cost_simpl; try cost_destruct (v' =? t); cost_simpl; try cost_destruct (v' =? s); cost_simpl; prim_simpl; gen_negb; match goal with |- context [@cost ?T (?G' n nC s sC t tC ?tbl2 ?tblC2 ?ex2 ?exC2 ?q2 ?qC2 ?ql2 ?qlC2 (v' + 1)%uint63 ?w ?hh ?ee)] => have HI := (IH tbl2 tblC2 ex2 exC2 q2 qC2 ql2 qlC2 (v' + 1)%uint63 w hh ee (gap_S _ _ _ Hk e) : (@cost T (G' n nC s sC t tC tbl2 tblC2 ex2 exC2 q2 qC2 ql2 qlC2 (v' + 1)%uint63 w hh ee) <= _)%nat) end; lia.
+    - match goal with |- context [@cost ?T (?G' n nC s sC t tC ?tbl2 ?tblC2 ?ex2 ?exC2 ?q2 ?qC2 ?ql2 ?qlC2 (v' + 1)%uint63 ?w ?hh ?ee)] =>
+        have HI := (IH tbl2 tblC2 ex2 exC2 q2 qC2 ql2 qlC2 (v' + 1)%uint63 w hh ee
+          (gap_S _ _ _ Hk e) : (@cost T (G' n nC s sC t tC tbl2 tblC2 ex2 exC2 q2 qC2 ql2 qlC2 (v' + 1)%uint63 w hh ee) <= _)%nat);
+        abstract_bound HI
+      end. clear IH.
+      cost_destruct (0 <? tbl'.[s * n + v']); cost_simpl;
+        try cost_destruct (v' =? t); cost_simpl;
+        try cost_destruct (v' =? s); cost_simpl; prim_simpl; gen_negb; lia.
     - lia. }
   match goal with |- context [@cost ?T (?G n nC s sC t tC tbl tblC ex exC q qC ql qlC v vC H HC)] =>
     exact (HG _ tbl tblC ex exC q qC ql qlC v vC H HC (le_n _) : (@cost T (G n nC s sC t tC tbl tblC ex exC q qC ql qlC v vC H HC) <= _)%nat) end.
@@ -4381,7 +4608,7 @@ Qed.
 Ltac gen_sat := repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (extract (extract (sat_cost _ ?n ?nC) ?s ?sC) ?t ?tC) ?tbl ?tblC) ?ex ?exC) ?q ?qC) ?ql ?qlC) ?v ?vC) ?H ?HC)] =>
     let Hc := fresh "Hsat" in
     have Hc := (sat_time n nC s sC t tC tbl tblC ex exC q qC ql qlC v vC H HC : (@cost T (extract (extract (extract (extract (extract (extract (extract (extract (sat_cost stepsCM n nC) s sC) t tC) tbl tblC) ex exC) q qC) ql qlC) v vC) H HC) <= _)%nat);
-    revert Hc; generalize (@cost T (extract (extract (extract (extract (extract (extract (extract (extract (sat_cost stepsCM n nC) s sC) t tC) tbl tblC) ex exC) q qC) ql qlC) v vC) H HC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 
 
@@ -4391,7 +4618,7 @@ Proof. unfold nn_cost. cost_simpl. lia. Qed.
 Ltac gen_nn := repeat match goal with |- context [@cost ?T (nn_cost _ ?x ?xC)] =>
     let Hc := fresh "Hnn" in
     have Hc := (nn_time x xC : (@cost T (nn_cost stepsCM x xC) <= _)%nat);
-    revert Hc; generalize (@cost T (nn_cost stepsCM x xC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 
 
@@ -4408,11 +4635,11 @@ Qed.
 Ltac gen_ss := repeat match goal with |- context [@cost ?T (ss_cost _ ?x ?xC)] =>
     let Hc := fresh "Hss" in
     have Hc := (ss_time x xC : (@cost T (ss_cost stepsCM x xC) <= _)%nat);
-    revert Hc; generalize (@cost T (ss_cost stepsCM x xC)); intros ? Hc end.
+    abstract_bound Hc end.
 Ltac gen_tt := repeat match goal with |- context [@cost ?T (tt_cost _ ?x ?xC)] =>
     let Hc := fresh "Htt" in
     have Hc := (tt_time x xC : (@cost T (tt_cost stepsCM x xC) <= _)%nat);
-    revert Hc; generalize (@cost T (tt_cost stepsCM x xC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma guard_time x xC : (cost (guard_cost stepsCM x xC) <= Z.to_nat (φ (PArray.length x)) * 400 + 400)%nat.
 Proof.
@@ -4422,20 +4649,52 @@ Qed.
 Ltac gen_guard := repeat match goal with |- context [@cost ?T (guard_cost _ ?x ?xC)] =>
     let Hc := fresh "Hguard" in
     have Hc := (guard_time x xC : (@cost T (guard_cost stepsCM x xC) <= _)%nat);
-    revert Hc; generalize (@cost T (guard_cost stepsCM x xC)); intros ? Hc end.
+    abstract_bound Hc end.
+
+#[local] Arguments init_labels_cost : simpl never.
+Lemma init_labels_time n nC s sC t tC p pC :
+  (cost (extract (extract (extract (init_labels_cost stepsCM n nC) s sC) t tC) p pC)
+    <= (Z.to_nat (φ n) + 1)^3 * 1000)%nat.
+Proof.
+  destruct pC as [p pC ql qlC], pC as [p pC q qC], pC as [tb tbC ex exC].
+  unfold init_labels_cost, fst_cost, snd_cost. cost_simpl.
+  zl glob_cost 4%nat. gen_glob. zl count_cost 2%nat. gen_count. prim_simpl.
+  clear -Hglob Hcount Hmake. nia.
+Qed.
 
 Lemma init_state_time x xC :
   (cost (init_state_cost stepsCM x xC) <= (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (100 * 100))%nat.
 Proof.
-  unfold init_state_cost. cost_simpl. gen_nn. gen_ss. gen_tt. zl fill_tab_cost 4%nat. gen_fill_tab.
-  zl sat_cost 8%nat. gen_sat. zl glob_cost 4%nat. gen_glob. zl count_cost 2%nat. gen_count. prim_simpl.
-  match goal with |- context [@extract ?CM ?T ?X] => lazymatch T with prod_cost _ _ _ _ _ (sat ?a ?b ?c ?d ?e ?f ?g ?h ?i) =>
-    generalize (@extract CM T X); generalize (sat a b c d e f g h i) end end.
-  intros o w. destruct w as [p1 p1C ql qlC].
-  destruct p1C as [p2 p2C q qC]. destruct p2C as [tb tbC ex exC].
-  cbn [cost projT1 projT2 fst snd]. prim_simpl.
-  rewrite !gap0 in Hfill_tab Hsat.
-  revert Hss Htt Hfill_tab Hsat Hglob Hcount. generalize (Z.to_nat (φ (PArray.length x))). intros M. intros. nia.
+  set (M := Z.to_nat (φ (PArray.length x))).
+  unfold init_state_cost. cbv zeta.
+  (* Bound each producer before exposing the next bind. Its continuation
+     only needs the result witness and the bound on its charge. *)
+  Local Ltac init_bind bound solve_charge :=
+    lazymatch goal with |- context [cost (bind ?c _)] =>
+      let H := fresh "Hcharge" in
+      assert (H : (cost c <= bound)%nat) by solve_charge;
+      let w := fresh "result" in set (w := c) in *; clearbody w;
+      destruct w as [? ?]; rewrite cost_bind; cbn [cost extract] in *
+    end.
+  init_bind 11%nat ltac:(cost_simpl; gen_nn; lia).
+  init_bind (M*100+51)%nat ltac:(cost_simpl; gen_ss; unfold M; lia).
+  init_bind (M*100+51)%nat ltac:(cost_simpl; gen_tt; unfold M; lia).
+  init_bind (M*(M*(100*80)+100)+M*M+40)%nat ltac:(
+    cost_simpl; zl fill_tab_cost 4%nat; gen_fill_tab; prim_simpl;
+    rewrite gap0 in Hfill_tab; pose proof (uint_mul_size_le (nn x) (nn x));
+    unfold M, nn in *; lia).
+  init_bind (M*310+60)%nat ltac:(
+    cost_simpl; zl sat_cost 8%nat; gen_sat; prim_simpl;
+    rewrite gap0 in Hsat; unfold M, nn in *; lia).
+  cost_simpl.
+  cost_bound init_labels_cost using init_labels_time as Hlabels.
+  zero_partial_calls init_labels_cost. unfold nn in Hlabels.
+  fold M in Hlabels |- *. clearbody M.
+  assert (B : ((M + 1)^3 * 1000 + M * (M * (100 * 80) + 100) +
+    M * M + M * 600 + 500 <=
+    (M + 1) * (M + 1) * (M + 1) * (100 * 100))%nat).
+  { clear -M. cbn [Nat.pow]. zify. ring_simplify. nia. }
+  lia.
 Qed.
 
 
@@ -4480,7 +4739,7 @@ Qed.
 Ltac gen_init_state := repeat match goal with |- context [@cost ?T (init_state_cost _ ?x ?xC)] =>
     let Hc := fresh "Hinit_state" in
     have Hc := (init_state_time x xC : (@cost T (init_state_cost stepsCM x xC) <= _)%nat);
-    revert Hc; generalize (@cost T (init_state_cost stepsCM x xC)); intros ? Hc end.
+    abstract_bound Hc end.
 
 #[local] Arguments nn : simpl never.
 #[local] Arguments ss : simpl never.
@@ -4492,7 +4751,7 @@ Ltac gen_init_state := repeat match goal with |- context [@cost ?T (init_state_c
 Ltac gen_bdec := repeat match goal with |- context [@cost ?T (bdec_cost stepsCM ?b ?w)] =>
     let Hc := fresh "Hbdec" in
     have Hc := (bdec_time b w : (@cost T (bdec_cost stepsCM b w) <= _)%nat);
-    revert Hc; generalize (@cost T (bdec_cost stepsCM b w)); intros ? Hc end.
+    abstract_bound Hc end.
 Lemma proj_bound_tbl S w : (cost (s_tbl_cost stepsCM S w) <= 2)%nat. Proof. destruct w; cbn; lia. Qed.
 Lemma proj_bound_ex S w : (cost (s_ex_cost stepsCM S w) <= 2)%nat. Proof. destruct w; cbn; lia. Qed.
 Lemma proj_bound_h S w : (cost (s_h_cost stepsCM S w) <= 2)%nat. Proof. destruct w; cbn; lia. Qed.
@@ -4516,52 +4775,153 @@ Ltac gen_proj := repeat match goal with
           | have Hc := (proj_bound_ql S w : (@cost T (P stepsCM S w) <= _)%nat)
           | have Hc := (proj_bound_cu S w : (@cost T (P stepsCM S w) <= _)%nat)
           | have Hc := (proj_bound_rl S w : (@cost T (P stepsCM S w) <= _)%nat) ];
-    revert Hc; generalize (@cost T (P stepsCM S w)); intros ? Hc end.
+    abstract_bound Hc end.
 
 Lemma bdec_bound b w : (cost (bdec_cost stepsCM b w) <= 2)%nat.
 Proof. apply bdec_time. Qed.
 
 Local Strategy opaque [init_state guard ss tt nn mloop acc_init amin amax rng_ok fill_tab sat glob count].
+Local Opaque init_state_cost guard_cost ss_cost tt_cost nn_cost
+  s_tbl_cost s_ex_cost s_h_cost s_cur_cost s_cnt_cost s_q_cost
+  s_qh_cost s_ql_cost s_cu_cost s_rl_cost.
+Lemma run_from_time n s t cp (S : st)
+    (Hn : (2 <= φ n <= 1000)%Z) (Hs : (φ s < φ n)%Z) (Ht : (φ t < φ n)%Z)
+    (Hst : s <> t) (Hcp : forall a b, (0 <= cp a b <= 2147483648)%Z)
+    (I : Inv n s t cp S) (Q : QOK n s t S) nC sC tC SC H HC :
+  let M := Z.to_nat (φ n) in
+  (cost (extract (extract (extract (extract (run_from_cost stepsCM n nC)
+    s sC) t tC) S SC) H HC) <=
+    (M+1)*(M+1)*(M+1)*(M+1)*(1000*30) + (M+1)*1000 + 100)%nat.
+Proof.
+  cbv zeta. match goal with |- (?lhs <= ?r)%nat =>
+    pose (budget := r); assert (E : budget = r) by reflexivity;
+    change (lhs <= budget)%nat; clearbody budget
+  end.
+  destruct S. unfold run_from_cost. cost_simpl. zl mloop_cost 13%nat. gen_proj.
+  match goal with |- context [@cost ?T ?X] =>
+    lazymatch X with
+    | extract (extract (extract (extract (extract (extract (extract (extract (extract
+      (extract (extract (extract (extract (mloop_cost _ _ ?a) _ ?b) _ ?c)
+      ?tb ?d) ?ex ?f) ?h ?g) ?cur ?i) ?cnt ?j) ?q ?k) ?qh ?l) ?ql ?m) ?cu ?o) ?rl ?p) ?pr ?pc =>
+      have HM := mloop_time n s t cp Hn Hs Ht Hst Hcp _ H I Q
+        a b c tb d ex f h g cur i cnt j q k qh l ql m cu o rl p pr pc eq_refl;
+      lazymatch type of HM with (_ <= ?r)%Z =>
+        change (Z.of_nat (@cost T X) <= r)%Z in HM end;
+      abstract_bound HM
+    end
+  end.
+  match type of I with Inv _ _ _ _ ?state =>
+    assert (PB : (Pot n s t 1000 state <= 30*1000*((φ n+1)*(φ n+1)*(φ n+1)*(φ n+1)))%Z)
+      by (eapply Pot_bound; eauto; lia) end.
+  have EM : Z.of_nat (Z.to_nat (φ n)) = φ n by lia.
+  match type of HM with (Z.of_nat ?m <= _)%Z =>
+    assert (Hloop : (m <= (Z.to_nat (φ n)+1)*(Z.to_nat (φ n)+1)*
+      (Z.to_nat (φ n)+1)*(Z.to_nat (φ n)+1)*(1000*30) +
+      (Z.to_nat (φ n)+1)*1000)%nat)
+  end.
+  { apply Nat2Z.inj_le. eapply Z.le_trans; [exact HM |].
+    eapply Z.le_trans; [apply Z.add_le_mono_r; exact PB |]. ring_simplify; lia. }
+  rewrite E. gen_proj.
+  match type of Hloop with (_ <= ?r)%nat =>
+    set (loop_budget := r) in *; clearbody loop_budget end.
+  cbv delta [stepsCM] in *. lia.
+Qed.
+
+Local Lemma initialized_loop_budget (M ci cn cs ct loop : nat) :
+  let m := (M+1)%nat in let cube := (m*m*m)%nat in let fourth := (cube*m)%nat in
+  (ci <= cube*(100*100) -> cn <= 10 -> cs <= M*100+50 -> ct <= M*100+50 ->
+   loop <= fourth*(1000*30) + m*1000 + 100 ->
+   S (ci + S (cn + 1 + S (cs + 1) + S (ct + 1) + 1 + S loop)) <= fourth*(1000*45))%nat.
+Proof.
+  cbv zeta. intros.
+  assert (F1 : (1 <= (M+1)*(M+1)*(M+1))%nat) by (clear - M; nia).
+  assert (F2 : ((M+1)*(M+1)*(M+1) <= (M+1)*(M+1)*(M+1)*(M+1))%nat) by (clear - M; nia).
+  assert (F3 : (M+1 <= (M+1)*(M+1)*(M+1))%nat) by (clear - M; nia).
+  lia.
+Qed.
+
+(* Account for the applications while their input computations are arbitrary.
+   In particular, no projection here can evaluate the initialization algorithm. *)
+Local Lemma prepared_charge n s t (S0 : st) H
+    (NI : @CostM stepsCM (int_witness stepsCM n))
+    (SI : @CostM stepsCM (int_witness stepsCM s))
+    (TI : @CostM stepsCM (int_witness stepsCM t))
+    (II : @CostM stepsCM (st_cost stepsCM S0)) :
+  cost (bind II (fun _ =>
+    expr_app (expr_app (expr_app (expr_app (expr_app (pure (run_from_cost stepsCM))
+      n NI) s SI) t TI) S0 (pure (extract II))) H (pure erased_I))) =
+  (cost II + (cost NI + 1 + (cost SI + 1) + (cost TI + 1) + 1 +
+     Datatypes.S (cost (extract (extract (extract (extract
+       (run_from_cost stepsCM n (extract NI)) s (extract SI)) t (extract TI))
+       S0 (extract II)) H erased_I))))%nat.
+Proof.
+  destruct NI, SI, TI, II. cost_simpl. zl run_from_cost 4%nat. lia.
+Qed.
+
+Lemma run_guarded_time x xC Hg HgC :
+  (cost (extract (run_guarded_cost stepsCM x xC) Hg HgC) <=
+   (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (1000 * 45))%nat.
+Proof.
+  unfold run_guarded_cost. cbn [extract pure].
+  rewrite (prepared_charge (nn x) (ss x) (tt x) (init_state x) (acc_init x Hg)
+    (expr_app (pure (nn_cost stepsCM)) x (pure xC))
+    (expr_app (pure (ss_cost stepsCM)) x (pure xC))
+    (expr_app (pure (tt_cost stepsCM)) x (pure xC))
+    (expr_app (pure (init_state_cost stepsCM)) x (pure xC))).
+  destruct (guard_facts x Hg) as [Hn [Hs [Ht [Hst [Hx _]]]]].
+  match goal with |- context [@cost ?T ?X] => lazymatch X with
+    extract (extract (extract (extract (run_from_cost _ ?n ?a) ?s ?b) ?t ?c) ?S ?w) ?H ?HC =>
+    have Hm := run_from_time n s t (cpx x n) S Hn Hs Ht Hst (cp_rng n 0 0 x Hx)
+      (init_inv x Hg) (init_qok x Hg) a b c w H HC;
+    cbv zeta in Hm;
+    exact (initialized_loop_budget (Z.to_nat (φ (PArray.length x)))
+      _ _ _ _ (@cost T X) (init_state_time x xC) (nn_time x xC)
+      (ss_time x xC) (tt_time x xC) Hm)
+    end end.
+Qed.
+
+Local Lemma guarded_case_time (b : bool) (input : @CostM stepsCM (bool_cost stepsCM b))
+    (run : b = true -> int)
+    (body : forall e, @CostM stepsCM (int_witness stepsCM (run e))) k :
+  b = true -> (forall e, (cost (body e) <= k)%nat) ->
+  (cost (step m_case
+    (let d := expr_app (pure (bdec_cost stepsCM)) b input in
+     bind d (fun _ =>
+       (match bdec b as z return
+          sumbool_cost stepsCM _ _ z -> CostM (int_witness stepsCM
+            (match z with left e => run e | right _ => 0%uint63 end)) with
+        | left e => fun _ => body e
+        | right _ => fun _ => pure (int_value stepsCM 0%uint63)
+        end) (extract d)))) <= cost input + k + 10)%nat.
+Proof.
+  intros E B. rewrite cost_step cost_bind cost_expr_app.
+  pose proof (bdec_time b (extract input)) as HB.
+  cbn [extract pure cost] in *.
+  set (decision_charge := cost (bdec_cost stepsCM b (extract input))) in *.
+  clearbody decision_charge.
+  generalize (extract (expr_app (pure (bdec_cost stepsCM)) b input)).
+  destruct (bdec b) as [e|e]; [specialize (B e) | congruence].
+  intros w. change (@m_case stepsCM) with 1%nat.
+  change (@monoid.one stepsCM) with 0%nat. lia.
+Qed.
+
 Lemma impl_time x xC : guard x = true ->
   (cost (mazemovement_impl_cost stepsCM x xC) <=
    (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (Z.to_nat (φ (PArray.length x)) + 1) * (1000 * 50))%nat.
 Proof.
-  intros Hg. match goal with |- (_ <= ?R)%nat => remember R as RR eqn:ERR end.
-  unfold mazemovement_impl_cost. cost_simpl. gen_guard. gen_bdec.
-  cost_destruct (bdec (guard x)); cost_simpl; [|congruence].
-  zl mloop_cost 13%nat. gen_init_state. gen_nn. gen_ss. gen_tt. gen_proj.
-  destruct (guard_facts x Hg) as [Hn [Hs [Ht [Hst [Hx _]]]]].
-  set (S0 := mkst (s_tbl (init_state x)) (s_ex (init_state x)) (s_h (init_state x)) (s_cur (init_state x))
-               (s_cnt (init_state x)) (s_q (init_state x)) (s_qh (init_state x)) (s_ql (init_state x))
-               (s_cu (init_state x)) (s_rl (init_state x))).
-  assert (E0 : S0 = init_state x) by (unfold S0; destruct (init_state x); reflexivity).
-  assert (I0 : Inv (nn x) (ss x) (tt x) (cpx x (nn x)) S0) by (rewrite E0; exact (init_inv x Hg)).
-  assert (Q0 : QOK (nn x) (ss x) (tt x) S0) by (rewrite E0; exact (init_qok x Hg)).
-  match goal with |- context [@cost ?T ?X] => lazymatch X with (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (mloop_cost _ ?n ?nC) ?s ?sC) ?t ?tC) ?tb ?tbC) ?e1 ?eC) ?h1 ?hC) ?cr ?crC) ?cn ?cnC) ?q1 ?qC) ?qh1 ?qhC) ?ql1 ?qlC) ?cu1 ?cuC) ?rl1 ?rlC) ?H ?HC) =>
-    have HM := mloop_time n s t (cpx x (nn x)) Hn Hs Ht Hst (cp_rng (nn x) 0 0 x Hx) S0 (acc_init x e) I0 Q0
-                 nC sC tC tb tbC e1 eC h1 hC cr crC cn cnC q1 qC qh1 qhC ql1 qlC cu1 cuC rl1 rlC H HC eq_refl;
-    change (cost (mloop_fix n nC s sC t tC tb tbC e1 eC h1 hC cr crC cn cnC q1 qC qh1 qhC ql1 qlC cu1 cuC rl1 rlC H HC))
-      with (@cost T X) in HM;
-    revert HM; generalize (@cost T X); intros m HM end end.
-  assert (PB : (Pot (nn x) (ss x) (tt x) 1000 S0 <= 30 * 1000 * ((φ (nn x) + 1) * (φ (nn x) + 1) * (φ (nn x) + 1) * (φ (nn x) + 1)))%Z)
-    by (eapply Pot_bound; eauto; lia).
-  change (nn x) with (PArray.length x) in HM, PB.
-  assert (EM : Z.of_nat (Z.to_nat (φ (PArray.length x))) = φ (PArray.length x))
-    by (pose proof (to_Z_bounded (PArray.length x)); lia).
-  revert HM PB. generalize (Pot (PArray.length x) (ss x) (tt x) 1000 S0). intros P HM PB.
-  set (M := Z.to_nat (φ (PArray.length x))) in *.
-  assert (Hm : (m <= (M + 1) * (M + 1) * (M + 1) * (M + 1) * (1000 * 30) + (M + 1) * 1000)%nat).
-  { rewrite <- EM in HM, PB. clear - HM PB. nia. }
-  subst RR. clearbody M.
-  assert (F1 : (1 <= (M + 1) * (M + 1) * (M + 1))%nat) by nia.
-  assert (F2 : ((M + 1) * (M + 1) * (M + 1) <= (M + 1) * (M + 1) * (M + 1) * (M + 1))%nat) by nia.
-  assert (F3 : (M + 1 <= (M + 1) * (M + 1) * (M + 1))%nat) by nia.
-  revert Hm Hinit_state F1 F2 F3.
-  generalize ((M + 1) * (M + 1) * (M + 1) * (M + 1))%nat. intros Q4. generalize ((M + 1) * (M + 1) * (M + 1))%nat. intros Q3. intros.
-  repeat match goal with H : _ |- _ => lazymatch type of H with (_ <= _)%nat => fail | nat => fail | _ => clear H end end.
-  lia.
+  intros Hg. set (M := Z.to_nat (φ (PArray.length x))).
+  set (q := ((M+1)*(M+1)*(M+1)*(M+1))%nat).
+  unfold mazemovement_impl_cost.
+  eapply Nat.le_trans.
+  - apply (guarded_case_time (guard x) _ (run_guarded x)
+      (fun e => extract (run_guarded_cost stepsCM x xC) e erased_I)
+      (q*(1000*45))%nat Hg).
+    intros e. exact (run_guarded_time x xC e erased_I).
+  - have H := guard_time x xC.
+    change (cost (guard_cost stepsCM x xC) <= M*400+400)%nat in H.
+    change (S (cost (guard_cost stepsCM x xC)) + q*(1000*45) + 10 <= q*(1000*50))%nat.
+    unfold q. clearbody M. nia.
 Qed.
-
 
 Theorem mazemovement_time : exists c1 c2 : nat,
   forall (rooms : list N) (rooms_arr : array uint),
@@ -4574,8 +4934,10 @@ Proof.
   unfold cost1, mazemovement_cost.
   match goal with |- (@cost ?T ?X <= _)%nat =>
     pose proof (impl_time x (witness x) Hg : (@cost T X <= _)%nat) as Hi;
-    revert Hi; generalize (@cost T X); intros c Hi end.
-  assert (Hi' : (c <= (size x + 1) * (size x + 1) * (size x + 1) * (size x + 1) * (1000 * 50))%nat) by exact Hi.
+    abstract_bound Hi end.
+  match type of Hi with (?c <= _)%nat =>
+    assert (Hi' : (c <= (size x + 1) * (size x + 1) * (size x + 1) * (size x + 1) * (1000 * 50))%nat) by exact Hi
+  end.
   subst RR. clear Hi. revert Hi'. generalize (size x + 1)%nat. intros P Hi.
   revert Hi. generalize (P * P * P * P)%nat. intros Q Hi. lia.
 Qed.

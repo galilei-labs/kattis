@@ -131,6 +131,7 @@ Elpi complexity insert.
 Arguments insert_cost : simpl never.
 
 Definition conflict_array := array (pstr * pstr).
+Elpi complexity conflict_array.
 Elpi complexity fst.
 Elpi complexity snd.
 
@@ -1721,11 +1722,13 @@ Lemma gap_stop m i : (i <? m) = false -> Z.to_nat (gap m i) = 0%nat.
 Proof. intros H. assert (~ (φ i < φ m)%Z) by (rewrite <- Uint63.ltb_spec; congruence). unfold gap. lia. Qed.
 
 Ltac absfix := match goal with |- context [?f] => is_fix f; let F := fresh "F" in set (F := f) in *; clearbody F end.
-Ltac csimpl := cbn; cost_reduce; fold_cost; repeat (cost_rewrite; cost_reduce); cbn; fold_cost.
-Ltac cstart := cost_unfold_fix; try absfix; csimpl.
+Ltac csimpl := cost_simpl.
+Ltac cstart := PhasedNormalization.unfold_fix; try absfix; csimpl.
 
 Ltac dbdec := match goal with |- context [cost (bdec_cost stepsCM ?b ?w)] =>
-  let HB := fresh "HB" in pose proof (bdec_time b w) as HB; cost_destruct (bdec b) end.
+  let HB := fresh "HB" in pose proof (bdec_time b w) as HB;
+  unfold bool_w in HB; let E := fresh "e" in
+  cost_destruct_witness (bdec b) as [E | E] end.
 Ltac dif := match goal with |- context [if ?b then _ else _] => cost_destruct b end.
 
 Lemma midp_time lo loC hi hiC : (cost (extract (midp_cost stepsCM lo loC) hi hiC) <= 20)%nat.
@@ -1757,8 +1760,6 @@ Ltac set_simpl :=
       change (cost (extract (set_cost a b c) d e)) with 0%nat
   | |- context [cost (set_cost ?a ?b ?c)] =>
       change (cost (set_cost a b c)) with 0%nat
-  | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
   | |- context [cost (extract (make_cost ?a ?b ?c) ?d ?e)] =>
       change (cost (extract (make_cost a b c) d e)) with 0%nat
   | |- context [cost (make_cost ?a ?b ?c)] =>
@@ -1768,7 +1769,7 @@ Ltac genc X lem :=
   let Hc := fresh "Hc" in
   match goal with |- context [@cost ?T X] =>
     have Hc := (lem : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    let C := fresh "C" in set (C := @cost T X) in *; clearbody C end.
 Ltac gen_midp := z0 midp_cost; repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (midp_cost stepsCM ?a ?aC) ?b ?bC => genc X (midp_time a aC b bC) end end.
 
@@ -1784,13 +1785,13 @@ Proof.
       cstart; dbdec; csimpl.
     all: try (exfalso; pose proof (gap_pos _ _ e); pose proof (zwf_nat _ _ (dec_lo _ _ e)); lia).
     - lia.
-    - gen_midp.
+    - { gen_midp.
       cost_destruct (PrimString.compare K.[midp lo' hi'] s); csimpl.
       all: match goal with |- context [@cost ?T (?G' ?x1 ?x2 ?x3 ?x4 ?a1 ?b1 ?a2 ?b2 ?h ?hc)] =>
         is_var G';
         have HI := (IH a1 b1 a2 b2 h hc ltac:(pose proof (gap_pos _ _ e); pose proof (zwf_nat _ _ (dec_lo _ _ e)); pose proof (zwf_nat _ _ (dec_hi _ _ e)); lia) : (@cost T (G' x1 x2 x3 x4 a1 b1 a2 b2 h hc) <= _)%nat) end.
       all: pose proof (gap_pos _ _ e).
-      all: pose proof (zwf_nat _ _ (dec_lo _ _ e)); pose proof (zwf_nat _ _ (dec_hi _ _ e)); lia.
+      all: pose proof (zwf_nat _ _ (dec_lo _ _ e)); pose proof (zwf_nat _ _ (dec_hi _ _ e)); lia. }
     - lia. }
   match goal with |- context [@cost ?T (?G K KC s sC lo loC hi hiC H HC)] =>
     exact (HG _ lo loC hi hiC H HC (le_n _) : (@cost T (G K KC s sC lo loC hi hiC H HC) <= _)%nat) end.
@@ -1866,11 +1867,13 @@ Ltac gen_ins := zall insert_cost;
 
 Ltac unpack_conflict y yC i :=
   let w := fresh "rowC" in let row := fresh "row" in
-  set (w := array_elems yC i) in *; clearbody w;
+  set (w := array_element yC i) in *; clearbody w;
   set (row := @PArray.get (pstr * pstr) y i) in *;
   change (prod_cost stepsCM pstr (string_cost stepsCM) pstr (string_cost stepsCM) row) in w;
   clearbody row; destruct w;
-  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+  unfold fst_cost, snd_cost;
+  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *;
+  csimpl.
 
 Lemma build_time y yC m mC i iC K KC p pC H HC :
   ((φ m) <= 4194303)%Z -> ((φ i) <= (φ m))%Z ->
@@ -2240,7 +2243,7 @@ Lemma committees_impl_time n a b x xC y yC :
   len b = len a -> (exists members : list String.string, len members = n /\ NoDup members /\ forall member, column_listed a b member -> In member members) -> repr x n -> field_repr fst y a -> field_repr snd y b ->
   (cost (extract (committees_impl_cost stepsCM x xC) y yC)
      <= Z.to_nat (φ (PArray.length y)) * (Z.to_nat (φ x) * 600 + 700)
-        + Z.to_nat (φ x) * (2 * (Z.to_nat (φ x) * 50 + 300) * Z.to_nat (φ x) ^ Z.to_nat (φ x) + 100) + 300)%nat.
+         + Z.to_nat (φ x) * (2 * (Z.to_nat (φ x) * 50 + 300) * Z.to_nat (φ x) ^ Z.to_nat (φ x) + 100) + 800)%nat.
 Proof.
   intros Vn Vm Vp Vmem Hx Hy Hz.
   pose proof (m_small n a y Vn Vm Hy) as Hm.
@@ -2278,7 +2281,30 @@ Proof.
   match goal with H : (?n2 <= Z.to_nat (gap P 1) * _ + 20)%nat |- _ =>
     have Hd := deepen_arith n2 _ _ _ (Z.to_nat (φ x)) H GP ltac:(lia) Pw; clear H end.
   rewrite gap0 in Hc' Hf.
-  clear -Hc' Hf Hd ER pC. destruct (p <? 1); cbn; subst RHS; lia.
+  repeat match goal with
+  | |- context [cost (extract (extract (make_cost stepsCM ?A ?W) ?nn ?wn) ?d ?wd)] =>
+      let HM := fresh "HM" in
+      pose proof (cost_array_make_saturated_le A W nn wn d wd) as HM;
+      let CM := fresh "CM" in
+      set (CM := cost (extract (extract (make_cost stepsCM A W) nn wn) d wd)) in *;
+      clearbody CM
+  end.
+  assert (Em : φ (PArray.length y + PArray.length y) = (2 * φ (PArray.length y))%Z) by sia.
+  pose proof (uint_mul_size_le p p) as Hpp.
+  destruct (p <? 1).
+  all: cbn.
+  all: subst RHS.
+  all: refold.
+  all: assert (HM' : (CM <= 211)%nat) by (clear -HM Em Hm; lia).
+  all: assert (HM0' : (CM0 <= 226)%nat) by (
+    clear -HM0 Hpp Bp Hpx HN;
+    assert (Hp15 : (Z.to_nat (φ p) <= 15)%nat) by lia;
+    nia).
+  all: assert (HM1' : (CM1 <= 16)%nat) by (clear -HM1 HP HN; lia).
+  all: clear -Hc' Hf Hd HM' HM0' HM1'.
+  (* Discard the representation and search invariants before nonlinear
+     arithmetic: only the loop charges and linear allocation bounds remain. *)
+  all: nia.
 Qed.
 
 

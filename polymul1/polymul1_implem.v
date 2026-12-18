@@ -594,18 +594,6 @@ From Stdlib Require Import ssreflect.
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
 Proof. destruct w; cbn; lia. Qed.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
-
 Ltac z0 f := repeat match goal with |- context [cost (f ?a ?b ?c)] => change (cost (f a b c)) with 0%nat end.
 Ltac z1 f := repeat match goal with |- context [cost (extract (f ?a ?b ?c) ?d ?e)] =>
   change (cost (extract (f a b c) d e)) with 0%nat end.
@@ -629,13 +617,14 @@ Proof.
   { induction m as [|m IH]; intros j' jC' r' rC' [g] HC' Hm;
       cost_simpl;
       pose proof (bdec_time (j' <? lb)%uint63 (bool_w (j' <? lb)%uint63)) as HB;
-      cost_destruct (bdec (j' <? lb)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? lb)%uint63) as [e ew | e ew]; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
       assert (Hm' : (Z.to_nat (gap lb (j' + 1)) <= m)%nat).
       { unfold gap in *. assert (φ (j' + 1) = φ j' + 1)%Z by (zify; Z.to_euclidean_division_equations; lia). lia. }
-      set_simpl. z0 row_loop_cost; z1 row_loop_cost; z2 row_loop_cost; z3 row_loop_cost; z4 row_loop_cost; z5 row_loop_cost.
+      simplify_array_set_costs. z0 row_loop_cost; z1 row_loop_cost; z2 row_loop_cost; z3 row_loop_cost; z4 row_loop_cost; z5 row_loop_cost.
       match goal with |- context [@cost ?T (?G' y yC ai aiC i iC lb lbC (j' + 1)%uint63 ?w ?d ?dC ?a ?e)] =>
         have HI := (IH (j' + 1)%uint63 w d dC a e Hm' : (@cost T (G' y yC ai aiC i iC lb lbC (j' + 1)%uint63 w d dC a e) <= _)%nat) end.
       lia.
@@ -644,11 +633,9 @@ Proof.
     exact (HG _ j jC r rC H HC (le_n _) : (@cost T (G y yC ai aiC i iC lb lbC j jC r rC H HC) <= _)%nat) end.
 Qed.
 
-Ltac gen_row := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (row_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
-    let Hc := fresh "Hrow" in
-    have Hc := (row_loop_time a aC b bC c cC d dC e eC f fC g gC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+Ltac gen_row :=
+  cost_peel;
+  cost_bound row_loop_cost using row_loop_time as Hrow.
 
 Lemma rows_loop_time x xC y yC la laC lb lbC i iC r rC H HC :
   (cost (extract (extract (extract (extract (extract (extract (rows_loop_cost stepsCM x xC) y yC) la laC) lb lbC) i iC) r rC) H HC)
@@ -662,7 +649,8 @@ Proof.
   { induction m as [|m IH]; intros i' iC' r' rC' [g] HC' Hm;
       cost_simpl;
       pose proof (bdec_time (i' <? la)%uint63 (bool_w (i' <? la)%uint63)) as HB;
-      cost_destruct (bdec (i' <? la)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? la)%uint63) as [e ew | e ew]; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
     - lia.
     - z0 row_loop_cost; z1 row_loop_cost; z2 row_loop_cost; z3 row_loop_cost; z4 row_loop_cost; z5 row_loop_cost.
@@ -680,11 +668,9 @@ Proof.
     exact (HG _ i iC r rC H HC (le_n _) : (@cost T (G x xC y yC la laC lb lbC i iC r rC H HC) <= _)%nat) end.
 Qed.
 
-Ltac gen_rows := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (rows_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
-    let Hc := fresh "Hrows" in
-    have Hc := (rows_loop_time a aC b bC c cC d dC e eC f fC g gC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+Ltac gen_rows :=
+  cost_peel;
+  cost_bound rows_loop_cost using rows_loop_time as Hrows.
 
 Lemma gap0 x : Z.to_nat (gap x 0) = Z.to_nat (φ x).
 Proof. unfold gap. change (φ 0) with 0%Z. rewrite Z.sub_0_r. reflexivity. Qed.
@@ -700,23 +686,48 @@ Theorem polymul_time : exists c1 c2 : nat,
 Proof.
   exists 150%nat, 100%nat. intros a b x y _ _ _.
   remember (size x) as P eqn:EP. remember (size y) as Q eqn:EQ.
-  match goal with |- (_ <= ?R)%nat => remember R as RHS eqn:ER end.
   unfold cost2, polymul_cost, polymul_impl_cost. cost_simpl.
-  z0 make_cost. z1 make_cost.
-  repeat match goal with
-  | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
-  end.
   z0 rows_loop_cost; z1 rows_loop_cost; z2 rows_loop_cost; z3 rows_loop_cost; z4 rows_loop_cost; z5 rows_loop_cost.
   gen_rows.
   rewrite !gap0 in Hrows.
   assert (E1 : Z.to_nat (φ (length x)) = P) by (rewrite EP; reflexivity).
   assert (E2 : Z.to_nat (φ (length y)) = Q) by (rewrite EQ; reflexivity).
   rewrite E1 E2 in Hrows.
-  destruct (length x =? 0)%uint63; [|destruct (length y =? 0)%uint63]; cbn [cost].
-  all: clear E1 E2 EP EQ; subst RHS.
-  all: cbn; assert (Hb : ((50 * Q + 100) * P + 10 <= 150 * ((P + 1) * (Q + 1)))%nat) by nia;
-    revert Hb Hrows; generalize ((50 * Q + 100) * P)%nat ((P + 1) * (Q + 1))%nat; intros; lia.
+  destruct (length x =? 0)%uint63 eqn:Ex.
+  - change (14 <= 150 * ((P + 1) * (Q + 1)) + 100)%nat. nia.
+  - destruct (length y =? 0)%uint63 eqn:Ey.
+    + change (18 <= 150 * ((P + 1) * (Q + 1)) + 100)%nat. nia.
+    + cost_peel.
+      rewrite cost_array_make_type cost_array_make_partial.
+      cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+      (* Both inputs are nonempty; their array-length bounds also rule out
+         unsigned overflow when computing the result's allocation length. *)
+      assert (HL : (Z.to_nat (φ (length x + length y - 1)) <= P + Q)%nat).
+      { pose proof (alength_bound x) as Bx. pose proof (alength_bound y) as By.
+        change (φ (length x) <= 4194303)%Z in Bx.
+        change (φ (length y) <= 4194303)%Z in By.
+        rewrite <- Bool.not_true_iff_false, Uint63.eqb_spec in Ex, Ey.
+        assert (Hxpos : (0 < φ (length x))%Z).
+        { pose proof (to_Z_bounded (length x)).
+          assert (φ (length x) <> 0%Z).
+          { intro E. apply Ex. apply to_Z_inj. exact E. }
+          lia. }
+        assert (Hypos : (0 < φ (length y))%Z).
+        { pose proof (to_Z_bounded (length y)).
+          assert (φ (length y) <> 0%Z).
+          { intro E. apply Ey. apply to_Z_inj. exact E. }
+          lia. }
+        assert (Esum : φ (length x + length y) =
+          (φ (length x) + φ (length y))%Z).
+        { rewrite add_spec. apply Z.mod_small. rewrite wB_val. lia. }
+        assert (EL : φ (length x + length y - 1) =
+          (φ (length x) + φ (length y) - 1)%Z).
+        { rewrite sub_spec Esum. change (φ 1) with 1%Z.
+          apply Z.mod_small. rewrite wB_val. lia. }
+        rewrite EL Z2Nat.inj_sub; [lia |].
+        rewrite Z2Nat.inj_add; [lia |lia |].
+        rewrite E1 E2. lia. }
+      nia.
 Qed.
 
 Print Assumptions polymul_time.

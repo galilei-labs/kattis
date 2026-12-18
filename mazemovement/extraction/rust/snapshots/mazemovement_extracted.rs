@@ -536,6 +536,23 @@ pub fn count(h: Array<Int63>, n: Int63) -> Array<Int63> {
   cntl_1(h, Array::<Int63>::make(n + int63!(1), int63!(0)), n, int63!(0))
 }
 
+// Rocq: Mazemovement.mazemovement_implem.init_labels
+// Variant: uncurried
+pub fn init_labels(n: Int63, s: Int63, t: Int63, p: (((Array<Int63>, Array<Int63>), Array<Int63>), Int63)) -> Rc<st> {
+  let h0 = Array::<Int63>::make(n, int63!(0)).set(s, n);
+  let p_clone = Clone::clone(&p);
+  let h1 = glob(fst::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone))), n, t, h0);
+  let p_clone_1 = Clone::clone(&p);
+  let tmp = fst::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone_1)));
+  let p_clone_2 = Clone::clone(&p);
+  let tmp_1 = snd::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone_2)));
+  let tmp_2 = Array::<Int63>::make(n, int63!(0));
+  let h1_clone = Clone::clone(&h1);
+  let tmp_3 = count(h1_clone, n);
+  let p_clone_3 = Clone::clone(&p);
+  Rc::new(st { s_tbl: tmp, s_ex: tmp_1, s_h: h1, s_cur: tmp_2, s_cnt: tmp_3, s_q: snd::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone_3)), s_qh: int63!(0), s_ql: snd::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p), s_cu: n, s_rl: int63!(0) })
+}
+
 // Rocq: Mazemovement.mazemovement_implem.init_state
 pub fn init_state(x: Array<Int63>) -> Rc<st> {
   let x_clone = Clone::clone(&x);
@@ -549,18 +566,7 @@ pub fn init_state(x: Array<Int63>) -> Rc<st> {
   let tmp_1 = Array::<Int63>::make(n, int63!(0));
   let tmp_2 = Array::<Int63>::make(n, int63!(0));
   let p = sat_1(n, s, t, tbl0, tmp_1, tmp_2, int63!(0), int63!(0));
-  let h0 = Array::<Int63>::make(n, int63!(0)).set(s, n);
-  let p_clone = Clone::clone(&p);
-  let h1 = glob(fst::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone))), n, t, h0);
-  let p_clone_1 = Clone::clone(&p);
-  let tmp_3 = fst::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone_1)));
-  let p_clone_2 = Clone::clone(&p);
-  let tmp_4 = snd::<Array<Int63>, Array<Int63>>(fst::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone_2)));
-  let tmp_5 = Array::<Int63>::make(n, int63!(0));
-  let h1_clone = Clone::clone(&h1);
-  let tmp_6 = count(h1_clone, n);
-  let p_clone_3 = Clone::clone(&p);
-  Rc::new(st { s_tbl: tmp_3, s_ex: tmp_4, s_h: h1, s_cur: tmp_5, s_cnt: tmp_6, s_q: snd::<(Array<Int63>, Array<Int63>), Array<Int63>>(fst::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p_clone_3)), s_qh: int63!(0), s_ql: snd::<((Array<Int63>, Array<Int63>), Array<Int63>), Int63>(p), s_cu: n, s_rl: int63!(0) })
+  init_labels(n, s, t, p)
 }
 
 // Rocq: Mazemovement.mazemovement_implem.adm
@@ -747,6 +753,76 @@ pub fn find_act(ex: Array<Int63>, h: Array<Int63>, n: Int63, s: Int63, t: Int63,
   }
 }
 
+// Rocq: Mazemovement.mazemovement_implem.s_tbl
+pub fn s_tbl(s: Rc<st>) -> Array<Int63> {
+  let s_s_tbl_clone = Clone::clone(&s.s_tbl);
+  std::mem::drop(s);
+  s_s_tbl_clone
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_ex
+pub fn s_ex(s: Rc<st>) -> Array<Int63> {
+  let s_s_ex_clone = Clone::clone(&s.s_ex);
+  std::mem::drop(s);
+  s_s_ex_clone
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_h
+pub fn s_h(s: Rc<st>) -> Array<Int63> {
+  let s_s_h_clone = Clone::clone(&s.s_h);
+  std::mem::drop(s);
+  s_s_h_clone
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_cur
+pub fn s_cur(s: Rc<st>) -> Array<Int63> {
+  let s_s_cur_clone = Clone::clone(&s.s_cur);
+  std::mem::drop(s);
+  s_s_cur_clone
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_cnt
+pub fn s_cnt(s: Rc<st>) -> Array<Int63> {
+  let s_s_cnt_clone = Clone::clone(&s.s_cnt);
+  std::mem::drop(s);
+  s_s_cnt_clone
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_q
+pub fn s_q(s: Rc<st>) -> Array<Int63> {
+  let s_s_q_clone = Clone::clone(&s.s_q);
+  std::mem::drop(s);
+  s_s_q_clone
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_qh
+// Variant: borrowed
+pub fn s_qh(s: &Rc<st>) -> Int63 {
+  let tmp = s;
+  Clone::clone(&tmp.s_qh)
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_ql
+// Variant: borrowed
+pub fn s_ql(s: &Rc<st>) -> Int63 {
+  let tmp = s;
+  Clone::clone(&tmp.s_ql)
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_cu
+// Variant: borrowed
+pub fn s_cu(s: &Rc<st>) -> Int63 {
+  let tmp = s;
+  Clone::clone(&tmp.s_cu)
+}
+
+// Rocq: Mazemovement.mazemovement_implem.s_rl
+pub fn s_rl(s: Rc<st>) -> Int63 {
+  let s_s_rl_clone = Clone::clone(&s.s_rl);
+  std::mem::drop(s);
+  s_s_rl_clone
+}
+
 // Rocq: Mazemovement.mazemovement_implem.mloop
 // Variant: uncurried
 pub fn mloop_1(n: Int63, s: Int63, t: Int63, tbl: Array<Int63>, ex: Array<Int63>, h: Array<Int63>, cur: Array<Int63>, cnt: Array<Int63>, q: Array<Int63>, qh: Int63, ql: Int63, cu: Int63, rl: Int63) -> Int63 {
@@ -920,74 +996,25 @@ pub fn mloop(n: Int63, s: Int63, t: Int63, tbl: Array<Int63>, ex: Array<Int63>, 
   }
 }
 
-// Rocq: Mazemovement.mazemovement_implem.s_tbl
-pub fn s_tbl(s: Rc<st>) -> Array<Int63> {
-  let s_s_tbl_clone = Clone::clone(&s.s_tbl);
-  std::mem::drop(s);
-  s_s_tbl_clone
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_ex
-pub fn s_ex(s: Rc<st>) -> Array<Int63> {
-  let s_s_ex_clone = Clone::clone(&s.s_ex);
-  std::mem::drop(s);
-  s_s_ex_clone
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_h
-pub fn s_h(s: Rc<st>) -> Array<Int63> {
-  let s_s_h_clone = Clone::clone(&s.s_h);
-  std::mem::drop(s);
-  s_s_h_clone
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_cur
-pub fn s_cur(s: Rc<st>) -> Array<Int63> {
-  let s_s_cur_clone = Clone::clone(&s.s_cur);
-  std::mem::drop(s);
-  s_s_cur_clone
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_cnt
-pub fn s_cnt(s: Rc<st>) -> Array<Int63> {
-  let s_s_cnt_clone = Clone::clone(&s.s_cnt);
-  std::mem::drop(s);
-  s_s_cnt_clone
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_q
-pub fn s_q(s: Rc<st>) -> Array<Int63> {
-  let s_s_q_clone = Clone::clone(&s.s_q);
-  std::mem::drop(s);
-  s_s_q_clone
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_qh
-// Variant: borrowed
-pub fn s_qh(s: &Rc<st>) -> Int63 {
-  let tmp = s;
-  Clone::clone(&tmp.s_qh)
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_ql
-// Variant: borrowed
-pub fn s_ql(s: &Rc<st>) -> Int63 {
-  let tmp = s;
-  Clone::clone(&tmp.s_ql)
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_cu
-// Variant: borrowed
-pub fn s_cu(s: &Rc<st>) -> Int63 {
-  let tmp = s;
-  Clone::clone(&tmp.s_cu)
-}
-
-// Rocq: Mazemovement.mazemovement_implem.s_rl
-pub fn s_rl(s: Rc<st>) -> Int63 {
-  let s_s_rl_clone = Clone::clone(&s.s_rl);
-  std::mem::drop(s);
-  s_s_rl_clone
+// Rocq: Mazemovement.mazemovement_implem.run_from
+// Variant: uncurried
+pub fn run_from(n: Int63, s: Int63, t: Int63, S: Rc<st>) -> Int63 {
+  let S_clone = Rc::clone(&S);
+  let tmp = s_tbl(S_clone);
+  let S_clone_1 = Rc::clone(&S);
+  let tmp_1 = s_ex(S_clone_1);
+  let S_clone_2 = Rc::clone(&S);
+  let tmp_2 = s_h(S_clone_2);
+  let S_clone_3 = Rc::clone(&S);
+  let tmp_3 = s_cur(S_clone_3);
+  let S_clone_4 = Rc::clone(&S);
+  let tmp_4 = s_cnt(S_clone_4);
+  let S_clone_5 = Rc::clone(&S);
+  let tmp_5 = s_q(S_clone_5);
+  let tmp_6 = s_qh(&S);
+  let tmp_7 = s_ql(&S);
+  let tmp_8 = s_cu(&S);
+  mloop_1(n, s, t, tmp, tmp_1, tmp_2, tmp_3, tmp_4, tmp_5, tmp_6, tmp_7, tmp_8, s_rl(S))
 }
 
 // Rocq: Mazemovement.mazemovement_implem.mazemovement_impl
@@ -1001,24 +1028,7 @@ pub fn mazemovement_impl(x: Array<Int63>) -> Int63 {
       let x_clone_2 = Clone::clone(&x);
       let tmp_1 = nn(x_clone_2);
       let x_clone_3 = Clone::clone(&x);
-      let tmp_2 = ss(x_clone_3);
-      let tmp_3 = tt(x);
-      let S_clone = Rc::clone(&S);
-      let tmp_4 = s_tbl(S_clone);
-      let S_clone_1 = Rc::clone(&S);
-      let tmp_5 = s_ex(S_clone_1);
-      let S_clone_2 = Rc::clone(&S);
-      let tmp_6 = s_h(S_clone_2);
-      let S_clone_3 = Rc::clone(&S);
-      let tmp_7 = s_cur(S_clone_3);
-      let S_clone_4 = Rc::clone(&S);
-      let tmp_8 = s_cnt(S_clone_4);
-      let S_clone_5 = Rc::clone(&S);
-      let tmp_9 = s_q(S_clone_5);
-      let tmp_10 = s_qh(&S);
-      let tmp_11 = s_ql(&S);
-      let tmp_12 = s_cu(&S);
-      mloop_1(tmp_1, tmp_2, tmp_3, tmp_4, tmp_5, tmp_6, tmp_7, tmp_8, tmp_9, tmp_10, tmp_11, tmp_12, s_rl(S))
+      run_from(tmp_1, ss(x_clone_3), tt(x), S)
     },
     sumbool::right => {
       std::mem::drop(x);

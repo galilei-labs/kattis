@@ -213,8 +213,9 @@ Definition count_negatives_correct : forall (l : list Z) (x : array sint),
 
 From Stdlib Require Import ssreflect.
 
+Local Arguments bdec_cost : simpl never.
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
-Proof. destruct w; cbn; lia. Qed.
+Proof. destruct w; unfold bdec_cost; cost_simpl; lia. Qed.
 
 Lemma loop_time a aC n nC i iC acc accC H HC :
   (cost (extract (extract (extract (extract (count_loop_cost stepsCM a aC) n nC) i iC) acc accC) H HC)
@@ -227,7 +228,8 @@ Proof.
   { induction k as [|k IH]; intros i' iC' acc' accC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e ew | e ew] eqn: Edec; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -253,7 +255,8 @@ Proof.
   match goal with |- context [@cost ?T (?G x ?xw ?n ?nw 0%uint63 ?w1 0%uint63 ?w2 ?h ?e)] =>
     have HS := (loop_time x xw n nw 0 w1 0 w2 h e
                 : (@cost T (G x xw n nw 0%uint63 w1 0%uint63 w2 h e) <= _)%nat);
-    revert HS; generalize (@cost T (G x xw n nw 0%uint63 w1 0%uint63 w2 h e)); intros C HS end.
+    set (C := @cost T (G x xw n nw 0%uint63 w1 0%uint63 w2 h e)) in *;
+    clearbody C end.
   unfold gap in HS. change (φ 0) with 0%Z in HS. rewrite Z.sub_0_r in HS.
   assert (E : Z.to_nat (φ (PArray.length x)) = Cost.size x) by reflexivity.
   rewrite E in HS. lia.
