@@ -1551,7 +1551,8 @@ Proof.
   { induction k as [|k IH]; intros i iC s sC [g] HC Hk;
       cost_simpl;
       pose proof (bdec_time (i <? hi) (bool_w (i <? hi))) as HB;
-      cost_destruct (bdec (i <? hi)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i <? hi)) as [e ew | e ew]; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -1561,7 +1562,9 @@ Proof.
       pose proof (Hf i iC s sC Hlt) as HF1.
       match goal with |- context [@cost ?T (?G' f fC hi hiC (i + 1)%uint63 ?w ?x ?w' ?h ?e)] =>
           pose proof (IH (i + 1)%uint63 w x w' h e Hk' : (@cost T (G' f fC hi hiC (i + 1)%uint63 w x w' h e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' f fC hi hiC (i + 1)%uint63 w x w' h e)); intros r HI end.
+          cost_align HI;
+          let C := fresh "Crec" in
+          set (C := @cost T (G' f fC hi hiC (i + 1)%uint63 w x w' h e)) in *; clearbody C end.
       rewrite <- Hg. nia.
     - lia. }
   intros i iC s sC H HC.
@@ -1611,7 +1614,11 @@ Proof. unfold imax_cost. cost_simpl. cost_destruct (a <=? b); cost_simpl; lia. Q
 Lemma cidx_time D DC x xC y yC z zC : (cost (extract (extract (extract (cidx_cost stepsCM D DC) x xC) y yC) z zC) <= 12)%nat.
 Proof. unfold cidx_cost. cost_simpl. lia. Qed.
 
-Ltac gen_bound T X L := let H := fresh "HB" in pose proof (L : (@cost T X <= _)%nat) as H; revert H; generalize (@cost T X); intros ?n H.
+Ltac gen_bound T X L :=
+  let H := fresh "HB" in
+  pose proof (L : (@cost T X <= _)%nat) as H;
+  cost_align H;
+  let C := fresh "Ccall" in set (C := @cost T X) in *; clearbody C.
 Ltac bnd_ext T X := fail.
 Ltac bnd_one T X := lazymatch X with
   | extract (imin_cost stepsCM ?a ?aC) ?b ?bC => gen_bound T X (imin_time a aC b bC)
@@ -1652,7 +1659,8 @@ Proof.
     let X := constr:(extract (extract (extract (extract (extract (loop_cost stepsCM A AC) f fC) hi hiC) lo loC) acc accC) H HC) in
     pose proof (loop_time f fC hi hiC B Hf lo loC acc accC H HC) as HL;
     change (@cost T X <= (B + 30) * Z.to_nat (gap hi lo) + 30)%nat in HL;
-    revert HL; generalize (@cost T X); intros r HL end.
+    cost_align HL;
+    let C := fresh "Cloop" in set (C := @cost T X) in *; clearbody C end.
   lia.
 Qed.
 End ForT.
@@ -1662,7 +1670,9 @@ Ltac use_for B :=
     let X := constr:(extract (extract (extract (extract (for__cost stepsCM A AC) f fC) lo loC) hi hiC) acc accC) in
     let HL := fresh "HL" in
     assert (HL : (@cost T X <= (B + 30) * Z.to_nat (gap hi lo) + 40)%nat);
-    [ refine (for_time f fC lo loC hi hiC acc accC B _) | revert HL; generalize (@cost T X); intros ?r HL ]
+    [ refine (for_time f fC lo loC hi hiC acc accC B _)
+    | cost_align HL;
+      let C := fresh "Cfor" in set (C := @cost T X) in *; clearbody C ]
   end.
 
 Lemma gap_succ1 (h : int) : (Z.to_nat (gap (h + 1) 1) <= Z.to_nat (φ h))%nat.
@@ -1753,7 +1763,8 @@ Proof.
   { induction k as [|k IH]; intros t tC [g] HC Hk;
       cost_simpl;
       pose proof (bdec_time (t <? L) (bool_w (t <? L))) as HB;
-      cost_destruct (bdec (t <? L)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (t <? L)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -1763,7 +1774,9 @@ Proof.
       cost_destruct (s.[t] =? st); cost_simpl.
       + match goal with |- context [@cost ?T (?G' s sC st stC L LC (t + 1)%uint63 ?w ?h ?e)] =>
           pose proof (IH (t + 1)%uint63 w h e Hk' : (@cost T (G' s sC st stC L LC (t + 1)%uint63 w h e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' s sC st stC L LC (t + 1)%uint63 w h e)); intros r HI end.
+          cost_align HI;
+          let C := fresh "Crec" in
+          set (C := @cost T (G' s sC st stC L LC (t + 1)%uint63 w h e)) in *; clearbody C end.
         rewrite <- Hg. lia.
       + lia.
     - lia. }
@@ -1813,10 +1826,11 @@ Proof. unfold gap. pose proof (to_Z_bounded y). lia. Qed.
 Lemma table_time D DC L LC DN LN :
   Z.to_nat (φ D) = DN -> Z.to_nat (φ L) = LN -> (φ D <= 1000)%Z ->
   (cost (extract (table_cost stepsCM D DC) L LC)
-    <= ((((((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300) + 50) * DN + 90) * DN + 90) * DN + 100)%nat.
+    <= ((((((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300) + 50) * DN + 90) * DN + 90) * DN + 100 + 2 * LN)%nat.
 Proof.
   intros EDN ELN HD. seal_rhs. unfold table_cost. cbn.
-  remember (((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300)%nat as CB eqn:ECB.
+  pose (CB := (((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300)%nat).
+  assert (ECB : CB = (((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300)%nat) by reflexivity.
   abs_body (fun i : int => (φ i < φ D)%Z) (((CB + 50) * DN + 90) * DN + 60)%nat.
   { intros x xC s0 sC0 Hx. seal_rhs. cbn.
     abs_body (fun i : int => (φ i < φ D)%Z) ((CB + 50) * DN + 60)%nat.
@@ -1840,7 +1854,11 @@ Proof.
   
   cost_simpl. zero_layers. use_for (((CB + 50) * DN + 90) * DN + 60)%nat.
   - intros i iC s3 sC3 Hi. exact (HF i iC s3 sC3 Hi).
-  - subst RHS. pose proof (gap_le D 1) as G. rewrite EDN in G.
+  - cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+    lazymatch type of Hmake with (?charge <= _)%nat =>
+      change (charge <= 1 + Z.to_nat (φ L))%nat in Hmake end.
+    rewrite ELN in Hmake.
+    subst RHS. pose proof (gap_le D 1) as G. rewrite EDN in G.
     pose proof (Nat.mul_le_mono_l _ _ (((CB + 50) * DN + 90) * DN + 60 + 30) G). subst CB. lia.
 Qed.
 
@@ -1867,12 +1885,12 @@ Lemma opponent_time p pC : (cost (opponent_cost stepsCM p pC) <= 3)%nat.
 Proof. destruct pC; cbv; lia. Qed.
 
 Definition TB (DN LN : nat) : nat :=
-  ((((((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300) + 50) * DN + 90) * DN + 90) * DN + 100.
+  ((((((700 * DN + 200) * DN + 200) * DN + LN * 40 + 300) + 50) * DN + 90) * DN + 90) * DN + 100 + 2 * LN.
 
 Ltac cuboid_cost a aC i :=
   unfold fst_cost, snd_cost;
   let p := fresh "p" in let w := fresh "w" in
-  set (w := array_elems aC i) in *;
+  set (w := array_element aC i) in *;
   set (p := a.[i]) in *;
   clearbody w p;
   destruct w;
@@ -1909,8 +1927,12 @@ Proof.
   change (Z.to_nat (φ (PArray.length xs))) with (Z.to_nat (φ (PArray.length xs))) in HL, HL0.
   generalize dependent (Z.to_nat (φ (PArray.length xs))). intros NN ER HL HL0. 
   match goal with |- context [table ?D ?L] => cost_destruct_prep (table D L) end.
-  match goal with |- context [table ?D ?L] => revert w w0; generalize (table D L); intros [T1 T2] w w0 end.
-  match goal with w0 : bool_cost stepsCM ?b |- _ => revert w0; generalize b; intros [] w0 end.
+  match type of w with prod_cost _ _ _ _ _ ?t =>
+    set (result := t) in * end.
+  clearbody result. destruct w.
+  unfold fst_cost, snd_cost. cbn [extract pure step bind m_case].
+  cost_simpl.
+  lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end.
   - cost_simpl.
     match goal with |- context [@cost ?T (opponent_cost stepsCM p pC)] => gen_bound T (opponent_cost stepsCM p pC) (opponent_time p pC) end.
     subst RHS. lia.
@@ -1954,7 +1976,7 @@ Proof.
     apply Nat.max_lub; [exact (step _ By)|exact (step _ Bz)].
 Qed.
 
-Lemma TB_le (d : nat) : (1 <= d)%nat -> (TB d (d * d * d) <= d ^ 6 * 1670 + 100)%nat.
+Lemma TB_le (d : nat) : (1 <= d)%nat -> (TB d (d * d * d) <= d ^ 6 * 1672 + 100)%nat.
 Proof.
   intros Hd. unfold TB.
   assert (P1 : (d <= d ^ 6)%nat) by (rewrite <- (Nat.pow_1_r d) at 1; apply Nat.pow_le_mono_r; lia).
@@ -1962,8 +1984,8 @@ Proof.
   assert (P3 : (d ^ 3 <= d ^ 6)%nat) by (apply Nat.pow_le_mono_r; lia).
   assert (P4 : (d ^ 4 <= d ^ 6)%nat) by (apply Nat.pow_le_mono_r; lia).
   assert (P5 : (d ^ 5 <= d ^ 6)%nat) by (apply Nat.pow_le_mono_r; lia).
-  assert (E : (((((((700 * d + 200) * d + 200) * d + d * d * d * 40 + 300) + 50) * d + 90) * d + 90) * d + 100
-     = 740 * d ^ 6 + 200 * d ^ 5 + 200 * d ^ 4 + 350 * d ^ 3 + 90 * d ^ 2 + 90 * d + 100)%nat) by (cbn [Nat.pow]; nia).
+  assert (E : (((((((700 * d + 200) * d + 200) * d + d * d * d * 40 + 300) + 50) * d + 90) * d + 90) * d + 100 + 2 * (d*d*d)
+     = 740 * d ^ 6 + 200 * d ^ 5 + 200 * d ^ 4 + 352 * d ^ 3 + 90 * d ^ 2 + 90 * d + 100)%nat) by (cbn [Nat.pow]; nia).
   rewrite E. clear E.
   generalize dependent ((d ^ 6)%nat). generalize dependent ((d ^ 5)%nat). generalize dependent ((d ^ 4)%nat).
   generalize dependent ((d ^ 3)%nat). generalize dependent ((d ^ 2)%nat). intros. lia.

@@ -131,9 +131,11 @@ Definition relation_record := relationship String.string.
 (** The machine representation of a relationship record, using primitive
     strings for the two class names. *)
 Definition relation_cell := relationship PrimString.string.
+Elpi complexity relation_cell.
 
 (** Facts or queries stored in input order, with one relationship per cell. *)
 Definition relation_array := array relation_cell.
+Elpi complexity relation_array.
 Instance witness_relation_array : Witness relation_array _ :=
   @witness_array relation_cell _
     witness_relationship.

@@ -689,17 +689,13 @@ Ltac bound_bdec :=
     let HB := fresh "Hbdec" in
     have HB := (bdec_time b w : (@cost T (bdec_cost stepsCM b w) <= _)%nat);
     let C := fresh "branch_cost" in set (C := @cost T (bdec_cost stepsCM b w)) in *; clearbody C end.
-Ltac cost_head f c := lazymatch c with
-  | extract ?g _ _ => cost_head f g | f stepsCM _ _ => idtac end.
-Ltac zero_partial f := repeat match goal with |- context [@cost ?T ?c] =>
-  cost_head f c; change (@cost T c) with 0%nat end.
 
 Lemma lit_bits_time s sC l lC :
   (cost (extract (lit_bits_cost stepsCM s sC) l lC) <= 10)%nat.
 Proof. unfold lit_bits_cost, bitof_cost. destruct lC; destruct sC; cbn; lia. Qed.
 Arguments lit_bits_cost : simpl never.
 Ltac gen_lit :=
-  zero_partial lit_bits_cost;
+  zero_partial_calls lit_bits_cost;
   repeat match goal with |- context [@cost ?T (extract (lit_bits_cost stepsCM ?s ?sc) ?l ?lc)] =>
     let HB := fresh "Hlit" in
     have HB := (lit_bits_time s sc l lc : (@cost T (extract (lit_bits_cost stepsCM s sc) l lc) <= _)%nat);
@@ -735,14 +731,14 @@ Qed.
 Lemma clause_ok_time t tC p pC q qC :
   (cost (extract (extract (clause_ok_cost stepsCM t tC) p pC) q qC) <= 20)%nat.
 Proof.
-  unfold clause_ok_cost. cost_simpl. rewrite cost_if.
-  destruct ((p land t) =? 0)%uint63; cost_simpl; unfold negb_cost;
-    try lazymatch goal with |- context [if ?b then _ else _] => destruct b end;
+   unfold clause_ok_cost. cost_simpl.
+   cost_destruct ((p land t) =? 0)%uint63; cost_simpl; unfold negb_cost;
+     try lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end;
     cost_simpl; lia.
 Qed.
 Arguments clause_ok_cost : simpl never.
 Ltac gen_clause :=
-  zero_partial clause_ok_cost;
+  zero_partial_calls clause_ok_cost;
   repeat match goal with |- context [@cost ?T (extract (extract (clause_ok_cost stepsCM ?t ?tc) ?p ?pc) ?q ?qc)] =>
     let HB := fresh "Hclause" in
     have HB := (clause_ok_time t tc p pc q qc :
@@ -765,8 +761,8 @@ Proof.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hk.
       assert (Ek : φ (k'+1) = (φ k'+1)%Z) by sia.
-      gen_clause. rewrite cost_if.
-      lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl.
+       gen_clause.
+       lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl.
       + match goal with |- context [@cost ?T (?G' ?a ?ac ?b ?bc ?mm ?mc ?kk ?kc ?tt ?tc ?h ?hc)] =>
           have HI := (IH kk kc h hc ltac:(unfold gap in *; rewrite Ek; lia)
             : (@cost T (G' a ac b bc mm mc kk kc tt tc h hc) <= _)%nat) end.
@@ -784,7 +780,7 @@ Ltac gen_mask :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc e ec h hc)) with
       (cost (extract (extract (extract (extract (extract (mask_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc)) end;
-  zero_partial mask_loop_cost;
+  zero_partial_calls mask_loop_cost;
   repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract
     (mask_loop_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?h ?hc)] =>
     let HB := fresh "Hmask" in
@@ -796,7 +792,7 @@ Ltac gen_check :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc e ec h hc)) with
       (cost (extract (extract (extract (extract (extract (check_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc)) end;
-  zero_partial check_loop_cost;
+  zero_partial_calls check_loop_cost;
   repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract
     (check_loop_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?h ?hc)] =>
     let HB := fresh "Hcheck" in
@@ -824,7 +820,7 @@ Proof.
 Qed.
 Arguments check_all_cost : simpl never.
 Ltac gen_all :=
-  zero_partial check_all_cost;
+  zero_partial_calls check_all_cost;
   repeat match goal with |- context [@cost ?T (extract (extract (extract
     (check_all_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc)] =>
     let HB := fresh "Hall" in
@@ -848,8 +844,8 @@ Proof.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Ht.
       assert (Et : φ (t'+1) = (φ t'+1)%Z) by sia.
-      gen_all. rewrite cost_if.
-      lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl.
+       gen_all.
+       lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl.
       + lia.
       + match goal with |- context [@cost ?T (?G' ?a ?ac ?b ?bc ?mm ?mc ?l ?lc ?tt ?tc ?h ?hc)] =>
           have HI := (IH tt tc h hc ltac:(unfold gap in *; rewrite Et; lia)
@@ -869,17 +865,9 @@ Fixpoint clause_work (y : array (array (literal uint))) (start count : nat) : na
       + clause_work y (S start) rest
   end.
 
-Ltac set_simpl := repeat match goal with
-| |- context [@cost ?T (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-  change (@cost T (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-| |- context [@cost ?T (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-  change (@cost T (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-| |- context [@cost ?T (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-  change (@cost T (extract (set_cost a b c) d e)) with 0%nat
-| |- context [@cost ?T (set_cost ?a ?b ?c)] => change (@cost T (set_cost a b c)) with 0%nat end.
 Arguments clause_mask_cost : simpl never.
 Ltac gen_clause_mask :=
-  zero_partial clause_mask_cost;
+  zero_partial_calls clause_mask_cost;
   repeat match goal with |- context [@cost ?T (extract (clause_mask_cost stepsCM ?a ?ac) ?b ?bc)] =>
     let HB := fresh "Hclausemask" in
     have HB := (clause_mask_time a ac b bc :
@@ -898,7 +886,7 @@ Proof.
       (cost (G s sC y yC m mC k kC r rC H HC) <= 200*(clause_work y (zn k) N+N)+100)%nat) end.
   { induction N0 as [|N0 IH]; intros k' kC' r' rC' [g] HC' HN;
       match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
-      cost_simpl; bound_bdec; cost_destruct (bdec (k' <? m)%uint63); cost_simpl; set_simpl.
+      cost_simpl; bound_bdec; cost_destruct (bdec (k' <? m)%uint63); cost_simpl; simplify_array_set_costs.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e).
       unfold zn in HN. pose proof (to_Z_bounded k'). pose proof (to_Z_bounded m). lia.
     - cbn [clause_work] in Hbudget. lia.
@@ -941,7 +929,7 @@ Ltac gen_fill :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc e ec h hc)) with
       (cost (extract (extract (extract (extract (extract (fill_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc)) end;
-  zero_partial fill_loop_cost;
+  zero_partial_calls fill_loop_cost;
   repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract
     (fill_loop_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?h ?hc)] =>
     let HB := fresh "Hfill" in
@@ -949,21 +937,23 @@ Ltac gen_fill :=
       (@cost T (extract (extract (extract (extract (extract (fill_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc) <= _)%nat);
     let C := fresh "fill_cost_bound" in
     set (C := @cost T (extract (extract (extract (extract (extract (fill_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc)) in *; clearbody C end.
-Ltac make_simpl := zero_partial make_cost;
-  repeat match goal with |- context [@cost ?T ?X] =>
-    cost_head make_cost X; change (@cost T X) with 1%nat end.
-
 Lemma masks_time s sC y yC :
   (cost (extract (masks_cost stepsCM s sC) y yC) <=
-    200 * (lits y+zn (@PArray.length@{Set} (array (literal uint)) y)) + 150)%nat.
+    201 * (lits y+zn (@PArray.length@{Set} (array (literal uint)) y)) + 150)%nat.
 Proof.
-  unfold masks_cost. cost_simpl. gen_fill. make_simpl.
+  unfold masks_cost. cost_simpl. gen_fill.
+  cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+  match type of Hmake with
+  | (?charge <= _)%nat =>
+    change (charge <= 1 + zn (@PArray.length@{Set} (array (literal uint)) y))%nat in Hmake
+  end.
+  zero_partial_calls make_cost.
   change (zn 0) with 0%nat in Hfill. rewrite clause_work_lits in Hfill. lia.
 Qed.
 Arguments masks_cost : simpl never.
 Arguments search_loop_cost : simpl never.
 Ltac gen_masks :=
-  zero_partial masks_cost;
+  zero_partial_calls masks_cost;
   repeat match goal with |- context [@cost ?T (extract (masks_cost stepsCM ?a ?ac) ?b ?bc)] =>
     let HB := fresh "Hmasks" in
     have HB := (masks_time a ac b bc :
@@ -974,7 +964,7 @@ Ltac gen_search :=
   try match goal with |- context [@cost ?T (?G ?a ?ac ?b ?bc ?c ?cc ?d ?dc ?e ?ec ?h ?hc)] =>
     change (@cost T (G a ac b bc c cc d dc e ec h hc)) with
       (cost (extract (extract (extract (extract (extract (search_loop_cost stepsCM a ac) b bc) c cc) d dc) e ec) h hc)) end;
-  zero_partial search_loop_cost;
+  zero_partial_calls search_loop_cost;
   repeat match goal with |- context [@cost ?T (extract (extract (extract (extract (extract
     (search_loop_cost stepsCM ?a ?ac) ?b ?bc) ?c ?cc) ?d ?dc) ?e ?ec) ?h ?hc)] =>
     let HB := fresh "Hsearch" in

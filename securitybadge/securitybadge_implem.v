@@ -262,6 +262,11 @@ Elpi complexity idx_of.
 Arguments idx_of_cost : simpl never.
 
 Definition lock_array := array (lock_record uint).
+Elpi complexity lock_array.
+#[local] Instance witness_lock_array : Witness lock_array lock_array_cost :=
+  @witness_array (lock_record uint)
+    (fun CM lock => lock_record_cost CM uint (int_cost CM) lock)
+    witness_lock_record.
 Definition source_at (a : lock_array) i : int := lock_source a.[i].
 Definition target_at (a : lock_array) i : int := lock_target a.[i].
 Definition low_at (a : lock_array) i : int := lowest_badge a.[i].
@@ -1952,7 +1957,7 @@ Arguments meas : simpl never.
 Ltac gen_bound T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  abstract_bound_charge Hc (@cost T X).
 
 Ltac zl := repeat match goal with |- context [@cost ?T ?X] =>
   change (@cost T X) with 0%nat end.
@@ -2001,7 +2006,7 @@ Ltac gen_call F B tac :=
     let h := head_of X in constr_eq h F;
     let Hc := fresh "Hc" in
     assert (Hc : (@cost T X <= B)%nat) by tac;
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    abstract_bound_charge Hc (@cost T X) end.
 
 Ltac prim_simpl :=
   repeat match goal with |- context [@cost ?T ?X] =>
@@ -2012,7 +2017,11 @@ Ltac prim_simpl :=
     | extract (extract (extract (set_cost _ _ _) _ _) _ _) _ _ => change (@cost T X) with 1%nat
     | make_cost _ _ _ => change (@cost T X) with 0%nat
     | extract (make_cost _ _ _) _ _ => change (@cost T X) with 0%nat
-    | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost T X) with 1%nat
+    | extract (extract (make_cost _ _ _) ?len _) _ _ =>
+        let H := fresh "Hmake" in
+        cost_bound X using cost_array_make_saturated_le as H;
+        match type of H with (?charge <= _)%nat =>
+          change (charge <= 1 + Z.to_nat (φ len))%nat in H end
     end end.
 
 Ltac gen_small :=
@@ -2032,7 +2041,9 @@ Ltac gen_small :=
 Ltac bdestruct b :=
   let HB := fresh "HB" in
   pose proof (bdec_time b (bool_w b)) as HB;
-  cost_destruct (bdec b); cost_simpl.
+  unfold bool_w in HB;
+  let e := fresh "e" in let ew := fresh "ew" in
+  cost_destruct_witness (bdec b) as [e ew | e ew]; cost_peel.
 
 Lemma mgap_nonneg mid hi i j : (0 <= mgap mid hi i j)%Z.
 Proof. unfold mgap. lia. Qed.
@@ -2152,14 +2163,14 @@ Proof.
 Qed.
 
 Lemma msort_time a aC :
-  (cost (msort_cost stepsCM a aC) <= (Nat.log2 (zn (PArray.length a)) + 1) * (zn (PArray.length a) * 300 + 100) + 60)%nat.
+  (cost (msort_cost stepsCM a aC) <= (Nat.log2 (zn (PArray.length a)) + 1) * (zn (PArray.length a) * 300 + 100) + zn (PArray.length a) + 60)%nat.
 Proof.
   unfold msort_cost. cost_simpl.
   zl. prim_simpl.
   match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (extract (sort_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC =>
     gen_bound T X (sort_loop_F_time (Nat.log2 (zn a) + 1) a aC b bC c cC d dC e eC f fC g gC (log2_cover (zn a))) end end.
-  lia.
+  unfold zn in *. lia.
 Qed.
 
 Fixpoint fsum (f : Z -> Z) (a : Z) (c : nat) : Z :=
@@ -2432,7 +2443,7 @@ Qed.
 
 Ltac abstract_lock xe xeC i :=
   let w := fresh "lockC" in let row := fresh "lock" in
-  set (w := array_elems xeC i) in *; clearbody w;
+  set (w := array_element xeC i) in *; clearbody w;
   set (row := @PArray.get (lock_record uint) xe i) in *;
   change (lock_record_cost stepsCM uint (int_cost stepsCM) row) in w;
   clearbody row;
@@ -2635,7 +2646,7 @@ Qed.
 Ltac gen_bound_imp T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : _ -> (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  abstract_bound_charge Hc (@cost T X).
 
 Ltac gen_dfs := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (extract (dfs_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC) ?i ?iC) ?j ?jC =>
@@ -2714,7 +2725,7 @@ Proof.
   all: match goal with |- context [@cost ?T ?X] =>
     let h := head_of X in constr_eq h count_loop_F;
     let B := constr:((Z.to_nat (gap m (j + 1)) * ((2 * zn L + 2 * Z.to_nat N1 + 1) * 300 + 300) + 30)%nat) in
-    assert (Hc9 : (@cost T X <= B)%nat); [ apply IH | revert Hc9; generalize (@cost T X); intros ? Hc9 ] end.
+    assert (Hc9 : (@cost T X <= B)%nat); [ apply IH | abstract_bound_charge Hc9 (@cost T X) ] end.
   all: try first [ exact (gap_wf_le _ _ _ (dec_step m j e) Hn) | exact Hs | exact E1 | exact E2
              | (apply dfs_alen1; apply alen_set; exact E1)
              | (apply dfs_alen2; apply alen_set; exact E2) ].
@@ -2797,7 +2808,7 @@ Ltac gen_count N1 := match goal with |- context [@cost ?T ?X] =>
     let Hc := fresh "Hcount" in
     pose proof (count_loop_F_time _ N1 a aC b bC c cC d dC e eC f fC g gC h hC i iC j jC k kC l lC m mC (le_n _)
       : _ -> _ -> _ -> (@cost T X <= _)%nat) as Hc;
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    abstract_bound_charge Hc (@cost T X) end end.
 
 Lemma core_time n nC b bC s sC d dC xe xeC :
   (φ n <= 1000)%Z -> (φ (PArray.length xe) <= 5000)%Z -> (φ s <= φ n)%Z ->
@@ -2816,12 +2827,36 @@ Proof.
   assert (EN : Z.to_nat (φ n + 1) = (zn n + 1)%nat) by (unfold zn; pose proof (to_Z_bounded n); lia).
   rewrite EN in Hcount.
   pose proof (log2_double (zn (PArray.length xe))) as Hlg.
+  assert (En2 : φ (n + 2) = (φ n + 2)%Z) by sia.
+  assert (En1 : φ (n + 1) = (φ n + 1)%Z) by sia.
+  assert (EL2 : φ (PArray.length xe + PArray.length xe + 2) =
+    (2 * φ (PArray.length xe) + 2)%Z) by sia.
+  change (charge <= 1 + zn (PArray.length xe))%nat in Hmake.
+  change (charge0 <= 1 + Z.to_nat (φ (n + 2)))%nat in Hmake0.
+  change (charge1 <= 1 + Z.to_nat (φ (PArray.length xe + PArray.length xe + 2)))%nat in Hmake1.
+  change (charge2 <= 1 + Z.to_nat (φ (n + 1)))%nat in Hmake2.
+  rewrite En2 in Hmake0. rewrite EL2 in Hmake1. rewrite En1 in Hmake2.
+  assert (Ha0 : (charge0 <= zn n + 3)%nat).
+  { clear -Hmake0. unfold zn. pose proof (to_Z_bounded n). lia. }
+  assert (Ha1 : (charge1 <= 2 * zn (PArray.length xe) + 3)%nat).
+  { clear -Hmake1. unfold zn. pose proof (to_Z_bounded (PArray.length xe)). lia. }
+  assert (Ha2 : (charge2 <= zn n + 2)%nat).
+  { clear -Hmake2. unfold zn. pose proof (to_Z_bounded n). lia. }
+  clear Hmake0 Hmake1 Hmake2 En2 En1 EL2.
   set (Lz := zn (PArray.length xe)) in *. set (Nz := zn n) in *. set (lg := Nat.log2 Lz) in *.
   set (lg2 := Nat.log2 (2 * Lz + 2)) in *.
-  assert (Hc3' : (n4 <= (lg + 3) * ((2 * Lz + 2) * 300 + 100) + 60)%nat).
-  { eapply Nat.le_trans; [exact Hc3|]. apply Nat.add_le_mono_r. apply Nat.mul_le_mono_r. lia. }
+  assert (Hc3' : (Ccall3 <= (lg + 3) * ((2 * Lz + 2) * 300 + 100) + (2 * Lz + 2) + 60)%nat).
+  { eapply Nat.le_trans; [exact Hc3|]. nia. }
   clear Hc3 EN Hn HL Hs. clearbody Lz Nz lg lg2.
-  nia.
+  clear -Hc Hc0 Hc1 Hc2 Hc3' Hcount Hmake Ha0 Ha1 Ha2.
+  eapply Nat.le_trans with (m :=
+    (3 * (Lz * 100 + 30) +
+     (lg + 1) * (Lz * 300 + 100) + Lz + 60 +
+     (lg + 3) * ((2 * Lz + 2) * 300 + 100) + (2 * Lz + 2) + 60 +
+     (2 * Lz + 1) * ((2 * Lz + 2 * (Nz + 1) + 1) * 300 + 300) + 30 +
+     (Lz + 1) + (Nz + 3) + (2 * Lz + 3) + 2 * (Nz + 2) + 100)%nat).
+  - lia.
+  - clear. nia.
 Qed.
 
 Theorem securitybadge_time : exists c1 c2 : nat,

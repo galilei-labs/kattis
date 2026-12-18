@@ -132,6 +132,21 @@ Fixpoint vins (t v : array int) (b k x : int) (H : Acc (Zwf 0) (φ k)) {struct H
 Elpi complexity vins.
 #[global] Arguments vins_cost : simpl never.
 
+(* Update the cached maximum after removing a child or shrinking it. *)
+Definition after_empty (t v : array int) (b k y : int) :=
+  if y =? v.[b + 1] then
+    let sm := v.[b + 2 + 1] in
+    if sm =? nil then v.[b + 1 <- v.[b]]
+    else v.[b + 1 <- (sm << kl k) + v.[clb t b k sm + 1]]
+  else v.
+Definition after_shrink (v : array int) (b k y hy c : int) :=
+  if y =? v.[b + 1] then v.[b + 1 <- (hy << kl k) + v.[c + 1]]
+  else v.
+Elpi complexity after_empty.
+Elpi complexity after_shrink.
+#[local] Arguments after_empty_cost : simpl never.
+#[local] Arguments after_shrink_cost : simpl never.
+
 Fixpoint vdel (t v : array int) (b k x : int) (H : Acc (Zwf 0) (φ k)) {struct H}
     : array int :=
   let m := v.[b] in
@@ -150,13 +165,8 @@ Fixpoint vdel (t v : array int) (b k x : int) (H : Acc (Zwf 0) (φ k)) {struct H
         let v2 := vdel t v1 c (kl k) ly (Acc_inv H (dec_lo k Hk)) in
         if v2.[c] =? nil then
           let v3 := vdel t v2 (b + 2) (kh k) hy (Acc_inv H (dec_hi k Hk)) in
-          if y =? v3.[b + 1] then
-            let sm := v3.[b + 2 + 1] in
-            if sm =? nil then v3.[b + 1 <- v3.[b]]
-            else v3.[b + 1 <- (sm << kl k) + v3.[clb t b k sm + 1]]
-          else v3
-        else if y =? v2.[b + 1] then v2.[b + 1 <- (hy << kl k) + v2.[c + 1]]
-        else v2
+           after_empty t v3 b k y
+         else after_shrink v2 b k y hy c
     end.
 Elpi complexity vdel.
 #[global] Arguments vdel_cost : simpl never.
@@ -628,7 +638,10 @@ Ltac clear_pos :=
   | H : context [clb _ _ _ _] |- _ => clear H
   end.
 
-Ltac flia := first [ clear_vals; lia | clear_pos; lia | lia ].
+(* Most invariant obligations are already in Z.  In those cases the
+   projected array entries are atoms: translating their Uint63 operations
+   (including modular arithmetic) before solving only enlarges the goal. *)
+Ltac flia := first [ xlia zchecker | clear_vals; lia | clear_pos; lia | lia ].
 
 Section VEB.
 
@@ -676,7 +689,7 @@ Lemma geom : forall (b k : int), 2 <= (φ k) <= K -> (φ b) + sz (φ k) <= 41943
      (φ (clb t b k i)) = (φ b) + 2 + sz (hi (φ k)) + (φ i) * sz (lo (φ k)) /\
      (φ (clb t b k i + 1)) = (φ b) + 2 + sz (hi (φ k)) + (φ i) * sz (lo (φ k)) + 1 /\
      (φ b) + 2 + sz (hi (φ k)) + (φ i) * sz (lo (φ k)) + sz (lo (φ k)) <= (φ b) + sz (φ k)).
-Proof.
+Proof using Type Ht HK.
   intros b k Hk Hb.
   destruct (hilo (φ k) ltac:(lia)) as (H1 & H2 & H3 & H4 & H5 & H6).
   pose proof (sz_node (φ k) ltac:(lia)) as Esz.
@@ -950,7 +963,7 @@ Lemma ins_spec : forall n (k : int), (φ k) = n -> forall (H : Acc (Zwf 0) (φ k
   PArray.length (vins t v b k x H) = PArray.length v /\
   (forall p : int, ~ ((φ b) <= (φ p) < (φ b) + sz (φ k)) -> (vins t v b k x H).[p] = v.[p]) /\
   ok (vins t v b k x H) b k (fun y => S y \/ y = (φ x)).
-Proof.
+Proof using t K HK Ht.
   intros n. induction n as [n IH] using (well_founded_induction (Zwf_well_founded 0)).
   intros k En H v b x S Hok HxS Hx.
   pose proof (to_Z_bounded x). pose proof (alength_bound v).
@@ -1100,8 +1113,12 @@ Proof.
           apply (ok_ext _ _ _ (C (φ i))).
           -- apply (ok_frame v); [apply Hc; exact Hi | rewrite L8, L7; exact Hv1L |].
              intros p Hp. rewrite Ei1, Ekl in Hp.
-             assert (D1 : (φ p) <> (φ c)) by (rewrite Ec1; apply (disj ((φ b) + 2 + sz (hi (φ k))) (sz (lo (φ k))) (φ i) (φ hy)); flia).
-             assert (D2 : (φ p) <> (φ c) + 1) by (rewrite Ec1; apply (disj ((φ b) + 2 + sz (hi (φ k))) (sz (lo (φ k))) (φ i) (φ hy)); flia).
+             assert (outside : forall d, 0 <= d < sz (lo (φ k)) -> (φ p) <> (φ c) + d).
+             { intros d Hd. rewrite Ec1. clear - Hp Ei Hd Slo Hhy.
+               apply (disj ((φ b) + 2 + sz (hi (φ k))) (sz (lo (φ k))) (φ i) (φ hy));
+                 pose proof (to_Z_bounded i); lia. }
+             pose proof (outside 0 ltac:(clear - Slo; lia)) as D1.
+             pose proof (outside 1 ltac:(clear - Slo; lia)) as D2.
              rewrite G3 by (rewrite ?Ec2; flia). rewrite F7 by flia. apply Hv1o. flia.
           -- intros j. unfold C'. split; [intros E; left; exact E | intros [E | [E _]]; [exact E | flia]].
     - (* the cluster was not empty: insert ly into it *)
@@ -1202,7 +1219,7 @@ Lemma del_spec : forall n (k : int), (φ k) = n -> forall (H : Acc (Zwf 0) (φ k
   PArray.length (vdel t v b k x H) = PArray.length v /\
   (forall p : int, ~ ((φ b) <= (φ p) < (φ b) + sz (φ k)) -> (vdel t v b k x H).[p] = v.[p]) /\
   ok (vdel t v b k x H) b k (fun z => S z /\ z <> (φ x)).
-Proof.
+Proof using t K HK Ht.
   intros n. induction n as [n IH] using (well_founded_induction (Zwf_well_founded 0)).
   intros k En H v b x S Hok HxS.
   pose proof (to_Z_bounded x). pose proof (alength_bound v).
@@ -1210,7 +1227,7 @@ Proof.
   pose proof (pow17 (φ k) ltac:(flia)) as Pk.
   pose proof (ok_range _ _ _ _ Hok _ HxS) as Hx.
   destruct (ok_minmax _ _ _ _ Hok) as [(_ & _ & E) | (Hm0 & HM & HSm & HSM & Hmm)]; [destruct (E _ HxS)|].
-  destruct H as [Hacc]. cbn [vdel].
+  destruct H as [Hacc]. cbn [vdel]. unfold after_empty, after_shrink.
   destruct (v.[b] =? v.[(b + 1)%uint63])%uint63 eqn:Emm.
   { rewrite eqb_spec in Emm.
     destruct (set2 v b nil nil ltac:(flia)) as (L & G1 & G2 & G3).
@@ -1535,7 +1552,8 @@ Proof.
         -- assert (Cz : C' (z / P) (z mod P)) by (apply HC'z; [exact Hz0 | split; assumption]).
            destruct (encode P z ltac:(flia)) as [Ez Rz].
            assert (Hlt : z / P * P + z mod P <= (φ hy) * P + (φ ly)) by (rewrite <- Ez, Ehy, Ely; flia).
-           apply lex_le in Hlt; [| exact Rz | flia].
+            assert (Rly' : 0 <= φ ly < P) by (rewrite Ely; exact Rly).
+            apply (proj1 (lex_le P _ _ _ _ Rz Rly')) in Hlt.
            rewrite Ez. apply lex_le; [exact Rz | flia |].
            destruct Hlt as [Hlt | [Ei _]]; [left; exact Hlt | right; split; [exact Ei|]].
            apply Hqmax. rewrite <- Ei. exact Cz.
@@ -1551,7 +1569,7 @@ Definition predres (S : Z -> Prop) (x r : Z) : Prop :=
 Lemma pred_spec : forall n (k : int), (φ k) = n -> forall (H : Acc (Zwf 0) (φ k)) v b x S,
   ok v b k S -> (φ x) < 2 ^ (φ k) ->
   predres S (φ x) (φ (vpred t v b k x H)).
-Proof.
+Proof using Type Ht HK.
   intros n. induction n as [n IH] using (well_founded_induction (Zwf_well_founded 0)).
   intros k En H v b x S Hok Hx.
   pose proof (to_Z_bounded x). pose proof (alength_bound v).
@@ -2502,13 +2520,8 @@ Ltac zero_partials :=
 
 Ltac gen_with X T lem :=
   let Hc := fresh "Hc" in
-  pose proof lem as Hc; revert Hc; generalize (@cost T X); intros ? Hc.
-
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  end.
+  pose proof lem as Hc; cost_align Hc;
+  let C := fresh "Ccall" in set (C := @cost T X) in *; clearbody C.
 
 Ltac gen_basic :=
   repeat match goal with |- context [@cost ?T ?X] =>
@@ -2600,27 +2613,213 @@ Elpi cost_fix_def "pref_F" "pref_cost".
 Elpi cost_fix_def "sess_F" "sess_cost".
 Elpi cost_fix_def "mloop_F" "mloop_cost".
 
+(* A nonrecursive step keeps the generated recursive body out of modular
+   branch proofs. Its recursive argument has exactly the original type. *)
+Elpi Command cost_step_def.
+Elpi Accumulate lp:{{
+  main [str Name, str F] :-
+    coq.locate F (const K),
+    coq.env.const K (some (fix _ _ Ty Body)) _,
+    Step = (fun `recur` Ty r\ Body r),
+    std.assert-ok! (coq.typecheck Step StepTy) "ill-typed cost step",
+    coq.env.add-const Name Step StepTy _ _.
+}}.
+Elpi cost_step_def "vins_step" "vins_F".
+Elpi cost_step_def "vdel_step" "vdel_F".
+
 Ltac head_of t := match t with ?f _ => head_of f | _ => t end.
 Ltac gen_call F B tac :=
-  match goal with |- context [@cost ?T ?X] =>
-    let h := head_of X in constr_eq h F;
+  cbn [extract pure step bind m_case]; cost_peel;
+  (* Normalization can expose the anonymous recursive fixpoint instead of F.
+     The supplied bound proof, not a generated head name, validates selection. *)
+  multimatch goal with |- context [@cost ?T ?X] =>
     let Hc := fresh "Hc" in
     assert (Hc : (@cost T X <= B)%nat) by tac;
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    let C := fresh "Ccall" in set (C := @cost T X) in *; clearbody C end.
 
 Ltac bdestruct b :=
   let HB := fresh "HB" in
   pose proof (c_bdec_time b (bool_w b)) as HB;
-  cost_destruct (bdec b); cost_simpl.
+  unfold bool_w in HB;
+  let e := fresh "e" in let ew := fresh "ew" in
+  cost_destruct_witness (bdec b) as [e ew | e ew]; cost_peel.
 
 Ltac rem_rhs := match goal with |- (_ <= ?r)%nat => let R := fresh "R" in let ER := fresh "ER" in remember r as R eqn:ER end.
 
-Ltac cd_any := match goal with |- context [bool_w ?c] => cost_destruct c; cost_simpl end.
-Ltac step_all := repeat (zero_partials; gen_basic2; set_simpl).
+Ltac cd_any := match goal with |- context [bool_value stepsCM ?c] => cost_destruct c; cost_simpl end.
+Ltac step_all := repeat (zero_partials; gen_basic2; repeat rewrite cost_array_set_saturated).
 
-Ltac my_red := cbv beta iota zeta delta [pure bind step extract price dbind expr_app expr_indc expr_step expr_seq cast eq_rect_r eq_rect eq_sym
-   int_op2 eqb_cost ltb_cost leb_cost add_cost sub_cost mul_cost lsl_cost lsr_cost get_cost set_cost make_cost length_cost
-   kl_cost kh_cost clb_cost bdec bdec_cost andb andb_cost stepsCM cm_op cm_one m_beta].
+(* Reduce scalar and application plumbing explicitly, never recursive callees.
+   Array creation is deliberately excluded: its charge depends on its length. *)
+Ltac scalar_plumbing :=
+  cbn [PrimitiveCosts.eqb_witness PrimitiveCosts.ltb_witness
+    PrimitiveCosts.leb_witness PrimitiveCosts.add_witness
+    PrimitiveCosts.sub_witness PrimitiveCosts.mul_witness
+    PrimitiveCosts.lsl_witness PrimitiveCosts.lsr_witness
+    PrimitiveCosts.binary PrimitiveCosts.unary
+    extract pure bind step price dbind expr_app expr_indc];
+  cost_bookkeeping.
+(* Unlike [cbn], the explicit delta whitelist does not unfold an anonymous
+   recursive call merely because its accessibility argument is a constructor. *)
+Ltac vins_plumbing :=
+  repeat first [cost_bookkeeping_step | cost_rewrite_primitive];
+  cost_peel.
+
+(* Select an equation at the leaf itself, without searching its arguments. *)
+Ltac vins_primitive_charge call :=
+  lazymatch call with
+  | extract (extract (get_cost stepsCM ?A ?W) ?a ?wa) ?i ?wi =>
+      constr:(cost_array_get_saturated A W a wa i wi)
+  | extract (get_cost stepsCM ?A ?W) ?a ?wa =>
+      constr:(cost_array_get_partial A W a wa)
+  | get_cost stepsCM ?A ?W => constr:(cost_array_get_type A W)
+  | extract (extract (extract (set_cost stepsCM ?A ?W) ?a ?wa) ?i ?wi) ?v ?wv =>
+      constr:(cost_array_set_saturated A W a wa i wi v wv)
+  | extract (extract (set_cost stepsCM ?A ?W) ?a ?wa) ?i ?wi =>
+      constr:(cost_array_set_partial2 A W a wa i wi)
+  | extract (set_cost stepsCM ?A ?W) ?a ?wa =>
+      constr:(cost_array_set_partial A W a wa)
+  | set_cost stepsCM ?A ?W => constr:(cost_array_set_type A W)
+  | extract (PrimitiveCosts.add_witness stepsCM ?a ?wa) ?b ?wb =>
+      constr:(cost_add_saturated a wa b wb)
+  | PrimitiveCosts.add_witness stepsCM ?a ?wa => constr:(cost_add_partial a wa)
+  | extract (PrimitiveCosts.sub_witness stepsCM ?a ?wa) ?b ?wb =>
+      constr:(cost_sub_saturated a wa b wb)
+  | PrimitiveCosts.sub_witness stepsCM ?a ?wa => constr:(cost_sub_partial a wa)
+  | extract (PrimitiveCosts.mul_witness stepsCM ?a ?wa) ?b ?wb =>
+      constr:(cost_mul_saturated a wa b wb)
+  | PrimitiveCosts.mul_witness stepsCM ?a ?wa => constr:(cost_mul_partial a wa)
+  | extract (PrimitiveCosts.lsr_witness stepsCM ?a ?wa) ?b ?wb =>
+      constr:(cost_lsr_saturated a wa b wb)
+  | PrimitiveCosts.lsr_witness stepsCM ?a ?wa => constr:(cost_lsr_partial a wa)
+  end.
+
+Ltac vins_leaf_eq :=
+  lazymatch goal with |- ?lhs = ?rhs =>
+  lazymatch lhs with
+  | Nat.add _ _ => eapply (f_equal2 Nat.add); vins_leaf_eq
+  | S _ => eapply (f_equal S); vins_leaf_eq
+  | @m_beta stepsCM => transitivity 1%nat; [apply steps_beta | reflexivity]
+  | @m_case stepsCM => transitivity 1%nat; [apply steps_case | reflexivity]
+  | @fst _ _ (@pure _ _ _) => transitivity 0%nat; reflexivity
+  | @cost _ (@pure _ _ _) =>
+      transitivity 0%nat; [apply cost_pure | reflexivity]
+  | @cost _ (@expr_app ?C ?A ?AC ?B ?mf ?a ?ma) =>
+      let E := constr:(@cost_expr_app A AC B mf a ma) in
+      etransitivity; [exact E | vins_leaf_eq]
+  | @cost _ (@expr_indc ?C ?A ?AC ?B ?mf ?a ?ma) =>
+      let E := constr:(@cost_expr_indc A AC B mf a ma) in
+      etransitivity; [exact E | vins_leaf_eq]
+  | @cost ?T ?call => first [
+    let rec root t :=
+      lazymatch t with
+      | @extract _ _ ?m => root m
+      | @expr_app _ _ _ _ ?f _ _ => root f
+      | @expr_indc _ _ _ _ ?f _ _ => root f
+      | @pure _ _ ?f => root f
+      | ?f ?x => root f
+      | _ => t
+      end in
+    let h := root call in
+    first [constr_eq h constr:(@get_cost) | constr_eq h constr:(@set_cost)
+      | constr_eq h constr:(@PrimitiveCosts.add_witness)
+      | constr_eq h constr:(@PrimitiveCosts.sub_witness)
+      | constr_eq h constr:(@PrimitiveCosts.mul_witness)
+      | constr_eq h constr:(@PrimitiveCosts.ltb_witness)
+      | constr_eq h constr:(@PrimitiveCosts.eqb_witness)
+      | constr_eq h constr:(@PrimitiveCosts.leb_witness)
+      | constr_eq h constr:(@PrimitiveCosts.lsl_witness)
+      | constr_eq h constr:(@PrimitiveCosts.lsr_witness)
+      | constr_eq h constr:(@clb_cost)
+      | constr_eq h constr:(@kl_cost)
+      | constr_eq h constr:(@kh_cost)
+      | constr_eq h constr:(@bdec_cost)
+      | constr_eq h constr:(@andb_cost)];
+    first [
+      let E := vins_primitive_charge call in
+      etransitivity; [exact E | vins_leaf_eq]
+    | transitivity 0%nat; reflexivity
+    | transitivity 1%nat; reflexivity
+    | let n := eval lazy beta iota zeta delta
+        [cost price CostMonad.price clb_cost kl_cost kh_cost
+         PrimitiveCosts.array_get_witness PrimitiveCosts.charge_array
+         PrimitiveCosts.add_witness PrimitiveCosts.sub_witness
+         PrimitiveCosts.mul_witness PrimitiveCosts.lsl_witness
+         PrimitiveCosts.lsr_witness PrimitiveCosts.binary
+         PrimitiveCosts.unary pure extract expr_app expr_indc
+         step bind dbind m_beta m_case stepsCM monoid.mul monoid.one]
+        in (@cost T call) in
+      let rec numeral n :=
+        lazymatch n with O => idtac | S ?n' => numeral n' end in
+      numeral n; transitivity n; reflexivity ]
+    | reflexivity]
+  | _ => reflexivity
+  end end.
+
+Ltac vins_leaf_costs :=
+  eapply cost_peel_le; [vins_leaf_eq |].
+
+(* Scalar result witnesses are arbitrary evidence, not computations whose
+   bodies are needed for a charge bound.  Share them before continuation
+   splitting duplicates their producers.  Function-valued witnesses are
+   deliberately excluded: their application charges still matter. *)
+Ltac vins_box_scalars :=
+  repeat match goal with |- context [@extract ?C ?T ?m] =>
+    lazymatch T with
+    | int_witness stepsCM ?value =>
+        let w := fresh "scalarC" in
+        set (w := @extract C T m) in *; clearbody w
+    end
+  end.
+
+(* Apply scalar helper bounds to the exposed projection only.  In particular,
+   do not normalize the computed witnesses supplied as helper arguments. *)
+Ltac vins_projected_basics :=
+  repeat match goal with |- context [@cost ?T ?call] =>
+    lazymatch call with
+    | extract (pure (kh_cost stepsCM)) ?k ?kC =>
+        gen_with call T (c_kh_time k kC : (@cost T call <= 10)%nat)
+    | extract (pure (kl_cost stepsCM)) ?k ?kC =>
+        gen_with call T (c_kl_time k kC : (@cost T call <= 5)%nat)
+    | extract
+        (expr_app
+          (expr_app (expr_app (pure (clb_cost stepsCM)) ?t ?mt) ?b ?mb)
+          ?k ?mk) ?i ?iC =>
+        gen_with call T
+          (c_clb_time t (extract mt) b (extract mb) k (extract mk) i iC
+            : (@cost T call <= 60)%nat)
+    end
+  end.
+
+(* Split only the continuation: its boolean may also index the computation
+   that produced the witness in the caller, which must not be generalized. *)
+Ltac vins_dec_bound k H :=
+  match goal with |- context [@cost ?T (?f ?w)] =>
+    lazymatch f with
+    | match ?d with left _ => _ | right _ => _ end =>
+      let charge := constr:(@cost T (f w)) in
+      cost_continuation_eq charge d w k H;
+      [ let d' := fresh "decision" in let w' := fresh "decisionC" in
+        intros d' w' _; destruct w' as [e ew | e ew]
+      | let C := fresh "Cdecision" in cost_name charge in H as C ]
+    end
+  end.
+
+Ltac vins_bool_bound k H :=
+  let H := fresh H in
+  match goal with |- context [@cost ?T (?f ?w)] =>
+    lazymatch f with
+    | if ?b then _ else _ =>
+      let charge := constr:(@cost T (f w)) in
+      cost_continuation_eq charge b w k H;
+      [ let b' := fresh "choice" in let w' := fresh "choiceC" in
+        intros b' w' _; destruct w'
+      | let C := fresh "Cbranch" in cost_name charge in H as C ]
+    end
+  end.
+Ltac my_red :=
+  cbn [kl_cost kh_cost clb_cost bdec bdec_cost andb andb_cost];
+  scalar_plumbing.
 
 Section Cost_KC0_4.
 Local Open Scope Z_scope.
@@ -2639,18 +2838,20 @@ Lemma pair_cost_le {A} (p : CostM A) c a n : (c, a) = p -> (cost p <= n)%nat -> 
 Proof. intros <-. cbn. auto. Qed.
 
 End Cost_KC0_4.
+(* Bound a producer before reducing the continuation that consumes its witness. *)
+Ltac charge_bind bound :=
+  lazymatch goal with |- context [cost (bind ?c _)] =>
+    let H := fresh "Hcharge" in assert (H : (cost c <= bound)%nat);
+    [ | let w := fresh "producer" in set (w := c) in H |- *; clearbody w;
+        destruct w as [? ?]; rewrite cost_bind; cbn [cost extract] in H |- * ]
+  end.
+
 Ltac norm_cost_type :=
   match goal with |- context [@cost ?T ?m] =>
     lazymatch type of m with
     | prod _ ?B => change (@cost T m) with (@cost B m)
     | @CostM _ ?B => change (@cost T m) with (@cost B m)
     end end.
-
-Ltac split_bools := repeat (match goal with |- context [bool_w ?c] => destruct c eqn:? end; my_red).
-
-Ltac pair_calls F := repeat match goal with |- context [F ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12] =>
-             let p := fresh "p" in let Ep := fresh "Ep" in remember (F a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12) as p eqn:Ep; destruct p end.
-
 
 (* ---- KCv.v ---- *)
 Section Cost_KCv_1.
@@ -2688,40 +2889,74 @@ Proof.
       cost_destruct (x >> kl k =? 0); cost_simpl; [lia|].
       zero_partials; gen_basic2.
       gen_call vpred_F (L * 400 + 400)%nat ltac:(apply IH; exact Hh).
-      match goal with |- context [bool_w (?a =? nil)] => cost_destruct (a =? nil) end; cost_simpl.
+      match goal with |- context [bool_value stepsCM (?a =? nil)] => cost_destruct (a =? nil) end; cost_simpl.
       * lia.
       * zero_partials; gen_basic2. lia.
 Qed.
 
-(* := match goal with |- context [bool_w ?c] => cost_destruct c; cost_simpl end.
-*)
+Local Opaque vins.
 
+Lemma vins_step_time : forall L (rec : ltac:(let T := type of vins_F in exact T)),
+  (L <> 0%nat ->
+   forall t tC v vC b bC k kC x xC H HC,
+   (zn k <= 2 ^ Nat.pred L)%nat ->
+   (cost (rec t tC v vC b bC k kC x xC H HC) <= Nat.pred L * 400 + 400)%nat) ->
+  forall t tC v vC b bC k kC x xC H HC,
+  (zn k <= 2 ^ L)%nat ->
+  (cost (vins_step rec t tC v vC b bC k kC x xC H HC) <= L * 400 + 400)%nat.
+Proof.
+  intros L rec Hrec t tC v vC b bC k kC x xC [g] HC HL; rem_rhs.
+  unfold vins_step.
+  cbn [extract pure expr_app expr_indc step bind m_case]. rewrite cost_unfold_cost.
+  charge_bind 6%nat. { cost_simpl. vins_leaf_costs. lia. }
+  rewrite cost_step. charge_bind 8%nat. { cost_simpl. vins_leaf_costs. lia. }
+  norm_cost_type. match goal with w : bool_cost _ ?test |- _ => revert w; destruct test eqn:Eempty; intros w end.
+  { my_red. cost_bookkeeping; gen_basic2; vins_leaf_costs; rewrite ER; lia. }
+  cbn [extract pure expr_app expr_indc step bind m_case].
+  charge_bind 20%nat. { cost_simpl. vins_bool_bound 10%nat Hmin; cost_bookkeeping; vins_leaf_costs; lia. }
+  charge_bind 20%nat. { cost_simpl. vins_bool_bound 10%nat Hupdate; cost_bookkeeping; vins_leaf_costs; lia. }
+  charge_bind (R - 90)%nat. 2: { cost_simpl. vins_bool_bound 12%nat Hmax; cost_bookkeeping; vins_leaf_costs; try rewrite ER; lia. }
+  cbn [extract pure expr_app expr_indc step bind m_case]. rewrite cost_step. charge_bind 12%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+  norm_cost_type. match goal with w : sumbool_cost _ _ _ _ |- _ => revert w end. destruct (bdec (1 <? k)) as [e|e]; intros w.
+  2: { cost_simpl. vins_leaf_costs. rewrite ER; lia. }
+  destruct L as [|L].
+  { exfalso. pose proof (proj1 (ltb_spec _ _) e). change (φ 1) with 1%Z in *; unfold zn in HL; simpl in HL; lia. }
+  pose proof (Hrec ltac:(discriminate)) as IH; cbn [Nat.pred] in IH.
+  destruct (split_le k L e HL) as [Hl Hh].
+  charge_bind 18%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+  charge_bind 24%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+  charge_bind 80%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+  rewrite cost_step. charge_bind 16%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+  norm_cost_type. match goal with w : bool_cost _ ?test |- _ => revert w; destruct test eqn:Echild; intros w end.
+  all: cbn [extract pure expr_app expr_indc step bind m_case].
+  all: abstract (
+    cbn [extract pure expr_app expr_indc step bind m_case]; cost_peel;
+    gen_basic2; vins_leaf_costs;
+    try (multimatch goal with |- context [@cost ?T ?call] =>
+      let HI := fresh "HI" in
+      assert (HI : (@cost T call <= L * 400 + 400)%nat)
+        by (apply IH; assumption);
+      let C := fresh "Crecursive" in
+      set (C := @cost T call) in *; clearbody C
+    end);
+    vins_leaf_costs; gen_basic2; vins_projected_basics;
+    rewrite ER; lia).
+Qed.
 
 Lemma vins_F_time : forall L t tC v vC b bC k kC x xC H HC,
   (zn k <= 2 ^ L)%nat ->
   (cost (vins_F t tC v vC b bC k kC x xC H HC) <= L * 400 + 400)%nat.
 Proof.
-  induction L as [|L IH]; intros t tC v vC b bC k kC x xC [g] HC HL; rem_rhs.
-  - cost_unfold_fix; my_red; norm_cost_type;
-    generalize (dec_hi k) (dec_lo k); split_bools; intros dh dl; split_bools;
-    pair_calls vins_F; my_red; split_bools; cbv [cost].
-    all: try lia.
-    all: exfalso; match goal with E : (1 <? ?kk) = true |- _ => pose proof (proj1 (ltb_spec _ _) E) end;
-      change (φ 1) with 1%Z in *; unfold zn in HL; simpl in HL; lia.
-  - cost_unfold_fix; my_red; norm_cost_type;
-    generalize (dec_hi k) (dec_lo k); split_bools; intros dh dl; split_bools;
-    pair_calls vins_F; my_red; split_bools; cbv [cost].
-    all: try lia.
-    all: match goal with E : (1 <? ?kk) = true |- _ => destruct (split_le kk L E HL) as [Hl Hh] end.
-    all: try lia.
-    all: try lia.
-    all: try lia.
-    all: repeat match goal with Ep : _ = _ |- _ =>
-       lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) _ =>
-       let Hc := fresh "Hc" in
-       assert (Hc : (c <= L * 400 + 400)%nat) by (refine (pair_cost_le _ c a _ Ep _); apply IH; assumption); clear Ep end end.
-    all: lia.
+  induction L as [|L IH]; intros t tC v vC b bC k kC x xC [g] HC HL.
+  all: match goal with |- (_ <= ?rhs)%nat =>
+    change (cost (vins_step vins_F t tC v vC b bC k kC x xC
+      (Acc_intro _ g) HC) <= rhs)%nat end.
+  all: apply vins_step_time; [|exact HL].
+  - intros H; contradiction.
+  - intros _; cbn [Nat.pred]; exact IH.
 Qed.
+
+Local Transparent vins.
 
 End Cost_KCv_1.
 (* ---- KCh.v ---- *)
@@ -2841,6 +3076,35 @@ Proof. unfold Zwf. lia. Qed.
 Lemma gap_pos m lo : (lo <? m) = true -> (0 < Z.to_nat (gap m lo))%nat.
 Proof. intros H. rewrite ltb_spec in H. unfold gap. lia. Qed.
 
+(* Eliminate the witness at a general source index before specializing to
+   a constructor. This uses ordinary induction, without Eqdep axioms. *)
+Lemma command_components c (w : command_cost stepsCM c) :
+  (match c as c0 return command_cost stepsCM c0 -> Prop with
+   | Prelude.Add energy gold =>
+       fun w => exists we wg, w = Add_cost stepsCM energy we gold wg
+   | Query energy =>
+       fun w => exists we, w = Query_cost stepsCM energy we
+   end) w.
+Proof. destruct w; eauto. Qed.
+
+Lemma add_command_components energy gold
+    (w : command_cost stepsCM (Prelude.Add energy gold)) :
+  exists we wg, w = Add_cost stepsCM energy we gold wg.
+Proof. exact (command_components _ w). Qed.
+
+Lemma query_command_components energy
+    (w : command_cost stepsCM (Query energy)) :
+  exists we, w = Query_cost stepsCM energy we.
+Proof. exact (command_components _ w). Qed.
+
+Ltac expose_command_witness w :=
+  first [
+    let we := fresh "energyC" in let wg := fresh "goldC" in
+    let E := fresh "Ecommand" in
+    destruct (add_command_components _ _ w) as [we [wg E]]; rewrite E
+  | let we := fresh "energyC" in let E := fresh "Ecommand" in
+    destruct (query_command_components _ w) as [we E]; rewrite E ].
+
 Lemma scan_F_time : forall n x xC N NC j jC m mC q qC H HC,
   (Z.to_nat (gap N j) <= n)%nat ->
   (cost (scan_F x xC N NC j jC m mC q qC H HC) <= n * 100 + 30)%nat.
@@ -2850,8 +3114,8 @@ Proof.
   all: bdestruct (j <? N); step_all.
   all: try (exfalso; pose proof (gap_pos N j e); lia).
   all: try lia.
-  generalize (array_elems xC j).
-  cost_destruct (x.[j]); intros wt; cost_simpl; step_all.
+  generalize (array_element xC j).
+  cost_destruct (x.[j]); intros wt; expose_command_witness wt; cost_simpl; step_all.
   - cost_destruct (m <? energy); cost_simpl; step_all;
     gen_call scan_F (n * 100 + 30)%nat ltac:(apply IH; exact (gap_wf_le _ _ _ (dec_step N j e) Hn)); lia.
   - gen_call scan_F (n * 100 + 30)%nat ltac:(apply IH; exact (gap_wf_le _ _ _ (dec_step N j e) Hn)); lia.
@@ -2893,8 +3157,8 @@ Proof.
   all: bdestruct (j <? N); step_all.
   all: try (exfalso; pose proof (gap_pos N j e); lia).
   all: try lia.
-  generalize (array_elems xC j).
-  cost_destruct (x.[j]); intros wt; cost_simpl; step_all;
+  generalize (array_element xC j).
+  cost_destruct (x.[j]); intros wt; expose_command_witness wt; cost_simpl; step_all;
     gen_call cntloop_F (n * 100 + 30)%nat ltac:(apply IH; exact (gap_wf_le _ _ _ (dec_step N j e) Hn)); lia.
 Qed.
 
@@ -2973,7 +3237,7 @@ Lemma del_facts : forall (k : int) v b x S,
            (((if x =? v.[b] then (v.[(b + 2)%uint63] << kl k) + v.[clb t b k v.[(b + 2)%uint63]] else x) >> kl k) << kl k))%uint63 H')
           (b + 2)%uint63 (kh k) Ss /\
         Ss (φ ((if x =? v.[b] then (v.[(b + 2)%uint63] << kl k) + v.[clb t b k v.[(b + 2)%uint63]] else x) >> kl k)%uint63).
-Proof.
+Proof using Type del_spec ok_frame ok_crange geom ok_range ok_minmax ok_info Ht HK.
   intros k v b x S Hok HxS Emm Hk1.
   pose proof (to_Z_bounded x). pose proof (alength_bound v).
   destruct (ok_info _ _ _ _ Hok) as [Hk Hl]. pose proof (sz_ge2 (φ k)).
@@ -2996,93 +3260,48 @@ Proof.
   destruct Hlast as [[E _] | [_ HMC]]; [flia|].
   set (y := (if x =? v.[b] then (v.[(b + 2)%uint63] << kl k) + v.[clb t b k v.[(b + 2)%uint63]] else x)%uint63).
   set (v1 := (if x =? v.[b] then v.[b <- y] else v)%uint63).
-  assert (Yf : 0 <= (φ y) /\ C ((φ y) / P) ((φ y) mod P) /\ (φ (v1.[b])) <= (φ y) /\ (φ y) <= (φ (v.[(b + 1)%uint63])) /\
-     (forall z, (S z /\ z <> (φ x)) <-> z = (φ (v1.[b])) \/ (0 <= z /\ C (z / P) (z mod P) /\ z <> (φ y))) /\
-     (forall i j, C i j -> i * P + j <> (φ y) -> (φ (v1.[b])) < i * P + j) /\
-     ((φ y) <> (φ (v.[(b + 1)%uint63])) -> S (φ (v.[(b + 1)%uint63])) /\ (φ (v.[(b + 1)%uint63])) <> (φ x)) /\
-     PArray.length v1 = PArray.length v /\ (forall p : int, (φ p) <> (φ b) -> v1.[p] = v.[p]) /\
-     0 <= (φ (v1.[b]))).
-  { destruct (Z.eq_dec (φ x) (φ (v.[b]))) as [Exm | Exm].
-    - assert (Ex : (x =? v.[b])%uint63 = true) by (rewrite eqb_Z; apply Z.eqb_eq; exact Exm).
-      unfold v1, y. rewrite Ex. cbv iota.
+  (* Only child membership and the frame of the optional minimum update
+     are needed for the recursive cost preconditions. *)
+  assert (HyC : C ((φ y) / P) ((φ y) mod P)).
+  { unfold y. destruct (x =? v.[b])%uint63 eqn:Ex.
+    - set (f := v.[(b + 2)%uint63]) in *.
       assert (HsM : Ss ((φ (v.[(b + 1)%uint63])) / P))
         by (apply HSs; split; [apply (HCi _ _ HMC) | eexists; exact HMC]).
-      destruct (ok_minmax _ _ _ _ Hs) as [(_ & _ & E) | (Hf0 & Hf1 & HSf & _ & Hfm)]; [destruct (E _ HsM)|].
-      set (f := v.[(b + 2)%uint63]) in *.
-      rewrite Ekh in Hf1.
-      assert (Hfr : 0 <= (φ f) < 2 ^ hi (φ k)) by flia.
-      pose proof (Hc f (proj2 Hfr)) as Hcf.
-      assert (Hne : exists j, C (φ f) j) by (apply HSs in HSf; destruct HSf as (_ & j & Hj); exists j; exact Hj).
-      destruct (ok_minmax _ _ _ _ Hcf) as [(_ & _ & E) | (Hc0 & Hc1 & HCf & _ & Hcm)];
-        [destruct Hne as [j Hj]; destruct (E _ Hj)|].
-      rewrite Ekl in Hc1. fold P in Hc1.
+      destruct (ok_minmax _ _ _ _ Hs) as [(_ & _ & E) | (Hf0 & Hf1 & HSf & _)];
+        [destruct (E _ HsM)|]. rewrite Ekh in Hf1.
+      pose proof (Hc f ltac:(flia)) as Hcf.
+      apply HSs in HSf. destruct HSf as [_ [j Hj]].
+      destruct (ok_minmax _ _ _ _ Hcf) as [(_ & _ & E) | (Hc0 & Hc1 & HCf & _)];
+        [destruct (E _ Hj)|]. rewrite Ekl in Hc1. fold P in Hc1.
       set (mc := v.[clb t b k f]) in *.
-      assert (Ey : (φ ((f << kl k) + mc))%uint63 = (φ f) * P + (φ mc)).
-      { pose proof (mul_step (φ f) (2 ^ hi (φ k)) P ltac:(flia) ltac:(flia)).
-        assert (Esh : (φ (f << kl k))%uint63 = (φ f) * P)
-          by (rewrite shl_nov; rewrite Ekl; fold P; [reflexivity | rewrite wB_val; flia]).
-        rewrite add_nov; rewrite Esh; [reflexivity | rewrite wB_val; flia]. }
-      assert (Ymin : forall i j, C i j -> (φ f) * P + (φ mc) <= i * P + j).
-      { intros i j Hij. assert (Ssi : Ss i) by (apply HSs; split; [apply (HCi _ _ Hij) | exists j; exact Hij]).
-        pose proof (Hfm i Ssi) as Hfi. apply lex_le; [flia | apply (Crg _ _ Hij) |].
-        destruct (Z.eq_dec (φ f) i) as [Ei | Ei]; [right; split; [exact Ei|]; subst i; apply Hcm; exact Hij | left; flia]. }
-      assert (Hv1b : (φ (v.[b <- ((f << kl k) + mc)%uint63].[b])) = (φ f) * P + (φ mc))
-        by (rewrite aget_set_same by flia; exact Ey).
+      pose proof (mul_step (φ f) (2 ^ hi (φ k)) P ltac:(flia) ltac:(flia)).
+      assert (Esh : (φ (f << kl k))%uint63 = (φ f) * P)
+        by (rewrite shl_nov; rewrite Ekl; fold P; [reflexivity | rewrite wB_val; flia]).
+      rewrite add_nov, Esh; [|rewrite wB_val; flia].
       destruct (decode P (φ f) (φ mc) ltac:(flia)) as [D1 D2].
-      rewrite Hv1b, Ey.
-      assert (HmY : (φ (v.[b])) < (φ f) * P + (φ mc)) by (apply HCb; exact HCf).
-      assert (HYM : (φ f) * P + (φ mc) <= (φ (v.[(b + 1)%uint63]))).
-      { destruct (encode P (φ (v.[(b + 1)%uint63])) ltac:(flia)) as [EM _]. rewrite EM. apply Ymin. exact HMC. }
-      split; [flia|]. split; [rewrite D1, D2; exact HCf|]. split; [flia|]. split; [exact HYM|].
-      split; [|split; [|split; [|split; [|split]]]].
-      + intros z. split.
-        * intros [Hz Hzx]. apply HD in Hz. destruct Hz as [Hz | Hz]; [flia|].
-          destruct (Z.eq_dec z ((φ f) * P + (φ mc))) as [Ez | Ez]; [left; exact Ez | right; exact (conj (proj1 Hz) (conj (proj2 Hz) Ez))].
-        * intros [Hz | (Hz0 & Hz1 & Hz2)].
-          -- split; [apply HD; right; split; [flia|]; rewrite Hz, D1, D2; exact HCf | flia].
-          -- split; [apply HD; right; split; [exact Hz0 | exact Hz1]|].
-             destruct (encode P z ltac:(flia)) as [Ez _].
-             pose proof (HCb _ _ Hz1). flia.
-      + intros i j Hij Hne'. pose proof (Ymin i j Hij). flia.
-      + intros _. split; [exact HSM | flia].
-      + rewrite alength_set. reflexivity.
-      + intros p Hp. apply aget_set_other. flia.
-      + flia.
-    - assert (Ex : (x =? v.[b])%uint63 = false) by (rewrite eqb_Z; apply Z.eqb_neq; exact Exm).
-      unfold v1, y. rewrite Ex. cbv iota.
-      assert (HxC : 0 <= (φ x) /\ C ((φ x) / P) ((φ x) mod P)) by (apply HD in HxS; destruct HxS as [E | E]; [flia | exact E]).
-      split; [flia|]. split; [exact (proj2 HxC)|]. split; [pose proof (Hmm _ HxS); flia|].
-      split; [pose proof (Hmm _ HxS); flia|].
-      split; [|split; [|split; [|split; [|split]]]].
-      + intros z. rewrite HD. split.
-        * intros [[Hz | Hz] Hzx]; [left; exact Hz | right; exact (conj (proj1 Hz) (conj (proj2 Hz) Hzx))].
-        * intros [Hz | (Hz0 & Hz1 & Hz2)]; split; [left; exact Hz | flia | right; exact (conj Hz0 Hz1) | exact Hz2].
-      + intros i j Hij _. apply HCb. exact Hij.
-      + intros Hne'. split; [exact HSM | flia].
-      + reflexivity.
-      + intros; reflexivity.
-      + flia. }
-  clearbody y v1.
-  destruct Yf as (Hy0 & HyC & Hv1y & HyM & HS' & Hmin1 & HMS' & Hv1L & Hv1o & Hv1b0).
+      rewrite D1, D2. exact HCf.
+    - apply HD in HxS. destruct HxS as [E | [_ E]]; [|exact E].
+      rewrite eqb_Z in Ex. apply Z.eqb_neq in Ex. contradiction. }
+  assert (Hv1L : PArray.length v1 = PArray.length v)
+    by (unfold v1; destruct (x =? v.[b])%uint63; [apply alength_set | reflexivity]).
+  assert (Hv1o : forall p : int, (φ p) <> (φ b) -> v1.[p] = v.[p])
+    by (intros p Hp; unfold v1; destruct (x =? v.[b])%uint63;
+        [apply aget_set_other; flia | reflexivity]).
+  clearbody v1 y.
   set (hy := (y >> kl k)%uint63).
   set (ly := (y - (hy << kl k))%uint63).
   set (c := clb t b k hy).
-  assert (HyK : (φ y) < 2 ^ (φ k)) by flia.
   assert (Ehy : (φ hy) = (φ y) / P) by (unfold hy; rewrite shr_spec, Ekl; reflexivity).
+  pose proof (to_Z_bounded y) as Hy0.
   destruct (encode P (φ y) ltac:(flia)) as [Ey Rly].
-  assert (Hhy : 0 <= (φ hy) < 2 ^ hi (φ k)).
-  { rewrite Ehy. split; [apply Z.div_pos; flia|]. apply Z.div_lt_upper_bound; [flia|].
-    rewrite Z.mul_comm, <- Pw. exact HyK. }
+  assert (Hhy : 0 <= (φ hy) < 2 ^ hi (φ k)) by (rewrite Ehy; eapply HCi; exact HyC).
+  pose proof (mul_step (φ hy) (2 ^ hi (φ k)) P Hhy ltac:(flia)).
   assert (Eshl : (φ (hy << kl k))%uint63 = (φ hy) * P).
   { rewrite shl_nov; rewrite Ekl; fold P; [reflexivity|]. rewrite Ehy, wB_val. flia. }
   assert (Ely : (φ ly) = (φ y) mod P) by (unfold ly; rewrite sub_nov; rewrite Eshl, Ehy; flia).
   clearbody hy ly.
   destruct (Ecl hy Hhy) as (Ec1 & Ec2 & Ec3). fold c in Ec1, Ec2.
   assert (NNhy : 0 <= (φ hy) * sz (lo (φ k))) by (apply Z.mul_nonneg_nonneg; flia).
-  assert (Hyz : forall z, 0 <= z -> ((z / P = (φ hy) /\ z mod P = (φ ly)) <-> z = (φ y))).
-  { intros z Hz. rewrite Ehy, Ely. split.
-    - intros [E1 E2]. destruct (encode P z ltac:(flia)) as [Ez _]. flia.
-    - intros E. subst z. auto. }
   assert (HyC' : C (φ hy) (φ ly)) by (rewrite Ehy, Ely; exact HyC).
   assert (Hc1 : ok v1 c (kl k) (C (φ hy))).
   { apply (ok_frame v); [apply Hc; flia | exact Hv1L |]. intros p Hp. apply Hv1o. rewrite Ec1, Ekl in Hp. flia. }
@@ -3100,9 +3319,6 @@ End DelCost.
 
 End Cost_KCd_1.
 (* ---- KCd2.v ---- *)
-Ltac pair_calls12 F := repeat match goal with |- context [F ?a1 ?a2 ?a3 ?a4 ?a5 ?a6 ?a7 ?a8 ?a9 ?a10 ?a11 ?a12] =>
-             let p := fresh "p" in let Ep := fresh "Ep" in remember (F a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12) as p eqn:Ep; destruct p end.
-
 Section Cost_KCd2_1.
 Local Open Scope Z_scope.
 Local Open Scope bool_scope.
@@ -3131,10 +3347,20 @@ Variable K : Z.
 Hypothesis HK : (1 <= K <= 17)%Z.
 Hypothesis Ht : forall h : int, (1 <= (φ h) <= K)%Z -> (φ (t.[h])) = sz (φ h).
 
+(* Charge each read and the comparison before opening the deletion branch. *)
+Local Ltac del_guard_bind bound :=
+  charge_bind bound; [cost_simpl; vins_leaf_costs; lia | ].
+
+Local Ltac del_guard :=
+  cbn [extract pure expr_app expr_indc step bind m_case];
+  rewrite cost_unfold_cost;
+  del_guard_bind 10%nat; del_guard_bind 20%nat;
+  rewrite cost_step; del_guard_bind 10%nat; norm_cost_type.
+
 Lemma vdel_nil_cheap : forall tC k kC v vC b bC x xC H HC S,
   ok t K v b k S -> S (φ x) -> ((vdel t v b k x H).[b] =? nil) = true ->
   (cost (vdel_F t tC v vC b bC k kC x xC H HC) <= 300)%nat.
-Proof.
+Proof using t K HK Ht.
   intros tC k kC v vC b bC x xC H HC S Hok HxS E.
   destruct (del_spec t K HK Ht (φ k) k eq_refl H v b x S Hok HxS) as (_ & _ & O).
   rewrite eqb_spec in E.
@@ -3150,59 +3376,127 @@ Proof.
     destruct (Z.eq_dec (φ v.[(b + 1)%uint63]) (φ x)) as [E2|E2]; [|destruct (Hemp _ (conj HSM E2))].
     lia. }
   assert (Emm' : (v.[b] =? v.[(b + 1)%uint63]) = true) by (rewrite eqb_spec; exact Emm).
-  destruct H as [g]. cost_unfold_fix; my_red; norm_cost_type.
-  rewrite Emm'. my_red. cbv [cost]. lia.
+  destruct H as [g]. PhasedNormalization.unfold_fix. del_guard.
+  match goal with w : bool_cost _ _ |- _ => revert w end.
+  rewrite Emm'. intros w. my_red.
+  cost_bookkeeping; gen_basic2; vins_leaf_costs; lia.
 Qed.
 
-Ltac get_facts t K HK Ht k v b x S Hok HxS :=
-  match goal with E1 : _ = false, E2 : (1 <? k) = true |- _ =>
-    let F := fresh "F" in
-    pose proof (del_facts t K HK Ht k v b x S Hok HxS E1 E2) as F;
-    let Cc := fresh "Cc" in let F1 := fresh "F1" in let F2 := fresh "F2" in let F3 := fresh "F3" in
-    destruct F as (Cc & F1 & F2 & F3);
-    match goal with E : (x =? _) = _ |- _ => rewrite E in F1, F2, F3 end;
-    cbv beta iota in F1, F2, F3
-  end.
+(* Use only after recursive CostM results have been named.  Their producers
+   are then leaves, so scalar result tests can be split without preparing or
+   generalizing unrelated function-valued witnesses. *)
+Ltac del_split_return_tests :=
+  repeat (multimatch goal with |- context [bool_value stepsCM ?c] =>
+    lazymatch c with
+    | true => fail
+    | false => fail
+    | _ => let E := fresh "Eresult" in destruct c eqn:E
+    end
+  end; cbn [extract pure step bind m_case]; cost_peel).
+
+Lemma after_empty_time v b k y tC vC bC kC yC :
+  (cost (extract (extract (extract (extract (after_empty_cost stepsCM t tC)
+    v vC) b bC) k kC) y yC) <= 150)%nat.
+Proof.
+  unfold after_empty_cost. my_red. del_split_return_tests;
+    cost_simpl; gen_basic2; vins_leaf_costs; lia.
+Qed.
+
+Lemma after_shrink_time v b k y hy c vC bC kC yC hyC cC :
+  (cost (extract (extract (extract (extract (extract (after_shrink_cost stepsCM v vC)
+    b bC) k kC) y yC) hy hyC) c cC) <= 80)%nat.
+Proof.
+  unfold after_shrink_cost. my_red. del_split_return_tests;
+    cost_simpl; gen_basic2; vins_leaf_costs; lia.
+Qed.
+
+(* When deletion visits two children, the first empties its child and is cheap. *)
+Lemma vdel_step_time : forall L
+    (rec : ltac:(let T := type of vdel_F in exact T)),
+  (forall tC k kC v vC b bC x xC H HC S,
+    ok t K v b k S -> S (φ x) ->
+    ((vdel t v b k x H).[b] =? nil) = true ->
+    (cost (rec t tC v vC b bC k kC x xC H HC) <= 300)%nat) ->
+  (L <> 0%nat -> forall tC k kC v vC b bC x xC H HC S,
+    (zn k <= 2 ^ Nat.pred L)%nat -> ok t K v b k S -> S (φ x) ->
+    (cost (rec t tC v vC b bC k kC x xC H HC) <= Nat.pred L * 1000 + 1000)%nat) ->
+  forall tC k kC v vC b bC x xC H HC S,
+    (zn k <= 2 ^ L)%nat -> ok t K v b k S -> S (φ x) ->
+    (cost (vdel_step rec t tC v vC b bC k kC x xC H HC)
+      <= L * 1000 + 1000)%nat.
+Proof using t K HK Ht.
+    intros L rec Hcheap IH tC k kC v vC b bC x xC [g] HC S HL Hok HxS;
+      rem_rhs.
+    unfold vdel_step.
+    del_guard.
+    match goal with w : bool_cost _ ?test |- _ => revert w; destruct test eqn:Eempty; intros w end.
+    { my_red. cost_bookkeeping; gen_basic2; vins_leaf_costs; rewrite ER; lia. }
+    cbn [extract pure expr_app expr_indc step bind m_case]. rewrite cost_step.
+    charge_bind 20%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+    norm_cost_type. match goal with w : sumbool_cost _ _ _ _ |- _ => revert w end.
+    destruct (bdec (1 <? k)) as [e|e]; intros w.
+    2: { my_red. (vins_bool_bound 20%nat Hzero); cost_bookkeeping; gen_basic2; vins_leaf_costs; try rewrite ER; lia. }
+    destruct L as [|L].
+    { exfalso. pose proof (proj1 (ltb_spec _ _) e) as E.
+      change (φ 1) with 1%Z in *; unfold zn in HL; cbn in HL; lia. }
+    specialize (IH ltac:(discriminate)); cbn [Nat.pred] in IH.
+    cbn [extract pure expr_app expr_indc step bind m_case].
+    charge_bind 145%nat. { cost_simpl. vins_bool_bound 130%nat Hmin; cost_bookkeeping; gen_basic2; vins_leaf_costs; lia. }
+    charge_bind 20%nat. { cost_simpl. revert i1. destruct (x =? v.[b])%uint63; intros i1; cost_simpl; gen_basic2; vins_leaf_costs; lia. }
+    charge_bind 18%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+    charge_bind 24%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+    charge_bind 80%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+    destruct (split_le k L e HL) as [Hl Hh].
+    destruct (del_facts t K HK Ht k v b x S Hok HxS Eempty e) as (Cc & F1 & F2 & F3).
+    (* A second recursive call is needed only if the first empties its child.
+       Keep that condition in the first charge bound until the result test. *)
+    match goal with |- context [cost (bind ?c _)] =>
+      match type of c with CostM (array_witness _ _ _ ?arr) =>
+      match type of F1 with ok _ _ _ ?child _ _ =>
+        let B := constr:(if (arr.[child] =? nil)%uint63 then 300%nat else (L * 1000 + 1000)%nat) in charge_bind (B + 30)%nat
+      end end end.
+    { cost_simpl. gen_basic2. vins_leaf_costs. match goal with |- (_ <= ((if ?test then _ else _) + _))%nat => destruct test eqn:Eresult end.
+      all: match goal with |- context [cost (?f ?t ?tc ?v ?vc ?b ?bc ?k ?kc ?x ?xc ?h ?hc)] =>
+        let c := constr:(cost (f t tc v vc b bc k kc x xc h hc)) in
+        first [pose proof (Hcheap tc k kc v vc b bc x xc h hc Cc F1 F2 Eresult) as HB
+              |pose proof (IH tc k kc v vc b bc x xc h hc Cc Hl F1 F2) as HB];
+        cost_name c in HB as Cfirst end; lia. }
+    rewrite cost_step. charge_bind 18%nat. { cost_simpl. gen_basic2. vins_leaf_costs. lia. }
+    norm_cost_type. match goal with w : bool_cost _ ?test |- _ => revert w; destruct test eqn:Eresult; intros w end.
+    all: cbn [extract pure expr_app expr_indc step bind m_case].
+    { apply eqb_spec in Eresult. destruct (F3 _ Eresult) as (Ss & G1 & G2).
+      charge_bind (L * 1000 + 1030)%nat.
+      { cost_simpl. gen_basic2. vins_leaf_costs.
+        match goal with |- context [cost (?f ?t ?tc ?v ?vc ?b ?bc ?k ?kc ?x ?xc ?h ?hc)] =>
+          let c := constr:(cost (f t tc v vc b bc k kc x xc h hc)) in
+          pose proof (IH tc k kc v vc b bc x xc h hc Ss Hh G1 G2) as HB;
+          cost_name c in HB as Csecond end; lia. }
+      cost_simpl. cost_bound after_empty_cost using after_empty_time as Hupdate.
+      zero_partial_calls after_empty_cost. vins_leaf_costs. gen_basic2. rewrite ER; lia. }
+    cost_simpl. cost_bound after_shrink_cost using after_shrink_time as Hupdate.
+    zero_partial_calls after_shrink_cost. vins_leaf_costs. gen_basic2. rewrite ER; lia.
+Qed.
 
 Lemma vdel_F_time : forall L tC k kC v vC b bC x xC H HC S,
   (zn k <= 2 ^ L)%nat -> ok t K v b k S -> S (φ x) ->
   (cost (vdel_F t tC v vC b bC k kC x xC H HC) <= L * 1000 + 1000)%nat.
 Proof.
-  induction L as [|L IH]; intros tC k kC v vC b bC x xC [g] HC S HL Hok HxS; rem_rhs.
-  - cost_unfold_fix; my_red; norm_cost_type;
-    generalize (dec_hi k) (dec_lo k); split_bools; intros dh dl; split_bools;
-    pair_calls12 vdel_F; my_red; split_bools; cbv [cost].
-    all: try lia.
-    all: exfalso; match goal with E : (1 <? ?kk) = true |- _ => pose proof (proj1 (ltb_spec _ _) E) end;
-      change (φ 1) with 1%Z in *; unfold zn in HL; simpl in HL; lia.
-  - (cost_unfold_fix; my_red; norm_cost_type;
-    generalize (dec_hi k) (dec_lo k); split_bools; intros dh dl; split_bools;
-    pair_calls12 vdel_F; my_red; split_bools; cbv [cost]).
-    all: try lia.
-    all: match goal with E : (1 <? ?kk) = true |- _ => destruct (split_le kk L E HL) as [Hl Hh] end.
-    all: get_facts t K HK Ht k v b x S Hok HxS.
-    all: repeat match goal with Ep : _ = _ |- _ =>
-      lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) _ =>
-      let Hc := fresh "Hc" in
-      first [ assert (Hc : (c <= 300)%nat) by (match goal with Hn : (_ =? nil) = true |- _ =>
-                refine (pair_cost_le _ c a _ Ep _); eapply vdel_nil_cheap; [exact F1 | exact F2 | exact Hn] end)
-            | assert (Hc : (c <= L * 1000 + 1000)%nat) by (refine (pair_cost_le _ c a _ Ep _);
-                eapply IH; [eassumption | exact F1 | exact F2])
-            | assert (Hc : (c <= L * 1000 + 1000)%nat) by (refine (pair_cost_le _ c a _ Ep _);
-                match goal with Hn : (_ =? nil) = true |- _ => rewrite eqb_spec in Hn; destruct (F3 _ Hn) as (Ss & G1 & G2) end;
-                eapply IH; [eassumption | exact G1 | exact G2]) ];
-      clear Ep end end.
-    all: lia.
+  induction L as [|L IH];
+    intros tC k kC v vC b bC x xC [g] HC S HL Hok HxS.
+  all: match goal with |- (_ <= ?rhs)%nat =>
+    change (cost (vdel_step vdel_F t tC v vC b bC k kC x xC
+      (Acc_intro _ g) HC) <= rhs)%nat end.
+  all: eapply vdel_step_time; [exact vdel_nil_cheap | | exact HL | exact Hok | exact HxS].
+  - intros H; contradiction.
+  - intros _; cbn [Nat.pred]; exact IH.
 Qed.
 End DelCost2.
 
 End Cost_KCd2_1.
 (* ---- KCs.v ---- *)
-Ltac my_red2 := cbv beta iota zeta delta [pure bind step extract price dbind expr_app expr_indc expr_step expr_seq cast eq_rect_r eq_rect eq_sym
-   int_op2 eqb_cost ltb_cost leb_cost add_cost sub_cost mul_cost lsl_cost lsr_cost get_cost set_cost make_cost length_cost
-   kl_cost kh_cost clb_cost bdec bdec_cost andb andb_cost stepsCM cm_op cm_one m_beta
-   vpred_cost vins_cost vdel_cost hpop_cost hpush_cost sess_cost mloop_cost
-   fst snd].
+Ltac my_red2 :=
+  cbn [vpred_cost vins_cost vdel_cost hpop_cost hpush_cost sess_cost mloop_cost fst snd];
+  my_red.
 
 Ltac pair_fix := repeat match goal with |- context [?X] =>
     let h := head_of X in is_fix h;
@@ -3286,23 +3580,9 @@ Ltac to_alt :=
   try change (hpush_cost stepsCM) with hpush_cost_alt;
   try change (sess_cost stepsCM) with sess_cost_alt.
 
-Ltac my_red3 := cbv beta iota zeta delta [pure bind step extract price dbind expr_app expr_indc expr_step expr_seq cast eq_rect_r eq_rect eq_sym
-   int_op2 eqb_cost ltb_cost leb_cost add_cost sub_cost mul_cost lsl_cost lsr_cost get_cost set_cost make_cost length_cost
-   kl_cost kh_cost clb_cost bdec bdec_cost andb andb_cost stepsCM cm_op cm_one m_beta
-   vpred_cost_alt vins_cost_alt vdel_cost_alt hpop_cost_alt hpush_cost_alt sess_cost_alt fst snd].
-
-Ltac pair_heads := repeat match goal with |- context [?X] =>
-    let h := head_of X in
-    first [constr_eq h vpred_F | constr_eq h vins_F | constr_eq h vdel_F | constr_eq h hpop_C
-          | constr_eq h hpush_C | constr_eq h sess_F | constr_eq h mloop_F];
-    lazymatch type of X with forall _, _ => fail | _ => idtac end;
-    let p := fresh "p" in let Ep := fresh "Ep" in remember X as p eqn:Ep; destruct p; my_red3 end.
-
-Ltac split_bools3 := repeat (first [
-    match goal with |- context [PrimInt63.ltb ?a ?b] => destruct (PrimInt63.ltb a b) eqn:? end
-  | match goal with |- context [PrimInt63.leb ?a ?b] => destruct (PrimInt63.leb a b) eqn:? end
-  | match goal with |- context [PrimInt63.eqb ?a ?b] => destruct (PrimInt63.eqb a b) eqn:? end
-  | match goal with |- context [bool_w ?c] => destruct c eqn:? end ]; my_red3).
+Ltac my_red3 :=
+  cbn [vpred_cost_alt vins_cost_alt vdel_cost_alt hpop_cost_alt hpush_cost_alt sess_cost_alt fst snd];
+  my_red.
 
 Section Cost_KCs_2.
 Local Open Scope Z_scope.
@@ -3473,17 +3753,17 @@ Ltac to_alt2 :=
   change (pref_cost stepsCM) with pref_cost_alt;
   change (mloop_cost stepsCM) with mloop_cost_alt.
 
-Ltac my_red4 := cbv beta iota zeta delta [pure bind step extract price dbind expr_app expr_indc expr_step expr_seq cast eq_rect_r eq_rect eq_sym
-   int_op2 eqb_cost ltb_cost leb_cost add_cost sub_cost mul_cost lsl_cost lsr_cost get_cost set_cost make_cost length_cost
-   stepsCM cm_op cm_one m_beta projT1 projT2
-   scan_cost_alt kloop_cost_alt stab_cost_alt cntloop_cost_alt pref_cost_alt mloop_cost_alt].
+Ltac my_red4 :=
+  cbn [scan_cost_alt kloop_cost_alt stab_cost_alt cntloop_cost_alt pref_cost_alt mloop_cost_alt projT1 projT2];
+  scalar_plumbing.
 
-Ltac pair_heads4 := repeat match goal with |- context [?X] =>
+Ltac pair_heads4 := repeat match goal with |- context [@cost _ ?X] =>
     let h := head_of X in
     first [constr_eq h scan_F | constr_eq h kloop_F | constr_eq h stab_F | constr_eq h cntloop_F
           | constr_eq h pref_F | constr_eq h mloop_F];
     lazymatch type of X with forall _, _ => fail | _ => idtac end;
-    let p := fresh "p" in let Ep := fresh "Ep" in remember X as p eqn:Ep; destruct p; my_red4 end.
+    let p := fresh "p" in let Ep := fresh "Ep" in remember X as p eqn:Ep;
+    destruct p; cbn [extract pure step bind m_case] end.
 
 
 Section Run.
@@ -3557,7 +3837,7 @@ Lemma sess_spec : forall z (xq : int), (φ xq) = z -> forall H v gd hz acc P j,
            (snd (fst (sess t st K U v gd hz xq acc H))) j /\
     (φ (snd (sess t st K U v gd hz xq acc H))) = (φ acc) + Z.of_N gold /\
     sumg P' + Z.of_N gold = sumg P.
-Proof.
+Proof using Type Hst HmEU HU Ht HK Hval.
   intros z. induction z as [z IH] using (well_founded_induction (Zwf_well_founded 0)).
   intros xq Ez H v gd hz acc P j Hrel Hxq Hacc.
   pose proof (to_Z_bounded xq) as Bx. pose proof (to_Z_bounded acc) as Ba.
@@ -3876,7 +4156,7 @@ Lemma mloop_spec : forall z (j : int), gap (PArray.length x) j = z ->
     (forall k : nat, (k < List.length ans)%nat -> forall i : int, (φ i) = (φ qi) + Z.of_nat k ->
        exists a, nth_error ans k = Some a /\
                  Z.to_N (φ ((mloop x t st K U (PArray.length x) j v gd hz out qi H).[i])) = a).
-Proof.
+Proof using Type Hst HmEU HmE HU Ht HK Hval Hrep.
   intros z. induction z as [z IH] using (well_founded_induction (Zwf_well_founded 0)).
   intros j Ez H v gd hz out qi P Hrel Hj Hqi Hout.
   pose proof (len_x cs x Hrep) as LX. pose proof (len_bound cs Hval) as LB.
@@ -4132,6 +4412,9 @@ Qed.
 #[local] Arguments Zwf_well_founded : simpl never.
 #[local] Arguments zn : simpl never.
 
+Ltac close_scalar_charge :=
+  cost_simpl; vins_leaf_costs; cbv delta [stepsCM] in *; lia.
+
 Lemma sess_amort : forall n (xq : int), (zn xq <= n)%nat ->
   forall v gd hz acc H1 P P' j tC stC KC UC vC gdC hzC xqC accC H2 HC LK LN,
   (zn K <= 2 ^ LK)%nat -> (Nat.log2 (List.length cs) <= LN)%nat ->
@@ -4140,13 +4423,13 @@ Lemma sess_amort : forall n (xq : int), (zn xq <= n)%nat ->
          (snd (fst (sess t st K U v gd hz xq acc H1))) j ->
   (cost (sess_F t tC st stC K KC U UC v vC gd gdC hz hzC xq xqC acc accC H2 HC) + List.length P' * ((LK + LN + 2) * 2000)
      <= List.length P * ((LK + LN + 2) * 2000) + (LK + LN + 2) * 2000)%nat.
-Proof.
+Proof using Type Hst HmEU HU Ht HK Hval.
   induction n as [n IH] using lt_wf_ind.
   intros xq Hn v gd hz acc H1 P P' j tC stC KC UC vC gdC hzC xqC accC H2 HC LK LN HLK HLN Hrel Hxq HP'.
   remember ((LK + LN + 2) * 2000)%nat as A eqn:EA.
   destruct H1 as [g1]. cbn [sess] in HP'. revert HP'.
   match goal with |- context [bdec ?c] => destruct (bdec c) as [He|He] end.
-  - intros HP'. cbv beta iota in HP'.
+  - { intros HP'. cbv beta iota in HP'.
     destruct (sess_step_rel xq v gd hz P j Hrel Hxq He) as (Hn1 & HSe & rest & Hlen & Hrel1).
     pose proof Hrel as (Rok & _).
     match type of He with andb (0 <? ?E)%uint63 _ = true =>
@@ -4160,120 +4443,189 @@ Proof.
          pose proof (Nat.log2_le_mono (Z.to_nat (φ (hz.[E]) - 1)) (List.length cs) ltac:(lia)); lia)
     end.
     clear He1 He2.
-    destruct H2 as [g2]. cost_unfold_fix. to_alt. my_red3. norm_cost_type.
-    match goal with |- context [dec_sub ?a ?b] => generalize (dec_sub a b) end.
-    revert He Hn1 HSe Hrel1 HP' Hsub Hxq' HlogN.
-    match goal with |- context [dec_sub ?a ?b] => generalize (dec_sub a b) end.
-    split_bools3. intros dh He Hn1 HSe Hrel1 HP' Hsub Hxq' HlogN.
-    all: try discriminate.
-    all: split_bools3; intros; pair_heads; split_bools3; intros; cbv [cost].
-    all: try discriminate.
-    all: repeat match goal with Ep : _ = _ |- _ =>
-      lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) ?rhs =>
-      let h := head_of rhs in
-      let Hc := fresh "Hc" in
-      first [ constr_eq h vpred_F;
-              assert (Hc : (c <= LK * 400 + 400)%nat) by (refine (pair_cost_le _ c a _ Ep _); apply vpred_F_time; exact HLK)
-            | constr_eq h hpop_C; pose proof (pair_cost_le _ c a _ Ep (hpop_C_time _ _ _ _ _ _)) as Hc
-            | constr_eq h vdel_F;
-              assert (Hc : (c <= LK * 1000 + 1000)%nat) by (refine (pair_cost_le _ c a _ Ep _);
-                eapply (vdel_F_time t (φ K) HK Ht); [exact HLK | exact Rok | exact HSe])
-            | constr_eq h sess_F;
-              assert (Hc : (c + List.length P' * A <= List.length rest * A + A)%nat) by
-                (replace c with (cost (c, a)) by reflexivity; rewrite Ep; subst A;
-                 eapply IH; [exact Hsub | apply le_n | exact HLK | exact HLN | exact Hrel1 | exact Hxq' | exact HP']) ];
-      clear Ep end end.
-    all: rewrite Hlen, Nat.mul_succ_l; lia.
-  - intros HP'. cbv beta iota in HP'. cbn [fst snd] in HP'.
-    pose proof (REL_len _ _ _ _ _ _ Hrel HP') as Hl. rewrite <- Hl.
-    destruct H2 as [g2]. cost_unfold_fix. to_alt. my_red3. norm_cost_type.
-    revert He.
-    match goal with |- context [dec_sub ?a ?b] => generalize (dec_sub a b) end.
-    split_bools3. intros dh He.
-    all: try discriminate.
-    all: split_bools3; intros; pair_heads; split_bools3; intros; cbv [cost].
-    all: try discriminate.
-    all: repeat match goal with Ep : _ = _ |- _ =>
-      lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) ?rhs =>
-      let Hc := fresh "Hc" in
-      assert (Hc : (c <= LK * 400 + 400)%nat) by (refine (pair_cost_le _ c a _ Ep _); apply vpred_F_time; exact HLK);
-      clear Ep end end.
-    all: lia.
+    destruct H2 as [g2].
+    PhasedNormalization.unfold_fix. to_alt.
+    my_red3. norm_cost_type.
+    (* Bound clipping xq to the energy universe inside its scalar
+       continuation; do not prepare unrelated recursive witnesses. *)
+    vins_bool_bound 10%nat Hclip; [close_scalar_charge | close_scalar_charge | ].
+    all: unfold vpred_cost_alt.
+    all: cbn [extract pure step bind m_case].
+    all: cost_bookkeeping.
+    all: vins_leaf_costs.
+    all: gen_call vpred_F (LK * 400 + 400)%nat
+      ltac:(apply vpred_F_time; exact HLK).
+    all: cost_bookkeeping.
+    all: gen_basic2.
+    all: vins_leaf_costs.
+    match goal with |- context [@cost ?T (?f ?w)] =>
+      lazymatch f with match ?d with _ => _ end =>
+        (cost_destruct_witness d as [es esC | es esC])
+      end
+    end.
+    all: try congruence.
+    all: my_red3.
+    all: vins_leaf_costs.
+    unfold hpop_cost_alt.
+    cbn [extract pure step bind m_case].
+    cost_bookkeeping.
+    gen_call hpop_C ((LN + 1) * 150 + 100)%nat
+      ltac:(eapply Nat.le_trans; [apply hpop_C_time |]; lia).
+    my_red3.
+    vins_leaf_costs.
+    vins_bool_bound (LK * 1000 + 1020)%nat Hdelete.
+    1-2: first [unfold vdel_cost_alt; cbn [extract pure step bind m_case];
+       cost_bookkeeping;
+       gen_call vdel_F (LK * 1000 + 1000)%nat
+         ltac:(eapply (vdel_F_time t (φ K) HK Ht);
+           [exact HLK | exact Rok | exact HSe]);
+        vins_leaf_costs; close_scalar_charge | close_scalar_charge].
+    multimatch goal with |- context [@cost ?T ?X] =>
+      assert (Hrecur :
+        (@cost T X + List.length P' * A <= List.length rest * A + A)%nat)
+        by (subst A; eapply IH;
+          [exact Hsub | apply le_n | exact HLK | exact HLN |
+           exact Hrel1 | exact Hxq' | exact HP']);
+      cost_name (@cost T X) in Hrecur as Csession
+    end.
+    cost_simpl.
+    vins_leaf_costs.
+    rewrite Hlen, Nat.mul_succ_l.
+    rewrite EA in *; cbv delta [stepsCM] in *; lia. }
+  - { intros HP'. cbv beta iota in HP'. cbn [fst snd] in HP'.
+    pose proof (REL_len _ _ _ _ _ _ Hrel HP') as Hl.
+    rewrite <- Hl.
+    destruct H2 as [g2].
+    PhasedNormalization.unfold_fix. to_alt.
+    my_red3. norm_cost_type.
+    vins_bool_bound 10%nat Hclip; [close_scalar_charge | close_scalar_charge | ].
+    all: unfold vpred_cost_alt.
+    all: cbn [extract pure step bind m_case].
+    all: cost_bookkeeping.
+    all: vins_leaf_costs.
+    all: gen_call vpred_F (LK * 400 + 400)%nat
+      ltac:(apply vpred_F_time; exact HLK).
+    all: cost_bookkeeping.
+    all: gen_basic2.
+    all: vins_leaf_costs.
+    match goal with |- context [@cost ?T (?f ?w)] =>
+      lazymatch f with match ?d with _ => _ end =>
+        (cost_destruct_witness d as [es esC | es esC])
+      end
+    end.
+    all: try congruence.
+    my_red3.
+    vins_leaf_costs.
+    cost_simpl.
+    rewrite EA; cbv delta [stepsCM] in *; lia. }
 Qed.
-
-
-
 Lemma mloop_amort : forall n (j : int), (Z.to_nat (gap (PArray.length x) j) <= n)%nat ->
   forall v gd hz out qi H xC tC stC KC UC NC jC vC gdC hzC outC qiC HC P LK LN,
   (zn K <= 2 ^ LK)%nat -> (Nat.log2 (List.length cs) <= LN)%nat ->
   REL P v gd hz (Z.to_nat (φ j)) -> (φ j) <= (φ (PArray.length x)) ->
   (cost (mloop_F x xC t tC st stC K KC U UC (PArray.length x) NC j jC v vC gd gdC hz hzC out outC qi qiC H HC)
      <= n * ((LK + LN + 2) * 3000) + List.length P * ((LK + LN + 2) * 2000) + (LK + LN + 2) * 2000)%nat.
-Proof.
+Proof using Type Hst HmEU HmE HU Ht HK Hval Hrep.
   induction n as [|n IH]; intros j Hn v gd hz out qi H xC tC stC KC UC NC jC vC gdC hzC outC qiC HC P LK LN HLK HLN Hrel Hj.
   all: remember ((LK + LN + 2) * 2000)%nat as A eqn:EA; remember ((LK + LN + 2) * 3000)%nat as Cm eqn:ECm.
   all: pose proof (len_x cs x Hrep) as LX; pose proof (len_bound cs Hval) as LB.
-  all: destruct H as [g]; cost_unfold_fix; to_alt; my_red3; norm_cost_type.
-  all: generalize (dec_step (PArray.length x) j).
-  all: split_bools3; intros dj.
-  all: try discriminate.
-  all: try (cbv [cost]; lia).
-  all: match goal with E : (?jj <? PArray.length x)%uint63 = true |- _ => pose proof (proj1 (ltb_spec _ _) E) as Hjlt end.
+  all: destruct H as [g].
+  all: PhasedNormalization.unfold_fix. all: to_alt.
+  all: my_red3. all: norm_cost_type.
+  all: cost_bound bdec_cost using c_bdec_time as HB.
+  all: cost_destruct_witness (bdec ((j <? PArray.length x)%uint63))
+    as [ej ejC | ej ejC]; cost_peel; [ | close_scalar_charge ].
+  all: pose proof (proj1 (ltb_spec _ _) ej) as Hjlt.
   { exfalso. unfold gap in Hn. lia. }
-  pose proof (dec_step _ _ (proj2 (ltb_spec _ _) Hjlt)) as D. unfold Zwf, gap in D.
-  assert (Hn' : (Z.to_nat (gap (PArray.length x) (j + 1)) <= n)%nat) by (unfold gap in *; lia).
+  pose proof (dec_step _ _ (proj2 (ltb_spec _ _) Hjlt)) as D.
+  unfold Zwf, gap in D.
+  assert (Hn' : (Z.to_nat (gap (PArray.length x) (j + 1)) <= n)%nat)
+    by (unfold gap in *; lia).
   pose proof (step_j x j Hjlt) as E1.
-  assert (Ej1 : Z.to_nat ((φ (j + 1))%uint63) = S (Z.to_nat (φ j))) by (rewrite E1; pose proof (to_Z_bounded j); lia).
+  assert (Ej1 : Z.to_nat (φ (j + 1)) = S (Z.to_nat (φ j)))
+    by (rewrite E1; pose proof (to_Z_bounded j); lia).
   assert (Hjl : (Z.to_nat (φ j) < List.length cs)%nat) by lia.
-  match goal with |- context [@array_elems ?cm ?T ?TC ?a ?w ?jj] => generalize (@array_elems cm T TC a w jj) end.
-  destruct (x.[j]) as [e g' | q] eqn:Ex; intros wt; my_red3.
-  - (* add *)
-    destruct (mloop_add_rel j v gd hz P e g' Hrel Hjlt Ex)
-      as (Hn1 & P' & Hlen & Hrel').
-    assert (Hlog : (Nat.log2 (zn (hz.[e]) + 1) <= LN + 1)%nat).
-    { unfold zn. pose proof (Nat.log2_le_mono (Z.to_nat (φ (hz.[e])) + 1) (S (List.length cs)) ltac:(lia)).
-      pose proof (Nat.log2_succ_le (List.length cs)). lia. }
-    revert Hrel'. split_bools3. all: intros Hrel'.
-    all: pair_heads; cbv [cost].
-    all: repeat match goal with Ep : _ = _ |- _ =>
-      lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) ?rhs =>
-      let h := head_of rhs in
-      let Hc := fresh "Hc" in
-      first [ constr_eq h hpush_C; pose proof (pair_cost_le _ c a _ Ep (hpush_C_time _ _ _ _ _ _ _ _)) as Hc
-            | constr_eq h vins_F;
-              assert (Hc : (c <= LK * 400 + 400)%nat) by (refine (pair_cost_le _ c a _ Ep _); apply vins_F_time; exact HLK)
-            | constr_eq h mloop_F;
-              assert (Hc : (c <= n * Cm + List.length P' * A + A)%nat) by
-                (refine (pair_cost_le _ c a _ Ep _); subst A Cm; apply IH; [exact Hn' | exact HLK | exact HLN | exact Hrel' | lia]) ];
-      clear Ep end end.
-    all: rewrite Hlen in *; rewrite Nat.mul_succ_l in *; lia.
-  - (* query *)
-    pose proof (get_cmd cs x Hrep j Hjlt) as Eg. rewrite Ex in Eg.
-    pose proof (query_bounds cs Hval _ (nth_error_In _ _ Eg)) as Bq. pose proof (to_Z_bounded q).
-    pose proof Hrel as (Rok & Rgd & Rhz & Rheap & Rcnt & Rq & Rlen & Rj).
-    assert (Hs0 : (φ 0%uint63) + sumg P < wB).
-    { pose proof (sumg_bound P (fun qq Hqq => proj2 (proj2 (Rq qq Hqq)))). change (φ 0%uint63) with 0. rewrite wB_val. lia. }
-    destruct (sess_spec (φ q) q eq_refl (Zwf_well_founded 0 (φ q)) v gd hz 0 P (Z.to_nat (φ j)) Hrel
-                ltac:(lia) Hs0) as (gold & P2 & _ & HP2 & _ & _).
-    pair_heads.
-    match goal with Ep : _ = _ |- _ =>
-      lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) ?rhs =>
-      assert (Hc : (c + List.length P2 * A <= List.length P * A + A)%nat) by
-        (replace c with (cost (c, a)) by reflexivity; rewrite Ep; subst A;
-         eapply sess_amort; [apply le_n | exact HLK | exact HLN | exact Hrel | lia | exact HP2]);
-      clear Ep; revert a HP2 end end.
-    destruct (sess t st K U v gd hz q 0 (Zwf_well_founded 0 (φ q))) as [[[v1 gd1] hz1] a1].
-    intros a HP2. cbn [fst snd] in HP2. my_red3.
-    pair_heads; cbv [cost].
-    match goal with Ep : _ = _ |- _ =>
-      lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) ?rhs =>
-      assert (Hc2 : (c <= n * Cm + List.length P2 * A + A)%nat) by
-        (refine (pair_cost_le _ c a _ Ep _); subst A Cm; apply IH;
-         [exact Hn' | exact HLK | exact HLN | rewrite Ej1; apply REL_weaken; [exact HP2 | exact Hjl] | lia]);
-      clear Ep end end.
-    rewrite Nat.mul_succ_l. lia.
+  cost_bookkeeping.
+  vins_leaf_costs.
+  match goal with |- context [?w] =>
+    lazymatch type of w with command_cost stepsCM (x.[j]) => generalize w end
+  end.
+  destruct (x.[j]) as [e g' | q] eqn:Ex; intros wt.
+  all: first
+    [destruct (add_command_components _ _ wt) as [we [wg Ecommand]];
+       rewrite Ecommand
+    |destruct (query_command_components _ wt) as [we Ecommand];
+       rewrite Ecommand].
+  all: my_red3.
+  - { destruct (mloop_add_rel j v gd hz P e g' Hrel Hjlt Ex)
+        as (Hn1 & P' & Hlen & Hrel').
+      assert (Hlog : (Nat.log2 (zn (hz.[e]) + 1) <= LN + 1)%nat).
+      { unfold zn.
+        pose proof (Nat.log2_le_mono (Z.to_nat (φ (hz.[e])) + 1)
+          (S (List.length cs)) ltac:(lia)).
+        pose proof (Nat.log2_succ_le (List.length cs)). lia. }
+      gen_call hpush_C ((LN + 1) * 150 + 100)%nat
+        ltac:(eapply Nat.le_trans; [apply hpush_C_time |]; lia).
+      vins_bool_bound (LK * 400 + 420)%nat Hinsert.
+      1-2: first [unfold vins_cost_alt; cbn [extract pure step bind m_case];
+         cost_bookkeeping;
+         gen_call vins_F (LK * 400 + 400)%nat
+           ltac:(apply vins_F_time; exact HLK);
+          vins_leaf_costs; close_scalar_charge | close_scalar_charge].
+      gen_call mloop_F (n * Cm + List.length P' * A + A)%nat
+        ltac:(subst A Cm; apply IH;
+          [exact Hn' | exact HLK | exact HLN | exact Hrel' | lia]).
+      cost_simpl. vins_leaf_costs.
+      rewrite Hlen in *; rewrite Nat.mul_succ_l in *.
+      rewrite EA, ECm in *; cbv delta [stepsCM] in *; lia. }
+  - { pose proof (get_cmd cs x Hrep j Hjlt) as Eg. rewrite Ex in Eg.
+      pose proof (query_bounds cs Hval _ (nth_error_In _ _ Eg)) as Bq.
+      pose proof (to_Z_bounded q).
+      pose proof Hrel as (Rok & Rgd & Rhz & Rheap & Rcnt & Rq & Rlen & Rj).
+      assert (Hs0 : (φ 0%uint63) + sumg P < wB).
+      { pose proof (sumg_bound P
+          (fun qq Hqq => proj2 (proj2 (Rq qq Hqq)))).
+        change (φ 0%uint63) with 0. rewrite wB_val. lia. }
+      destruct (sess_spec (φ q) q eq_refl (Zwf_well_founded 0 (φ q))
+        v gd hz 0 P (Z.to_nat (φ j)) Hrel ltac:(lia) Hs0)
+        as (gold & P2 & _ & HP2 & _ & _).
+      unfold sess_cost_alt. cbn [extract pure step bind m_case].
+      cost_bookkeeping.
+      multimatch goal with |- context [@cost ?T ?X] =>
+        assert (Hsession :
+          (@cost T X + List.length P2 * A <= List.length P * A + A)%nat)
+          by (subst A; eapply sess_amort;
+            [apply le_n | exact HLK | exact HLN | exact Hrel |
+             lia | exact HP2]);
+        cost_name (@cost T X) in Hsession as Csession
+      end.
+      (* Preserve the source result equation for REL while abstracting only
+         the continuation charge, not the session producer's indexed type. *)
+      match goal with |- context [@cost ?T (?f ?w)] =>
+        lazymatch f with match ?s with _ => _ end =>
+          let charge := constr:(@cost T (f w)) in
+          cost_pair_continuation charge bound
+            (n * Cm + List.length P2 * A + A + 100)%nat as Hpostsession
+            with (state stateC a1 a1C) eqn:Er;
+          [ destruct state as [[v1 gd1] hz1]
+          | cost_name charge in Hpostsession as Cpost ]
+        end
+      end.
+      { rewrite Er in HP2. cbn [fst snd] in HP2.
+        destruct (pair_witness_components stateC) as [p0C [hz1C Ep]].
+        rewrite Ep.
+        destruct (pair_witness_components p0C) as [v1C [gd1C Ep0]].
+        rewrite Ep0. cbn [fst snd].
+        cost_bookkeeping.
+        gen_call mloop_F (n * Cm + List.length P2 * A + A)%nat
+          ltac:(subst A Cm; apply IH;
+            [exact Hn' | exact HLK | exact HLN |
+             rewrite Ej1; apply REL_weaken; [exact HP2 | exact Hjl] | lia]).
+        cost_simpl. vins_leaf_costs.
+        cbv delta [stepsCM] in *; lia. }
+      cost_simpl. vins_leaf_costs.
+      rewrite EA, ECm in *; cbv delta [stepsCM] in *; lia. }
 Qed.
-
 End Run.
 
 (* ------------------------------------------------------------------ *)
@@ -4400,6 +4752,16 @@ Local Open Scope array_scope.
 #[local] Arguments pickc : simpl never.
 #[local] Arguments hpush : simpl never.
 #[local] Arguments hpop : simpl never.
+Lemma sz_linear_bound : forall k, (1 <= k <= 17)%Z ->
+  (sz k <= 3 * 2 ^ k)%Z.
+Proof.
+  intros k Hk.
+  assert (k = 1 \/ k = 2 \/ k = 3 \/ k = 4 \/ k = 5 \/ k = 6 \/ k = 7 \/ k = 8 \/ k = 9 \/
+          k = 10 \/ k = 11 \/ k = 12 \/ k = 13 \/ k = 14 \/ k = 15 \/ k = 16 \/ k = 17)%Z by lia.
+  repeat match goal with H : _ \/ _ |- _ => destruct H as [H | H] end;
+    subst; vm_compute; congruence.
+Qed.
+
 Lemma impl_time : forall (cs : list op) (x : array command) xC, valid_input cs -> repr x cs ->
   let N := Z.to_nat (φ (PArray.length x)) in
   let M := max_size x in
@@ -4415,13 +4777,33 @@ Proof.
               ltac:(change (φ 0) with 0%Z; lia) ltac:(change (φ 1) with 1%Z; lia)
               ltac:(intros e g Hin; simpl in Hin; destruct Hin) ltac:(reflexivity)) as (S1 & S2 & S3).
   pose proof (scan_max x _ 0 (le_n _) 1 0 (Zwf_well_founded 0 (gap (PArray.length x) 0))) as SM.
-  unfold kattissquest_impl_cost. to_alt2. my_red4. norm_cost_type.
+  (* Prevent normalization from expanding the large numeric envelope. *)
+  match goal with |- (?lhs <= ?rhs)%nat =>
+    pose (budget := rhs);
+    assert (Ebudget : budget = rhs) by reflexivity;
+    change (lhs <= budget)%nat; clearbody budget
+  end.
+  unfold kattissquest_impl_cost. to_alt2.
+  my_red4. norm_cost_type.
+  unfold scan_cost_alt. cbn [extract pure step bind m_case].
+  cost_bookkeeping.
   pair_heads4.
+  match goal with Ep : @eq _ (@pair _ _ ?charge ?result) _ |- _ =>
+    rename charge into c; try rename result into p
+  end.
   assert (Hc1 : (c <= Z.to_nat (gap (PArray.length x) 0) * 100 + 30)%nat).
   { refine (pair_cost_le _ c p _ Ep _). apply scan_F_time. apply le_n. }
   clear Ep. revert p S1 S2 S3 SM.
   destruct (scan x (PArray.length x) 0 1 0 (Zwf_well_founded 0 (gap (PArray.length x) 0))) as [mE Q].
-  intros ws S1 S2 S3 SM. cbn [fst snd] in S1, S2, S3, SM. my_red4.
+  intros ws S1 S2 S3 SM. cbn [fst snd] in S1, S2, S3, SM.
+  destruct (pair_witness_components ws) as [mEC [QC Ews]].
+  rewrite Ews.
+  cbn [extract pure step bind m_case].
+  cbn [extract pure expr_app expr_indc step bind m_case projT1 projT2].
+  unfold kloop_cost_alt, stab_cost_alt, cntloop_cost_alt,
+    pref_cost_alt, mloop_cost_alt.
+  cbn [extract pure step bind m_case].
+  cost_bookkeeping.
   (* K *)
   destruct (kloop_spec _ 1 eq_refl mE (Zwf_well_founded 0 (62 - φ 1)%Z) ltac:(change (φ 1) with 1%Z; lia) ltac:(lia)) as (HK & HmK).
   pose proof (kloop_pow 61 1 ltac:(change (φ 1) with 1%Z; lia) mE (Zwf_well_founded 0 (62 - φ 1)%Z) ltac:(change (φ 1) with 1%Z; lia)) as KP.
@@ -4474,7 +4856,7 @@ Proof.
   assert (EN : N = List.length cs).
   { unfold N. transitivity (Z.to_nat (Z.of_nat (List.length cs))); [f_equal; exact LX | apply Nat2Z.id]. }
   assert (HLN : (Nat.log2 (List.length cs) <= LN)%nat) by (unfold LN; rewrite EN; lia).
-  pair_heads4. cbv [cost].
+  pair_heads4.
   repeat match goal with Ep : _ = _ |- _ =>
     lazymatch type of Ep with @eq _ (@pair _ _ ?c ?a) ?rhs =>
     let h := head_of rhs in
@@ -4500,9 +4882,38 @@ Proof.
   assert (EN2 : Z.to_nat (gap (PArray.length x) 0) = N) by (unfold gap, N; change (φ 0) with 0%Z; f_equal; lia).
   assert (Hc1' : (c <= N * 100 + 30)%nat) by (rewrite <- EN2; exact Hc1). clear Hc1. rename Hc1' into Hc1.
   cbn [List.length] in *.
+  rewrite Ebudget.
   clearbody N M LK LN.
   assert (HU2 : (Z.to_nat (φ U) <= 2 * M + 2)%nat) by lia.
-  clear - Hc1 Hc0 Hc2 Hc3 Hc4 Hc5 HU2.
+  PhasedNormalization.fold_cost. cost_peel.
+  repeat multimatch goal with
+  | |- context [@cost ?T (extract (extract (make_cost ?cm ?el ?elC) ?d ?dw) ?v ?vw)] =>
+      let X := constr:(extract (extract (make_cost cm el elC) d dw) v vw) in
+      let H := fresh "Hmake" in
+      cost_bound X using cost_array_make_saturated_le as H;
+      match type of H with (?c <= _)%nat =>
+        change (c <= 1 + Z.to_nat (φ d))%nat in H
+      end
+  end.
+  assert (Htree : (φ t.[K] <= 3 * φ U)%Z).
+  { rewrite (Ht K ltac:(lia)), HU. apply sz_linear_bound. exact HK. }
+  assert (HtreeN : (Z.to_nat (φ t.[K]) <= 3 * Z.to_nat (φ U))%nat).
+  { clear -Htree. pose proof (to_Z_bounded t.[K]).
+    pose proof (to_Z_bounded U). lia. }
+  assert (HKsize : (Z.to_nat (φ (K + 1)) <= 18)%nat) by (rewrite EK1; lia).
+  assert (HQsize : (Z.to_nat (φ Q) <= N)%nat).
+  { rewrite S3, Nat2Z.id, EN. unfold nq. apply filter_len_le. }
+  assert (HNsize : Z.to_nat (φ (PArray.length x)) = N).
+  { rewrite LX, Nat2Z.id, EN. reflexivity. }
+  cbv delta [sint uint] in Hmake, Hmake0, Hmake1, Hmake2, Hmake3,
+    HKsize, HQsize, HNsize, HtreeN, HU2.
+  rewrite HNsize in Hmake2.
+  vins_leaf_costs.
+  clear - Hc1 Hc0 Hc2 Hc3 Hc4 Hc5 HU2 Hmake Hmake0 Hmake1 Hmake2 Hmake3
+    HKsize HQsize HtreeN.
+  cbv delta [stepsCM] in *.
+  repeat first [rewrite cost_array_make_type | rewrite cost_array_make_partial
+    | rewrite cost_array_length_type | rewrite cost_array_length_saturated].
   lia.
 Qed.
 
@@ -4520,12 +4931,13 @@ Proof.
   exists (1000 * 20)%nat, (1000 * 21)%nat. intros commands x Hval Hrep.
   remember (1000 * 20 * (max_size x + 1 + (size x + 1) * (Nat.log2 (size x) + Nat.log2 (Nat.log2 (max_size x + 1) + 1) + 1)) + 1000 * 21)%nat as R eqn:ER.
   unfold cost1, kattissquest_cost.
-  cbv beta iota zeta delta [pure bind step extract price dbind expr_app expr_indc expr_step expr_seq stepsCM cm_op cm_one m_beta].
+  cbn [pure bind step extract expr_app expr_indc].
+  cost_bookkeeping.
   match goal with |- context [kattissquest_impl_cost ?cm x ?w] =>
     pose proof (impl_time commands x w Hval Hrep) as HI;
     remember (kattissquest_impl_cost cm x w) as p eqn:Ep; destruct p as [c a] end.
   cbv beta iota. cbv zeta in HI.
-  pose proof (pair_cost_le _ c a _ Ep HI) as Hc. clear HI Ep.
+  cbn [cost] in HI. rename HI into Hc. clear Ep.
   pose proof (final_arith (Z.to_nat (φ (PArray.length x))) (max_size x) (Nat.log2 (Nat.log2 (max_size x + 1) + 1))
                 (Nat.log2 (Z.to_nat (φ (PArray.length x)))) c Hc) as Hf.
   change (size x) with (Z.to_nat (φ (PArray.length x))) in ER.

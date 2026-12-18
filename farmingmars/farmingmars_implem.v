@@ -180,6 +180,7 @@ Elpi complexity blk.
 Arguments blk_cost : simpl never.
 
 Definition query_array := array (uint * uint).
+Elpi complexity query_array.
 
 Definition mo_le (qs : query_array) (B : int) (a b : int) : bool :=
   let qa := qs.[a] in
@@ -1710,7 +1711,8 @@ Proof.
   { induction k as [|k IH]; intros i iC s sC [g] HC Hk Hp;
       cost_simpl;
       pose proof (bdec_time (i <? hi) (bool_w (i <? hi))) as HB;
-      cost_destruct (bdec (i <? hi)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i <? hi)) as [e ew | e ew]; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -1722,7 +1724,9 @@ Proof.
       + destruct (HF1 eq_refl) as [Hp' HF2]. clear HF1.
         match goal with |- context [@cost ?T (?G' hi hiC cont contC f fC (i + 1)%uint63 ?w (f i s) ?w' ?h ?e)] =>
           pose proof (IH (i + 1)%uint63 w (f i s) w' h e Hk' Hp' : (@cost T (G' hi hiC cont contC f fC (i + 1)%uint63 w (f i s) w' h e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' hi hiC cont contC f fC (i + 1)%uint63 w (f i s) w' h e)); intros r HI end.
+          cost_align HI;
+          let C := fresh "Crec" in
+          set (C := @cost T (G' hi hiC cont contC f fC (i + 1)%uint63 w (f i s) w' h e)) in *; clearbody C end.
         lia.
       + lia.
     - lia. }
@@ -1747,14 +1751,14 @@ Ltac xarity H := lazymatch H with
   | get_cost _ _ _ => constr:((2%nat, 1%nat))
   | make_cost _ _ _ => constr:((2%nat, 1%nat))
   | length_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.add_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.sub_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.mul_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.div_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.ltb_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.leb_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.float_ltb_cost _ _ _ => constr:((1%nat, 1%nat))
-  | Prim.float_leb_cost _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.add_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.sub_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.mul_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.div_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.ltb_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.leb_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.float_ltb_witness _ _ _ => constr:((1%nat, 1%nat))
+  | PrimitiveCosts.float_leb_witness _ _ _ => constr:((1%nat, 1%nat))
   | merge_cost _ _ _ => constr:((5%nat, 99%nat))
   | pass_cost _ _ _ => constr:((4%nat, 99%nat))
   | msort_cost _ _ _ => constr:((1%nat, 99%nat))
@@ -1799,7 +1803,9 @@ Ltac use_loop P Phi Kc :=
     let X := constr:(extract (extract (extract (extract (extract (loop_cost stepsCM St StC) hi hiC) cont contC) f fC) i iC) s sC) in
     let HL := fresh "HL" in
     assert (HL : (@cost T X <= Phi i s + Kc + 40)%nat);
-    [ refine (loop_time hi hiC cont contC f fC P Phi Kc _ _ i iC s sC _) | revert HL; generalize (@cost T X); intros ?r HL ]
+    [ refine (loop_time hi hiC cont contC f fC P Phi Kc _ _ i iC s sC _) |
+      cost_align HL;
+      let C := fresh "Cloop" in set (C := @cost T X) in *; clearbody C ]
   end.
 
 Lemma gap_succ (hi i : int) : (φ i < φ hi)%Z -> (Z.to_nat (gap hi (i + 1)) + 1 = Z.to_nat (gap hi i))%nat.
@@ -1809,7 +1815,7 @@ Proof.
   unfold gap. lia.
 Qed.
 
-Lemma iota_time n nC : (cost (iota_cost stepsCM n nC) <= Z.to_nat (φ n) * 40 + 60)%nat.
+Lemma iota_time n nC : (cost (iota_cost stepsCM n nC) <= Z.to_nat (φ n) * 41 + 60)%nat.
 Proof.
   remember (Z.to_nat (φ n)) as N eqn:EN.
   unfold iota_cost. cost_simpl. zero_layers.
@@ -1818,7 +1824,11 @@ Proof.
   - intros i iC s sC _ Hi _. split; [exact I|]. cost_simpl. zero_layers.
     pose proof (gap_succ n i Hi). lia.
   - exact I.
-  - unfold gap in HL. change (φ 0) with 0%Z in HL. rewrite Z.sub_0_r, <- EN in HL. lia.
+  - unfold gap in HL. change (φ 0) with 0%Z in HL. rewrite Z.sub_0_r, <- EN in HL.
+    cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+    cbn beta iota zeta in HL.
+    cbv delta [sint uint] in EN, Hmake.
+    rewrite <- EN in Hmake. lia.
 Qed.
 
 Ltac seal_rhs := match goal with |- (_ <= ?r)%nat => let R := fresh "RHS" in let E := fresh "ER" in remember r as R eqn:E end.
@@ -1847,14 +1857,27 @@ Proof.
   use_loop (fun (_ : int) (_ : int * int * array int) => True) (fun (i : int) (_ : int * int * array int) => Z.to_nat (gap hi i) * (Kle + 100))%nat 0%nat.
   - intros i iC s sC _ _. cbn. lia.
   - intros k kC s sC _ Hk _. split; [exact I|].
-    destruct s as [[i j] d]. cost_simpl. zero_layers.
+    destruct s as [[i j] d].
+    destruct (pair_witness_components sC) as [pC [dC Es]].
+    destruct (pair_witness_components pC) as [iC [jC Ep]].
+    rewrite Es, Ep. cost_simpl. zero_layers.
     rewrite <- (gap_succ hi k Hk).
-    pose proof (Hle src.[i] (array_elems srcC i) src.[j] (array_elems srcC j)).
+    pose proof (Hle src.[i] (array_element srcC i) src.[j] (array_element srcC j)) as Hcompare.
+    cost_align Hcompare.
+    match type of Hcompare with (?a + ?b <= _)%nat =>
+      set (Ccompare := b) in *; clearbody Ccompare;
+      set (Cpartial := a) in *; clearbody Cpartial end.
     cost_destruct (i <? mid); cost_simpl; [cost_destruct (j <? hi); cost_simpl; [cost_destruct (le src.[i] src.[j]); cost_simpl | ] | ];
       zero_layers; lia.
   - exact I.
   - match goal with |- context [loop ?a ?b ?c ?d ?e] => cost_destruct (loop a b c d e) end.
-    cbn. subst RHS. lia.
+    match goal with
+    | w : prod_cost _ _ _ _ _ (?p, ?a) |- _ =>
+        destruct (pair_witness_components w) as [wp [wa Ew]];
+        rewrite Ew
+    end.
+    unfold snd_cost. cbn [extract pure step bind m_case].
+    cost_simpl. cbn beta iota zeta in HL. subst RHS. lia.
 Qed.
 
 Lemma pass_time n nC w wC src srcC dst dstC :
@@ -1876,7 +1899,8 @@ Proof.
     match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (merge_cost stepsCM le leC) ?a ?b) ?c ?d) ?e ?f) ?g ?h) ?i ?j)] =>
       pose proof (merge_time a b c d e f g h i j : (@cost T _ <= _)%nat) as HM;
       pose proof (gap_seg n (w + w) e) as HG;
-      revert HM; generalize (@cost T (extract (extract (extract (extract (extract (merge_cost stepsCM le leC) a b) c d) e f) g h) i j)); intros rm HM end.
+      cost_align HM;
+      set (rm := @cost T (extract (extract (extract (extract (extract (merge_cost stepsCM le leC) a b) c d) e f) g h) i j)) in *; clearbody rm end.
     rewrite <- EW2 in HG.
     assert (rm <= W2 * (Kle + 100) + 60)%nat.
     { eapply Nat.le_trans; [exact HM|]. apply Nat.add_le_mono_r, Nat.mul_le_mono_r. exact HG. }
@@ -1892,7 +1916,7 @@ Proof.
     assert (K1 : ((φ n + 2 * φ w - 1) / (2 * φ w) * (2 * φ w) <= φ n + 2 * φ w - 1)%Z).
     { rewrite Z.mul_comm. apply Z.mul_div_le. lia. }
     assert (K2 : ((φ n + 2 * φ w - 1) / (2 * φ w) < φ n + 1)%Z).
-    { apply Z.div_lt_upper_bound; nia. }
+    { clear -Hw1 Bn. apply Z.div_lt_upper_bound; nia. }
     assert (K0 : (0 <= (φ n + 2 * φ w - 1) / (2 * φ w))%Z) by (apply Z.div_pos; lia).
     revert HL K1 K2 K0. generalize ((φ n + 2 * φ w - 1) / (2 * φ w))%Z. intros q HL K1 K2 K0.
     rewrite Ew2 in EW2.
@@ -1912,19 +1936,38 @@ Proof.
   seal_rhs. unfold msort_cost. cost_simpl. zero_layers.
   use_loop (fun (_ : int) (st : int * array int * array int) => (1 <= φ (fst (fst st)) <= 8388608)%Z)
     (fun (i : int) (_ : int * array int * array int) => Z.to_nat (gap 23 i) * (N * (3 * Kle + 500) + 200))%nat 20%nat.
-  - intros i iC [[w src] dst] sC _ _. cost_simpl. lia.
+  - intros i iC [[w src] dst] sC _ _.
+    destruct (pair_witness_components sC) as [pC [dstC Es]].
+    destruct (pair_witness_components pC) as [wC [srcC Ep]].
+    rewrite Es, Ep. unfold fst_cost.
+    cbn [extract pure step bind m_case]. cost_simpl. lia.
   - intros i iC [[w src] dst] sC Hw Hi Hc. cbn [fst] in Hw, Hc. apply Uint63.ltb_spec in Hc.
+    destruct (pair_witness_components sC) as [pC [dstC Es]].
+    destruct (pair_witness_components pC) as [wC [srcC Ep]].
+    rewrite Es, Ep.
     split.
     { cbn [fst]. assert ((φ (w + w) = 2 * φ w)%Z) by (zify; Z.to_euclidean_division_equations; lia). lia. }
     rewrite <- (gap_succ _ i Hi).
     cost_simpl. zero_layers.
     match goal with |- context [@cost ?T (extract (extract (extract (extract (pass_cost stepsCM le leC) ?a ?b) ?c ?d) ?e ?f) ?g ?h)] =>
       pose proof (pass_time a b c d e f g h ltac:(lia) ltac:(lia) ltac:(lia) : (@cost T _ <= _)%nat) as HP;
-      revert HP; generalize (@cost T (extract (extract (extract (extract (pass_cost stepsCM le leC) a b) c d) e f) g h)); intros rp HP end.
+      cost_align HP;
+      set (rp := @cost T (extract (extract (extract (extract (pass_cost stepsCM le leC) a b) c d) e f) g h)) in *; clearbody rp end.
     rewrite <- EN in HP. lia.
   - cbn. lia.
   - repeat match goal with |- context [loop ?a ?b ?c ?d ?e] => cost_destruct (loop a b c d e) end.
     cbn. match goal with p : (int * array int)%type |- _ => cost_destruct p end. cbn.
+    destruct (pair_witness_components w) as [pC [dstC Ew]]. rewrite Ew.
+    destruct (pair_witness_components w0) as [iC [srcC Ew0]]. rewrite Ew0.
+    unfold fst_cost, snd_cost. cbn [extract pure step bind m_case].
+    cost_simpl.
+    cost_bound iota_cost using iota_time as Hiota.
+    cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+    match type of Hmake with (?c <= _)%nat =>
+      change (c <= 1 + Z.to_nat (φ n))%nat in Hmake end.
+    cbv delta [sint uint] in EN, Hmake, Hiota.
+    rewrite <- EN in Hmake, Hiota.
+    cbn beta iota zeta in HL.
     subst RHS. change (Z.to_nat (gap 23 0)) with 23%nat in HL. lia.
 Qed.
 End MergeCost.
@@ -1939,7 +1982,8 @@ Proof.
   { induction k as [|k IH]; intros lo loC hi hiC [g] HC Hk;
       cost_simpl;
       pose proof (bdec_time (lo <? hi) (bool_w (lo <? hi))) as HB;
-      cost_destruct (bdec (lo <? hi)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (lo <? hi)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). change (2 ^ Z.of_nat 0)%Z with 1%Z in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -1964,11 +2008,15 @@ Proof.
       cost_destruct (PrimFloat.ltb p.[P.[lo + (hi - lo) / 2]] v); cost_simpl.
       + match goal with |- context [@cost ?T (?G' p pC P PC v vC ?a ?b ?c ?d ?h ?e)] =>
           pose proof (IH a b c d h e W1 : (@cost T (G' p pC P PC v vC a b c d h e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' p pC P PC v vC a b c d h e)); intros r HI end.
+          cost_align HI;
+          let C := fresh "Crec" in
+          set (C := @cost T (G' p pC P PC v vC a b c d h e)) in *; clearbody C end.
         lia.
       + match goal with |- context [@cost ?T (?G' p pC P PC v vC ?a ?b ?c ?d ?h ?e)] =>
           pose proof (IH a b c d h e W2 : (@cost T (G' p pC P PC v vC a b c d h e) <= _)%nat) as HI;
-          revert HI; generalize (@cost T (G' p pC P PC v vC a b c d h e)); intros r HI end.
+          cost_align HI;
+          let C := fresh "Crec" in
+          set (C := @cost T (G' p pC P PC v vC a b c d h e)) in *; clearbody C end.
         lia.
     - lia. }
   intros k lo loC hi hiC H HC Hk.
@@ -1991,12 +2039,14 @@ Proof.
   seal_rhs. unfold lbound_cost. cost_simpl. zero_layers.
   match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (bs_cost stepsCM ?a ?b) ?c ?d) ?e ?f) ?g ?h) ?i ?j) ?k ?l)] =>
     pose proof (bs_time a b c d e f (S LG) g h i j k l ltac:(change (φ 0) with 0%Z; lia) : (@cost T _ <= _)%nat) as HB;
-    revert HB; generalize (@cost T (extract (extract (extract (extract (extract (bs_cost stepsCM a b) c d) e f) g h) i j) k l)); intros r HB end.
+    cost_align HB;
+    let C := fresh "Cbs" in
+    set (C := @cost T (extract (extract (extract (extract (extract (bs_cost stepsCM a b) c d) e f) g h) i j) k l)) in *; clearbody C end.
   subst RHS. lia.
 Qed.
 
 Lemma mk_ids_time p pC P PC n nC :
-  (cost (extract (extract (mk_ids_cost stepsCM p pC) P PC) n nC) <= Z.to_nat (φ n) * (Nat.log2 (Z.to_nat (φ n)) * 50 + 200) + 100)%nat.
+  (cost (extract (extract (mk_ids_cost stepsCM p pC) P PC) n nC) <= Z.to_nat (φ n) * (Nat.log2 (Z.to_nat (φ n)) * 50 + 201) + 100)%nat.
 Proof.
   remember (Z.to_nat (φ n)) as N eqn:EN.
   remember (Nat.log2 N) as LG eqn:ELG.
@@ -2006,10 +2056,17 @@ Proof.
   - intros i iC s sC _ Hi _. split; [exact I|]. rewrite <- (gap_succ _ i Hi). cost_simpl. zero_layers.
     match goal with |- context [@cost ?T (extract (extract (extract (lbound_cost stepsCM ?a ?b) ?c ?d) ?e ?f) ?g ?h)] =>
       pose proof (lbound_time a b c d e f g h : (@cost T _ <= _)%nat) as HB;
-      revert HB; generalize (@cost T (extract (extract (extract (lbound_cost stepsCM a b) c d) e f) g h)); intros r HB end.
+      cost_align HB;
+      let C := fresh "Clbound" in
+      set (C := @cost T (extract (extract (extract (lbound_cost stepsCM a b) c d) e f) g h)) in *; clearbody C end.
     rewrite <- EN, <- ELG in HB. lia.
   - exact I.
-  - subst RHS. unfold gap in HL. change (φ 0) with 0%Z in HL. rewrite Z.sub_0_r, <- EN in HL. lia.
+  - cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+    match type of Hmake with (?c <= _)%nat =>
+      change (c <= 1 + Z.to_nat (φ n))%nat in Hmake end.
+    cbv delta [sint uint] in EN, Hmake. rewrite <- EN in Hmake.
+    cbn beta iota zeta in HL.
+    subst RHS. unfold gap in HL. change (φ 0) with 0%Z in HL. rewrite Z.sub_0_r, <- EN in HL. lia.
 Qed.
 
 Lemma move_LR : forall z ids tl tr L R cnt ge H, mmeas tl tr L R = z ->
@@ -2053,7 +2110,8 @@ Proof. unfold rem_cost. cost_simpl. zero_layers. lia. Qed.
 Ltac gen_bound T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  cost_align Hc;
+  let C := fresh "Ccall" in set (C := @cost T X) in *; clearbody C.
 
 Ltac gen_addrem := repeat match goal with
   | |- context [@cost ?T (extract (extract (extract (add_cost stepsCM ?a ?b) ?c ?d) ?e ?f) ?g ?h)] =>
@@ -2063,12 +2121,17 @@ Ltac gen_addrem := repeat match goal with
   end.
 
 Ltac rec_close ids idsC tl tlC tr trC IH :=
+  (* Expose the recursive charge before simplifying its arguments. *)
+  unfold add_cost, rem_cost; cbn;
+  PhasedNormalization.reduce_goal; PhasedNormalization.fold_cost; cost_peel;
   zero_layers; gen_addrem;
   match goal with |- context [@cost ?T (?G' ids idsC tl tlC tr trC ?a ?b ?c ?d ?e ?f ?g ?h ?i ?j)] =>
       let HI := fresh "HI" in
       pose proof (IH (Z.to_nat (mmeas tl tr a c)) ltac:(lia) a b c d e f g h i j (le_n _) : (@cost T (G' ids idsC tl tlC tr trC a b c d e f g h i j) <= _)%nat) as HI;
-      revert HI; generalize (@cost T (G' ids idsC tl tlC tr trC a b c d e f g h i j)); intros ? HI end;
-  lia.
+      cost_align HI;
+      let C := fresh "Crec" in
+      set (C := @cost T (G' ids idsC tl tlC tr trC a b c d e f g h i j)) in *; clearbody C end;
+  cost_simpl; zero_layers; lia.
 
 Lemma move_time ids idsC tl tlC tr trC : forall k L LC R RC cnt cntC ge geC H HC, (Z.to_nat (mmeas tl tr L R) <= k)%nat ->
   (cost (extract (extract (extract (extract (extract (extract (extract (move_cost stepsCM ids idsC) tl tlC) tr trC) L LC) R RC) cnt cntC) ge geC) H HC) <= k * 100 + 50)%nat.
@@ -2080,13 +2143,17 @@ Proof.
   { intros k. induction k as [k IH] using lt_wf_ind; intros L LC R RC cnt cntC ge geC [g] HC Hk.
     cost_simpl.
     pose proof (bdec_time (tl <? L) (bool_w (tl <? L))) as HB1.
-    cost_destruct (bdec (tl <? L)). all: cost_simpl.
+    unfold bool_w in HB1.
+    cost_destruct_witness (bdec (tl <? L)) as [e ew | e ew]. all: cost_peel.
     2:{ pose proof (bdec_time (R <? tr) (bool_w (R <? tr))) as HB2.
-        cost_destruct (bdec (R <? tr)). all: cost_simpl.
+        unfold bool_w in HB2.
+        cost_destruct_witness (bdec (R <? tr)) as [e0 ew0 | e0 ew0]. all: cost_peel.
         2:{ pose proof (bdec_time (L <? tl) (bool_w (L <? tl))) as HB3.
-            cost_destruct (bdec (L <? tl)). all: cost_simpl.
+            unfold bool_w in HB3.
+            cost_destruct_witness (bdec (L <? tl)) as [e1 ew1 | e1 ew1]. all: cost_peel.
             2:{ pose proof (bdec_time (tr <? R) (bool_w (tr <? R))) as HB4.
-                cost_destruct (bdec (tr <? R)). all: cost_simpl.
+                unfold bool_w in HB4.
+                cost_destruct_witness (bdec (tr <? R)) as [e2 ew2 | e2 ew2]. all: cost_peel.
                 2:{ zero_layers. lia. }
                 pose proof (mm4 tl tr L R (proj1 (Uint63.ltb_spec _ _) e2)) as Em. rec_close ids idsC tl tlC tr trC IH. }
             pose proof (mm3 tl tr L R (proj1 (Uint63.ltb_spec _ _) e1)) as Em. rec_close ids idsC tl tlC tr trC IH. }
@@ -2136,7 +2203,7 @@ Qed.
 
 Ltac unpack_query qs qsC i :=
   let cellC := fresh "queryC" in let cell := fresh "query" in
-  set (cellC := array_elems qsC i) in *; clearbody cellC;
+  set (cellC := array_element qsC i) in *; clearbody cellC;
   set (cell := @PArray.get (uint * uint) qs i) in *;
   change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) cell) in cellC;
   clearbody cell; destruct cellC;
@@ -2146,13 +2213,23 @@ Lemma mo_step_time ids idsC qs qsC Q QC k kC L R cnt ge ans stC :
   (cost (extract (extract (extract (extract (mo_step_cost stepsCM ids idsC) qs qsC) Q QC) k kC) (L, R, cnt, ge, ans) stC)
     <= Z.to_nat (mmeas ((fst qs.[Q.[k]]) - 1) (snd qs.[Q.[k]]) L R) * 100 + 200)%nat.
 Proof.
-  seal_rhs. unfold mo_step_cost. cost_simpl. zero_layers.
+  seal_rhs. unfold mo_step_cost.
+  destruct (pair_witness_components stC) as [s3C [ansC E4]].
+  destruct (pair_witness_components s3C) as [s2C [geC E3]].
+  destruct (pair_witness_components s2C) as [s1C [cntC E2]].
+  destruct (pair_witness_components s1C) as [LC [RC E1]].
+  rewrite E4, E3, E2, E1. cost_simpl. zero_layers.
   unpack_query qs qsC (Q.[k]).
   match goal with |- context [@cost ?T (extract (extract (extract (extract (extract (extract (extract (move_cost stepsCM ?a ?b) ?c ?d) ?e ?f) ?g ?h) ?i ?j) ?k1 ?l) ?m1 ?n1) ?o ?p)] =>
     gen_bound T (extract (extract (extract (extract (extract (extract (extract (move_cost stepsCM a b) c d) e f) g h) i j) k1 l) m1 n1) o p)
       (move_time a b c d e f _ g h i j k1 l m1 n1 o p (le_n _)) end.
   match goal with |- context [move ?a ?b ?c ?d ?e ?f ?g ?h] => cost_destruct (move a b c d e f g h) end.
   cbn. repeat match goal with p : prod _ _ |- _ => cost_destruct p; cbn end.
+  destruct (pair_witness_components w) as [pC [gC Ep]].
+  destruct (pair_witness_components pC) as [qC [cC Eq]].
+  destruct (pair_witness_components qC) as [lC [rC Er]].
+  rewrite Ep, Eq, Er. unfold fst_cost, snd_cost.
+  cbn [extract pure step bind m_case].
   cost_simpl. zero_layers. subst RHS. lia.
 Qed.
 
@@ -2167,6 +2244,7 @@ Hypothesis Hs : forall k, (φ k + 1 < φ m)%Z ->
    ((φ (fst qs.[Q.[k]]) - 1) / φ B = (φ (fst qs.[Q.[k + 1]]) - 1) / φ B /\ φ (snd qs.[Q.[k]]) <= φ (snd qs.[Q.[k + 1]])))%Z.
 
 Definition SwSt : Type := (int * int * array int * array int * array bool)%type.
+Elpi complexity SwSt.
 
 Definition SwP (k : int) (st : SwSt) : Prop :=
   let '(L, R, _, _, _) := st in
@@ -2249,8 +2327,53 @@ Proof.
 Qed.
 End Sweep.
 
-Ltac destr_bools := repeat (match goal with |- context [bool_w ?c] =>
+Ltac destr_bools := repeat (match goal with |- context [bool_value stepsCM ?c] =>
   lazymatch c with true => fail | false => fail | _ => cost_destruct c end end; cost_simpl).
+
+Lemma snd_steps (A B : Type) (AC : A -> Type) (BC : B -> Type)
+    (p : A * B) (pC : prod_cost stepsCM A AC B BC p) :
+  cost (extract (extract (snd_cost stepsCM A AC) B BC) p pC) = 1%nat.
+Proof.
+  destruct p as [a b].
+  destruct (pair_witness_components pC) as [aC [bC E]].
+  rewrite E. reflexivity.
+Qed.
+
+Local Opaque loop wloop msort iota mk_ids blk move mo_step merge pass lbound bs add rem mo_le.
+
+(* Check each instantiated stage bound separately.  In [farm_concrete] the
+   translated callbacks and their dependent witnesses are large; retaining
+   all their proof bodies in one term makes the final [Qed] expensive. *)
+Ltac gen_farm_bound T X L :=
+  let bound_type := type of L in
+  lazymatch bound_type with
+  | (_ <= ?budget)%nat =>
+    let Hc := fresh "Hstage" in
+    assert (Hc : (@cost T X <= budget)%nat) by (abstract exact L);
+    cost_align Hc;
+    let C := fresh "Cstage" in
+    set (C := @cost T X) in *; clearbody C
+  end.
+
+(* Preserve the translation's bind producers as proof variables.  Each cost
+   equation is checked before its producer is generalized, so subsequent
+   stages do not repeatedly unfold all preceding witness computations. *)
+Ltac farm_bind_prefix :=
+  repeat match goal with
+  | |- context [cost (bind ?value ?body)] =>
+      let computation := fresh "computation" in
+      let budget := fresh "budget" in
+      let E := fresh "Ecomputation" in
+      set (computation := value) in *;
+      evar (budget : nat);
+      assert (E : cost computation = budget) by
+        (unfold computation; cost_simpl; zero_layers;
+          lazymatch goal with |- ?c = _ =>
+            let target := eval unfold budget in budget in unify target c
+          end; reflexivity);
+      unfold budget in E; clear budget; clearbody computation;
+      rewrite cost_bind; cbv beta
+  end.
 
 Lemma farm_concrete (p : array PrimFloat.float) pC (x : query_array) xC :
   let n := PArray.length p in
@@ -2265,42 +2388,66 @@ Lemma farm_concrete (p : array PrimFloat.float) pC (x : query_array) xC :
   (cost (extract (farm_cost stepsCM p pC) x xC) <=
      (Z.to_nat (φ n) * (11 + 120) + 60) * 100 + (Z.to_nat (φ n) * (Nat.log2 (Z.to_nat (φ n)) * 50 + 200) + 100) +
      (Z.to_nat (φ n) * 60 + 100) + (Z.to_nat (φ m) * (60 + 120) + 60) * 100 +
-     (Z.to_nat (φ m) * (Z.to_nat (φ B) * 100 + 400) + Z.to_nat (100 * φ n + 300 * φ n * (φ n / φ B + 1)) + 50) + 300)%nat.
+      (Z.to_nat (φ m) * (Z.to_nat (φ B) * 100 + 400) + Z.to_nat (100 * φ n + 300 * φ n * (φ n / φ B + 1)) + 50) + 300 +
+      4 * Z.to_nat (φ n) + Z.to_nat (φ m) + 10)%nat.
 Proof.
   intros n m B Q Hn Hm HB Hq Hs.
   seal_rhs.
-  unfold farm_cost. cost_simpl. zero_layers.
+  unfold farm_cost. rewrite extract_pure. cbv beta.
+  farm_bind_prefix.
+  cost_simpl. zero_layers.
+  repeat match goal with H : cost _ = _ |- _ => progress rewrite H end.
   lazymatch goal with |- context [blk_cost stepsCM ?lp _] => assert (EL : n = lp) by reflexivity end.
   lazymatch goal with |- context [extract (msort_cost stepsCM (mo_le _ _) _) ?lx _] => assert (EM : m = lx) by reflexivity end.
   assert (EB : B = blk n) by reflexivity.
   (* the sort of the acres *)
   lazymatch goal with |- context [@cost ?T (extract (msort_cost stepsCM (fun i j => PrimFloat.leb p.[i] p.[j]) ?leC) ?a ?b)] =>
-    gen_bound T (extract (msort_cost stepsCM (fun i j => PrimFloat.leb p.[i] p.[j]) leC) a b)
+    gen_farm_bound T (extract (msort_cost stepsCM (fun i j => PrimFloat.leb p.[i] p.[j]) leC) a b)
       (msort_time (fun i j => PrimFloat.leb p.[i] p.[j]) leC 11%nat ltac:(intros; cbn; lia) a b ltac:(apply length_bound)) end.
   (* the sort of the queries *)
   lazymatch goal with |- context [@cost ?T (extract (msort_cost stepsCM (mo_le ?u ?w) ?leC) ?a ?b)] =>
-    gen_bound T (extract (msort_cost stepsCM (mo_le u w) leC) a b)
+    gen_farm_bound T (extract (msort_cost stepsCM (mo_le u w) leC) a b)
       (msort_time (mo_le u w) leC 60%nat
-        ltac:(intros i iC j jC; cost_simpl;
-          lazymatch goal with |- context [array_elems ?uC i] =>
+         ltac:(abstract (intros i iC j jC; cost_simpl;
+          lazymatch goal with |- context [array_element ?uC i] =>
             unpack_query u uC i; unpack_query u uC j
-          end; destr_bools; zero_layers; lia) a b ltac:(apply length_bound)) end.
+          end; unfold fst_cost, snd_cost; cbn [extract pure step bind m_case];
+          destr_bools; zero_layers; lia)) a b ltac:(apply length_bound)) end.
   lazymatch goal with |- context [@cost ?T (extract (extract (mk_ids_cost stepsCM ?a ?b) ?c ?d) ?e ?f)] =>
-    gen_bound T (extract (extract (mk_ids_cost stepsCM a b) c d) e f) (mk_ids_time a b c d e f) end.
+    gen_farm_bound T (extract (extract (mk_ids_cost stepsCM a b) c d) e f) (mk_ids_time a b c d e f) end.
   lazymatch goal with |- context [@cost ?T (blk_cost stepsCM ?a ?b)] =>
-    gen_bound T (blk_cost stepsCM a b) (blk_time a b) end.
+    gen_farm_bound T (blk_cost stepsCM a b) (blk_time a b) end.
   lazymatch goal with |- context [@cost ?T (extract (extract (extract (extract (extract (loop_cost stepsCM ?St ?StC) ?mm ?mC) ?cont ?contC) (mo_step ?ids ?qs ?QQ) ?fC) ?i ?iC) (?z1, ?z2, ?c0, ?g0, ?a0) ?sC)] =>
     lazymatch goal with EL : n = ?lp |- _ =>
-    gen_bound T (extract (extract (extract (extract (extract (loop_cost stepsCM St StC) mm mC) cont contC) (mo_step ids qs QQ) fC) i iC) (z1, z2, c0, g0, a0) sC)
+    gen_farm_bound T (extract (extract (extract (extract (extract (loop_cost stepsCM St StC) mm mC) cont contC) (mo_step ids qs QQ) fC) i iC) (z1, z2, c0, g0, a0) sC)
       (sweep_time ids qs QQ lp mm (blk lp) ltac:(exact HB) ltac:(exact Hn) ltac:(exact Hm) ltac:(exact Hq) ltac:(exact Hs)
-         mC contC fC iC c0 g0 a0 sC ltac:(intros; cbn; lia) ltac:(intros; zero_layers; rewrite Nat.add_0_l; apply mo_step_time)) end end.
-  match goal with |- context [loop ?a ?b ?c ?d ?e] => cost_destruct (loop a b c d e) end. cbn.
-  clear Hq Hs. clearbody Q B m n.
+         mC contC fC iC c0 g0 a0 sC
+         ltac:(abstract (intros; cbn; lia))
+         ltac:(abstract (intros; zero_layers; rewrite Nat.add_0_l; apply mo_step_time))) end end.
+  rewrite snd_steps.
+  unfold snd_cost. cbn [extract pure step bind m_case].
+  zero_layers.
+  repeat match goal with
+  | |- context [@cost ?T (extract (extract (make_cost stepsCM ?A ?AC) ?d ?dC) ?v ?vC)] =>
+      let H := fresh "Hmake" in
+      cost_bound (extract (extract (make_cost stepsCM A AC) d dC) v vC)
+        using cost_array_make_saturated_le as H;
+      match type of H with (?c <= _)%nat =>
+        change (c <= 1 + Z.to_nat (φ d))%nat in H end
+  end.
+  assert (Hinc : (Z.to_nat (φ (n + 1)) <= Z.to_nat (φ n) + 1)%nat).
+  { clear -Hn. assert (E : (φ (n + 1) = φ n + 1)%Z)
+      by (zify; Z.to_euclidean_division_equations; lia).
+    rewrite E, Z2Nat.inj_add by lia. lia. }
+  cost_simpl. zero_layers.
+  clear Hq Hs.
   repeat match goal with H : context [length p] |- _ => progress rewrite <- EL in H end.
   repeat match goal with H : context [length x] |- _ => progress rewrite <- EM in H end.
   repeat match goal with H : context [blk n] |- _ => progress rewrite <- EB in H end.
-  subst RHS. lia.
+  subst RHS. abstract lia.
 Qed.
+
+Local Transparent mo_le.
 
 Lemma mo_le_iff (qs : query_array) (B a b : int) :
   mo_le qs B a b = true <->
@@ -2390,13 +2537,15 @@ Qed.
 Lemma final_arith (N M S LG LNM b T : nat) :
   (b <= S + 1)%nat -> (LG <= LNM)%nat -> (T <= 700 * N + 300 * (N * S))%nat ->
   ((N * (11 + 120) + 60) * 100 + (N * (LG * 50 + 200) + 100) + (N * 60 + 100) + (M * (60 + 120) + 60) * 100 +
-   (M * (b * 100 + 400) + T + 50) + 300 <= (200 * 100) * ((N + M + 1) * (S + LNM + 1)) + 1000)%nat.
+   (M * (b * 100 + 400) + T + 50) + 300 + 4 * N + M + 10 <= (200 * 100) * ((N + M + 1) * (S + LNM + 1)) + 1000)%nat.
 Proof.
   intros Hb HL HT.
   assert (E1 : (N * LG <= N * LNM)%nat) by (apply Nat.mul_le_mono_l; exact HL).
   assert (E2 : (M * b <= M * S + M)%nat) by (replace (M * S + M)%nat with (M * (S + 1))%nat by ring; apply Nat.mul_le_mono_l; exact Hb).
   nia.
 Qed.
+
+Local Opaque farm_cost.
 
 Theorem farmingmars_time : exists c1 c2 : nat,
   forall (ph : list R) (queries : list (N * N)) (p : array float) (x : query_array),
@@ -2433,8 +2582,10 @@ Proof.
   specialize (HF Hs'). 
   unfold cost2, call_cost2.
   change (farmingmars_cost stepsCM) with (farm_cost stepsCM). 
+  rewrite cost_bind.
   zero_layers.
-  rewrite !Nat.add_0_l. eapply Nat.le_trans; [exact HF|]. clear HF.
+  rewrite ?Nat.add_0_l.
+  eapply (Nat.le_trans _ _ _ HF). clear HF.
   match goal with |- context [Nat.log2 (Z.to_nat (φ ?lp))] =>
   match goal with |- context [(Z.to_nat (φ ?lx) * (60 + 120))%nat] =>
     assert (EN : Z.to_nat (φ lp) = size p) by reflexivity;

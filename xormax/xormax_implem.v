@@ -761,18 +761,6 @@ Local Arguments Uint63.to_Z : simpl never.
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
 Proof. destruct w; cbn; lia. Qed.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
-
 Lemma reduce_time b bC c cC i iC H HC :
   (cost (extract (extract (extract (reduce_cost stepsCM b bC) c cC) i iC) H HC)
      <= Z.to_nat (φ i) * 40 + 20)%nat.
@@ -784,7 +772,8 @@ Proof.
   { induction k as [|k IH]; intros b' bC' c' cC' i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (0 <? i') (bool_w (0 <? i'))) as HB;
-      cost_destruct (bdec (0 <? i')); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (0 <? i')) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). change (φ 0) with 0%Z in H0. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt. change (φ 0) with 0%Z in Hlt.
@@ -795,7 +784,7 @@ Proof.
           have HI := (IH bb bw cc cw (i' - 1)%uint63 w h e Hk' : (@cost T (G' bb bw cc cw (i' - 1)%uint63 w h e) <= _)%nat) end.
         lia.
       + cost_destruct (b'.[i' - 1] =? 0); cost_simpl.
-        * set_simpl. lia.
+        * simplify_array_set_costs. lia.
         * match goal with |- context [@cost ?T (?G' ?bb ?bw ?cc ?cw (i' - 1)%uint63 ?w ?h ?e)] =>
             have HI := (IH bb bw cc cw (i' - 1)%uint63 w h e Hk' : (@cost T (G' bb bw cc cw (i' - 1)%uint63 w h e) <= _)%nat) end.
           lia.
@@ -816,7 +805,8 @@ Proof.
   { induction k as [|k IH]; intros b' bC' r' rC' i' iC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (0 <? i') (bool_w (0 <? i'))) as HB;
-      cost_destruct (bdec (0 <? i')); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (0 <? i')) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). change (φ 0) with 0%Z in H0. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt. change (φ 0) with 0%Z in Hlt.
@@ -845,27 +835,36 @@ Proof.
   { induction k as [|k IH]; intros j' jC' b' bC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? n) (bool_w (j' <? n))) as HB;
-      cost_destruct (bdec (j' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? n)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
       assert (Hk' : (Z.to_nat (gap n (j' + 1)) <= k)%nat).
       { unfold gap in *. assert (φ (j' + 1) = φ j' + 1)%Z by (zify; Z.to_euclidean_division_equations; lia). lia. }
       change (cost (reduce_cost stepsCM b' bC')) with 0%nat.
-      change (cost (extract (reduce_cost stepsCM b' bC') x.[j'] (array_elems xC j'))) with 0%nat.
-      change (cost (extract (extract (reduce_cost stepsCM b' bC') x.[j'] (array_elems xC j')) 63%uint63 (int_val stepsCM 63))) with 0%nat.
+      change (cost (extract (reduce_cost stepsCM b' bC') x.[j'] (array_element xC j'))) with 0%nat.
+      change (cost (extract (extract (reduce_cost stepsCM b' bC') x.[j'] (array_element xC j')) 63%uint63 (int_val stepsCM 63))) with 0%nat.
       match goal with |- context [@cost ?T (extract (extract (extract (reduce_cost stepsCM b' bC') ?xx ?xw) ?ii ?iw) ?hh ?hw)] =>
         let Hc := fresh "Hc" in
         have Hc := (reduce_time b' bC' xx xw ii iw hh hw : (@cost T (extract (extract (extract (reduce_cost stepsCM b' bC') xx xw) ii iw) hh hw) <= _)%nat);
-        revert Hc; generalize (@cost T (extract (extract (extract (reduce_cost stepsCM b' bC') xx xw) ii iw) hh hw)); intros ? Hc end.
+        cost_align Hc;
+        let C := fresh "Creduce" in
+        set (C := @cost T (extract (extract (extract (reduce_cost stepsCM b' bC') xx xw) ii iw) hh hw)) in *; clearbody C end.
       change (Z.to_nat (φ 63)) with 63%nat in Hc.
       match goal with |- context [@cost ?T (?G' x xC n nC (j' + 1)%uint63 ?w ?bb ?bw ?h ?e)] =>
           have HI := (IH (j' + 1)%uint63 w bb bw h e Hk' : (@cost T (G' x xC n nC (j' + 1)%uint63 w bb bw h e) <= _)%nat) end.
+      cost_align HI.
+      match type of HI with (?rel ?charge ?bound) =>
+        let C := fresh "Crec" in set (C := charge) in *; clearbody C end.
+      change (cost (extract (extract (reduce_cost stepsCM b' bC') x.[j'] (array_element xC j')) 63%uint63 (int_value stepsCM 63))) with 0%nat.
       lia.
     - lia. }
   match goal with |- context [@cost ?T (?G x xC n nC j jC b bC H HC)] =>
     exact (HG _ j jC b bC H HC (le_n _) : (@cost T (G x xC n nC j jC b bC H HC) <= _)%nat) end.
 Qed.
+
+Local Opaque build reduce greedy build_cost reduce_cost greedy_cost.
 
 Lemma xormax_impl_time x xC :
   (cost (xormax_impl_cost stepsCM x xC) <= size x * 2600 + 3000)%nat.
@@ -875,12 +874,12 @@ Proof.
     let X := constr:(extract (extract (extract (extract (build_cost stepsCM a b) c d) e f) g h) i j) in
     let Hc := fresh "Hb" in
     have Hc := (build_time a b c d e f g h i j : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    cost_align Hc; let C := fresh "Cbuild" in set (C := @cost T X) in *; clearbody C end.
   match goal with |- context [@cost ?T (extract (extract (extract (greedy_cost stepsCM ?a ?b) ?c ?d) ?e ?f) ?g ?h)] =>
     let X := constr:(extract (extract (extract (greedy_cost stepsCM a b) c d) e f) g h) in
     let Hc := fresh "Hg" in
     have Hc := (greedy_time a b c d e f g h : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    cost_align Hc; let C := fresh "Cgreedy" in set (C := @cost T X) in *; clearbody C end.
   repeat match goal with |- context [@cost ?T ?X] =>
     let v := eval vm_compute in (@cost T X) in change (@cost T X) with v end.
   change (Z.to_nat (φ 63)) with 63%nat in Hg.

@@ -4433,9 +4433,12 @@ Proof.
   match goal with |- context [@cost ?A (?G _ _ _ _ _ _ _ _ _ _)] =>
     assert (HG : forall N i ic s sc H hc, Z.to_nat (gap hi i) <= N ->
       cost (G hi hiC f fC i ic s sc H hc) <= (K+30)*N+20) end.
-  { induction N as [|N IH]; intros i' ic s' sc [g] hc HN;
-      match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
-      cost_simpl; bound_bdec; cost_destruct (bdec (i' <? hi)%uint63); cost_simpl.
+  { induction N as [|N IH]; intros i' ic s' sc [g] hc HN.
+    all: match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end.
+    all: cost_simpl.
+    all: bound_bdec.
+    all: cost_destruct_witness (bdec (i' <? hi)%uint63) as [e ew | e ew].
+    all: cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in HN. lia.
     - lia.
     - pose proof (dec_step _ _ e) as [D E].
@@ -4478,36 +4481,59 @@ Ltac set_simpl :=
           | lazymatch c with
             | extract (extract (extract (set_cost _ _ _) _ _) _ _) _ _ =>
               change (@cost T c) with 1%nat
-            | extract (extract (make_cost _ _ _) _ _) _ _ =>
-              change (@cost T c) with 1%nat end] end.
+            end] end.
+Ltac bound_make :=
+  rewrite ?cost_array_make_type ?cost_array_make_partial;
+  repeat (let H := fresh "Hmake" in
+    cost_bound array_make_witness using cost_array_make_saturated_le as H;
+    match type of H with (?c <= 1 + Z.to_nat (to_Z ?n))%nat =>
+      change (c <= 1 + zn n) in H end).
 Ltac split_pair :=
   once match goal with |- context [match ?t as _ return _ with (_,_) => _ end] =>
     cost_destruct_prep t; let p := fresh "p" in let E := fresh "Epair" in
     remember t as p eqn:E;
     match goal with w : prod_cost _ _ _ _ _ p |- _ => destruct w end;
     cbn [fst snd] in *; cost_simpl end.
-Ltac gen_loop K body :=
-  zeros;
+(* For composition proofs, keep named helper computations folded after
+   splitting the result witness. *)
+Ltac split_pair_folded :=
+  once match goal with
+  | |- context [match ?t as _ return _ with (_,_) => _ end] =>
+    cost_destruct_prep t;
+    let p := fresh "p" in let E := fresh "Epair" in
+    remember t as p eqn:E;
+    match goal with w : prod_cost _ _ _ _ _ p |- _ =>
+      destruct w
+    end;
+    cbn [fst snd] in *;
+    repeat (cost_simpl_step; cost_reduce);
+    cost_peel
+  end.
+Ltac gen_loop_raw K body :=
   match goal with |- context [@cost ?T
     (extract (extract (extract (extract (@loop_cost stepsCM ?St ?StC) ?hi ?hc) ?f ?fc) ?i ?ic) ?s ?sc)] =>
     let HF := fresh "Hbody" in
-    assert (HF : forall j jc t tc, (j <? hi)%uint63 = true ->
+    assert (HF : forall (j : int) (jc : int_witness stepsCM j)
+      (t : St) (tc : StC t), (j <? hi)%uint63 = true ->
       cost (fc j jc)+cost (extract (fc j jc) t tc) <= K) by
-      (intros; match goal with |- (_ <= ?rhs)%nat =>
-         let b := fresh "body_budget" in let E := fresh "Hbodybudget" in
-         remember rhs as b eqn:E end; body);
+      (intros; body);
     let HB := fresh "Hloop" in
     pose proof (loop_time St StC K hi hc f fc i ic s sc HF) as HB;
     match type of HB with (?C <= _)%nat =>
       let c := fresh "loop_cost_bound" in set (c := C) in *; clearbody c end;
     clear HF end.
+Ltac gen_loop_core K body := gen_loop_raw K
+  ltac:(match goal with |- (_ <= ?rhs)%nat =>
+    let b := fresh "body_budget" in let E := fresh "Hbodybudget" in
+    remember rhs as b eqn:E end; body).
+Ltac gen_loop K body := zeros; gen_loop_core K body.
 
 Lemma tw_cell_time m mc hm hmc bc bcc bs bsc k kc st stc :
   cost (extract (extract (extract (extract (extract
     (tw_cell_cost stepsCM m mc) hm hmc) bc bcc) bs bsc) k kc) st stc) <= 100.
 Proof.
   destruct stc. unfold tw_cell_cost. cost_simpl.
-  rewrite cost_if. lazymatch goal with |- context [if ?b then _ else _] => destruct b end;
+  lazymatch goal with |- context [if ?b then _ else _] => destruct b end;
     cost_simpl; set_simpl; lia.
 Qed.
 
@@ -4517,11 +4543,12 @@ Ltac cost_head f c := lazymatch c with
 Ltac instantiate_bound lemma c := lazymatch c with
   | extract ?g ?a ?ac => let p := instantiate_bound lemma g in constr:(p a ac)
   | ?f stepsCM ?a ?ac => constr:(lemma a ac) end.
-Ltac bound_named f lemma := zeros;
+Ltac bound_named_raw f lemma :=
   repeat match goal with |- context [@cost ?T ?c] => cost_head f c;
     let B := fresh "Hcost" in let q := instantiate_bound lemma c in
     have B := (q : (@cost T c <= _)%nat);
     let C := fresh "helper_cost" in set (C := @cost T c) in *; clearbody C end.
+Ltac bound_named f lemma := zeros; bound_named_raw f lemma.
 Ltac destruct_pairs := repeat match goal with
   w : prod_cost _ _ _ _ _ _ |- _ => destruct w end.
 Arguments tw_cell_cost : simpl never.
@@ -4557,7 +4584,7 @@ Ltac norm_gaps := repeat match goal with
 Arguments tw_stage_cost : simpl never.
 Lemma build_tw_time lg lgc N Nc :
   cost ((build_tw_cost stepsCM lg lgc) @@ [N;Nc])
-  <= 500*(2^zn lg+1)*(zn lg+1).
+  <= 500*(2^zn lg+1)*(zn lg+1) + 10*zn N.
 Proof.
   match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end.
   unfold build_tw_cost. cost_simpl; set_simpl.
@@ -4572,6 +4599,7 @@ Proof.
   split_pair; split_pair; split_pair; set_simpl.
   assert (Hg : Z.to_nat (gap lg 1%uint63) <= zn lg) by
     (unfold gap, zn; change (to_Z 1%uint63) with 1%Z; lia).
+  bound_make.
   nia.
 Qed.
 
@@ -4593,6 +4621,8 @@ Proof.
   split_pair. norm_gaps. lia.
 Qed.
 Arguments fft_stage_cost : simpl never.
+Lemma add_bound a b : zn (a+b)%uint63 <= zn a+zn b.
+Proof. exact (uint_add_size_le a b). Qed.
 Lemma fft_time lg lgc half halfc neg negc tre trec tim timc re rec im imc :
   cost ((fft_cost stepsCM lg lgc) @@ [half;halfc] @@ [neg;negc]
     @@ [tre;trec] @@ [tim;timc] @@ [re;rec] @@ [im;imc])
@@ -4601,19 +4631,20 @@ Proof.
   match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end.
   unfold fft_cost. cost_simpl; set_simpl.
   gen_loop (400*zn half+100) ltac:(bound_named fft_stage_cost fft_stage_time; lia).
-  split_pair; split_pair; split_pair; set_simpl. norm_gaps. nia.
+  split_pair; split_pair; split_pair; set_simpl. norm_gaps.
+  bound_make. have HA := add_bound half half. nia.
 Qed.
 
 Lemma limb_time c cc i ic : cost ((limb_cost stepsCM c cc) @@ [i;ic]) <= 50.
 Proof. unfold limb_cost, KOFF_cost. cost_simpl. lia. Qed.
 Arguments limb_cost : simpl never.
 Lemma load_time x xc n nc N Nc i ic :
-  cost ((load_cost stepsCM x xc) @@ [n;nc] @@ [N;Nc] @@ [i;ic]) <= 200*zn n+100.
+  cost ((load_cost stepsCM x xc) @@ [n;nc] @@ [N;Nc] @@ [i;ic]) <= 200*zn n+100+10*zn N.
 Proof.
   match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end.
   unfold load_cost. cost_simpl; set_simpl.
   gen_loop 100 ltac:(cost_simpl; set_simpl; bound_named limb_cost limb_time; lia).
-  norm_gaps. lia.
+  norm_gaps. bound_make. lia.
 Qed.
 Lemma copy_out_time N Nc off offc yr yrc yi yic st stc :
   cost ((copy_out_cost stepsCM N Nc) @@ [off;offc] @@ [yr;yrc] @@ [yi;yic] @@ [st;stc])
@@ -4627,16 +4658,6 @@ Qed.
 Arguments fft_cost : simpl never.
 Arguments load_cost : simpl never.
 Arguments copy_out_cost : simpl never.
-Lemma add_bound a b : zn (a+b)%uint63 <= zn a+zn b.
-Proof.
-  unfold zn. rewrite Uint63.add_spec.
-  pose proof (Z.mod_le (to_Z a+to_Z b) wB
-    ltac:(pose proof(to_Z_bounded a); pose proof(to_Z_bounded b); lia)
-    ltac:(rewrite wB_val; lia)) as H.
-  pose proof (to_Z_bounded a). pose proof (to_Z_bounded b).
-  rewrite <- (Z2Nat.inj_add (to_Z a) (to_Z b) ltac:(lia) ltac:(lia)).
-  apply Z2Nat.inj_le; [apply Z.mod_pos_bound; rewrite wB_val; lia|lia|exact H].
-Qed.
 Lemma fwd_all_time x xc n nc lg lgc half halfc tre trec tim timc :
   cost ((fwd_all_cost stepsCM x xc) @@ [n;nc] @@ [lg;lgc] @@ [half;halfc]
     @@ [tre;trec] @@ [tim;timc])
@@ -4648,8 +4669,13 @@ Proof.
     cost_simpl; set_simpl;
     bound_named load_cost load_time; bound_named fft_cost fft_time;
     split_pair; bound_named copy_out_cost copy_out_time;
-    have HA := add_bound half half; nia).
-  norm_gaps. change (zn NL) with 6 in *. nia.
+    bound_make; have HA := add_bound half half; nia).
+  norm_gaps. change (zn NL) with 6 in *.
+  bound_make.
+  have HA := add_bound half half.
+  have HM := uint_mul_size_le NL (half+half)%uint63.
+  change (zn (6*(half+half))%uint63 <= 6*zn (half+half)%uint63) in HM.
+  nia.
 Qed.
 
 Lemma cacc_time ar arc ai aic br brc bi bic st stc :
@@ -4661,8 +4687,7 @@ Lemma pterm_time w wc N Nc k kc AR ARc AI AIc BR BRc BI BIc i ic st stc :
     @@ [BR;BRc] @@ [BI;BIc] @@ [i;ic] @@ [st;stc]) <= 200.
 Proof.
   unfold pterm_cost, andb_cost. cost_simpl.
-  repeat (rewrite cost_if;
-    lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl);
+  repeat (lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl);
     bound_named cacc_cost cacc_time; lia.
 Qed.
 Arguments pterm_cost : simpl never.
@@ -4683,11 +4708,18 @@ Lemma products_time g gc N Nc AR ARc AI AIc BR BRc BI BIc :
 Proof.
   match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end.
   unfold products_cost. cost_simpl; set_simpl.
-  gen_loop 4000 ltac:(bound_named pcell_cost pcell_time; lia).
-  norm_gaps. lia.
+  gen_loop_raw 4000 ltac:(cost_peel;
+    cost_bound pcell_cost using pcell_time as Hcell; zeros; lia).
+  norm_gaps. bound_make. lia.
 Qed.
 Lemma toint_time z zc : cost (toint_cost stepsCM z zc) <= 50.
-Proof. unfold toint_cost, MAGIC_cost, MAGICI_cost. cost_simpl. split_pair. lia. Qed.
+Proof.
+  unfold toint_cost, MAGIC_cost, MAGICI_cost. cost_simpl.
+  lazymatch goal with |- context [PrimitiveCosts.fraction_value stepsCM ?p] =>
+    destruct p as [mantissa exponent]
+  end.
+  cbn [PrimitiveCosts.fraction_value]. cost_peel. lia.
+Qed.
 Arguments toint_cost : simpl never.
 Lemma accum_time g gc L Lc invN invNc yr yrc yi yic R Rc :
   cost ((accum_cost stepsCM g gc) @@ [L;Lc] @@ [invN;invNc] @@ [yr;yrc]
@@ -4715,7 +4747,7 @@ Proof.
       change (to_Z 62%uint63) with 62%Z in HN.
       change (to_Z 62%uint63) with 62%Z in D. lia.
     - lia.
-    - rewrite cost_if. lazymatch goal with |- context [if ?b then _ else _] => destruct b end;
+    - lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end;
         cost_simpl; [lia|].
       have D := dec_step _ _ e. destruct D as [D E].
       match goal with |- context [@cost ?A (?G ?l ?lc ?k ?kc ?h ?hc)] =>
@@ -4737,6 +4769,12 @@ Arguments build_tw_cost : simpl never.
 Arguments fwd_all_cost : simpl never.
 Arguments products_cost : simpl never.
 Arguments accum_cost : simpl never.
+Arguments build_tw : simpl never.
+Arguments fwd_all : simpl never.
+Arguments products : simpl never.
+Arguments fft : simpl never.
+Local Opaque build_tw fwd_all products fft log2up.
+Local Opaque build_tw_cost fwd_all_cost products_cost fft_cost log2up_cost.
 
 Lemma polymul_time_raw x y :
   let na := @PArray.length@{Set} int x in
@@ -4748,11 +4786,33 @@ Lemma polymul_time_raw x y :
     (1000*1000)*((zn na+zn nb+zn L+zn half+2^zn lg+1)*(zn lg+1))+(20*1000).
 Proof.
   cbv zeta.
+  match goal with |- (_ <= _ * ?w + _)%nat =>
+    remember w as work eqn:Hwork end.
   match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end.
-  unfold cost2, polymul_cost, polymul_impl_cost. cost_simpl; set_simpl.
-  bound_named log2up_cost log2up_time.
-  bound_named build_tw_cost build_tw_time. split_pair.
-  bound_named fwd_all_cost fwd_all_time. split_pair; split_pair.
+  unfold cost2, polymul_cost, polymul_impl_cost.
+  rewrite call_cost2_eq.
+  cbn.
+  PhasedNormalization.reduce_goal.
+  cost_peel.
+  cbn [extract step].
+  PhasedNormalization.fold_cost.
+  cost_peel.
+  match goal with
+  | |- context [@cost ?T (?f ?w)] =>
+    lazymatch f with
+    | match ?t as _ return _ with (_, _) => _ end =>
+      cost_pair_continuation (@cost T (f w))
+        bound ((900 * 1000) * work + (10 * 1000)) as Hcontinuation
+        with (tre trec tim timc)
+    end
+  end.
+  cbn [fst snd].
+  cost_bookkeeping.
+  cost_peel.
+  cost_bound fwd_all_cost using fwd_all_time as Hforward.
+  split_pair_folded.
+  cost_bound fwd_all_cost using fwd_all_time as Hforward_y.
+  split_pair_folded.
   gen_loop (1000*100*(
     zn (@PArray.length@{Set} int x+@PArray.length@{Set} int y-1)%uint63+
     (zn (1 << (log2up (@PArray.length@{Set} int x+@PArray.length@{Set} int y-1)%uint63-1))%uint63+1)*
@@ -4764,7 +4824,7 @@ Proof.
       match goal with H : context [(?half+?half)%uint63] |- _ =>
         have HA := add_bound half half end;
       cbv delta [sint uint] in *;
-      clear - Hcost3 Hcost4 Hcost5 HA Hbodybudget;
+      clear - Hcost Hcost0 Hcost1 HA Hbodybudget;
       nia).
   set_simpl. norm_gaps. change (zn NL) with 6 in *.
   cbv delta [sint uint] in *.
@@ -4772,8 +4832,56 @@ Proof.
     (@PArray.length@{Set} int x+@PArray.length@{Set} int y-1)%uint63)) by
     (have H := Nat.pow_nonzero 2 (zn (log2up
       (@PArray.length@{Set} int x+@PArray.length@{Set} int y-1)%uint63)) ltac:(lia); lia).
-  clear - Hcost Hcost0 Hcost1 Hcost2 Hloop Hbudget Hpow.
-  nia.
+  have Halloc := array_linear_price_capped_le
+    (length x + length y - 1)%uint63.
+  change (array_linear_price stepsCM
+    (PrimitiveCosts.make_length (length x + length y - 1)%uint63)
+    <= 1 + zn (length x + length y - 1)%uint63) in Halloc.
+  match type of Halloc with (?C <= _)%nat =>
+    let c := fresh "allocation_charge" in
+    set (c := C) in *; clearbody c end.
+  assert (Hbasic :
+    zn (length x) + zn (length y) +
+    zn (length x + length y - 1) +
+    zn (1 << (log2up (length x + length y - 1) - 1)) + 1 <= work).
+  { clear - Hwork. rewrite Hwork. nia. }
+  assert (Hfftwork :
+    (zn (1 << (log2up (length x + length y - 1) - 1)) + 1) *
+    (zn (log2up (length x + length y - 1)) + 1) <= work).
+  { clear - Hwork. rewrite Hwork. nia. }
+  assert (Hloopwork :
+    zn (length x + length y - 1) +
+    (zn (1 << (log2up (length x + length y - 1) - 1)) + 1) *
+    (zn (log2up (length x + length y - 1)) + 1) + 1 <= work).
+  { clear - Hwork Hpow. rewrite Hwork. nia. }
+  clear - Hforward Hforward_y Hloop Hbasic Hfftwork Hloopwork Halloc.
+  lia.
+  match type of Hcontinuation with (?C <= _)%nat =>
+    let c := fresh "continuation_charge" in
+    set (c := C) in *; clearbody c end.
+  repeat (cost_simpl_step; cost_reduce).
+  cost_peel.
+  cost_bound log2up_cost using log2up_time as Hlog.
+  cost_bound build_tw_cost using build_tw_time as Htwiddle.
+  Local Transparent build_tw_cost.
+  zeros.
+  have Hsum := add_bound
+    (1 << (log2up (length x + length y - 1) - 1))%uint63
+    (1 << (log2up (length x + length y - 1) - 1))%uint63.
+  assert (Hpowerwork :
+    (2 ^ zn (log2up (length x + length y - 1)) + 1) *
+    (zn (log2up (length x + length y - 1)) + 1) <= work).
+  { clear - Hwork. rewrite Hwork. nia. }
+  assert (Hhalfwork :
+    zn (1 << (log2up (length x + length y - 1) - 1)) <= work).
+  { clear - Hwork. rewrite Hwork. nia. }
+  clear - Hbudget Hcontinuation Hlog Htwiddle Hsum Hpowerwork Hhalfwork.
+  cbv delta [sint uint] in *.
+  match type of Htwiddle with
+  | _ <= 500 * ?p * ?k + _ =>
+    replace (500 * p * k) with (500 * (p * k)) in Htwiddle by ring
+  end.
+  lia.
 Qed.
 
 Theorem polymul_time : exists c1 c2 : nat,

@@ -1184,12 +1184,13 @@ Proof.
   { induction k as [|k IH]; intros i' iC' b' bC' [h] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e ew | e ew]; cost_simpl.
     - exfalso. pose proof (gap_succ n i' e). lia.
     - lia.
     - pose proof (gap_succ n i' e).
       assert (Hk' : (Z.to_nat (gap n (i' + 1)) <= k)%nat) by lia.
-      rewrite cost_if. destruct (g.[i'] <? b'); cost_simpl;
+      cost_destruct (g.[i'] <? b'); cost_simpl;
       match goal with |- context [@cost ?T (?G' g gC n nC (i' + 1)%uint63 ?w ?bb ?bbC ?a ?e)] =>
         have HI := (IH (i' + 1)%uint63 w bb bbC a e Hk' : (@cost T (G' g gC n nC (i' + 1)%uint63 w bb bbC a e) <= _)%nat) end;
       lia.
@@ -1208,7 +1209,8 @@ Proof.
   { clear H HC. induction k as [|k IH]; intros u' uC' v' vC' [h] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (v' =? 0) (bool_w (v' =? 0))) as HB;
-      cost_destruct (bdec (v' =? 0)); cost_simpl.
+       unfold bool_w in HB;
+       cost_destruct_witness (bdec (v' =? 0)) as [e ew | e ew]; cost_peel.
     - lia.
     - exfalso. pose proof (gcd_dec u' v' e) as [X0 X]. pose proof (to_Z_bounded (u' mod v')). lia.
     - lia.
@@ -1224,14 +1226,15 @@ Qed.
 Lemma nxt_time m mC a aC x xC :
   (cost (extract (extract (nxt_cost stepsCM m mC) a aC) x xC) <= 10)%nat.
 Proof.
-  unfold nxt_cost. cost_simpl. rewrite cost_if. destruct (x + a <? m); cost_simpl; lia.
+  unfold nxt_cost. cost_simpl. cost_destruct (x + a <? m); cost_simpl; lia.
 Qed.
 
 Ltac gen_nxt := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (nxt_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
     let Hc := fresh "Hnxt" in
     have Hc := (nxt_time a aC b bC c cC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Cnxt" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma scan_time A AC m mC a aC L LC j jC x xC p pC H HC :
   (cost (extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM A AC) m mC) a aC) L LC) j jC) x xC) p pC) H HC) <= Z.to_nat (gap L j) * 60 + 10)%nat.
@@ -1243,32 +1246,21 @@ Proof.
   { induction k as [|k IH]; intros j' jC' x' xC' p' pC' [h] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? L) (bool_w (j' <? L))) as HB;
-      cost_destruct (bdec (j' <? L)); cost_simpl.
+       unfold bool_w in HB;
+       cost_destruct_witness (bdec (j' <? L)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (gap_succ L j' e). lia.
     - lia.
     - pose proof (gap_succ L j' e).
       assert (Hk' : (Z.to_nat (gap L (j' + 1)) <= k)%nat) by lia.
       z0 nxt_cost; z1 nxt_cost. gen_nxt.
-      rewrite cost_if. destruct (A.[x'] <? A.[p']); cost_simpl;
+      cost_destruct (A.[x'] <? A.[p']); cost_simpl;
       match goal with |- context [@cost ?T (?G' A AC m mC a aC L LC (j' + 1)%uint63 ?w ?xx ?xxC ?pp ?ppC ?hh ?ee)] =>
-        have HI := (IH (j' + 1)%uint63 w xx xxC pp ppC hh ee Hk' : (@cost T (G' A AC m mC a aC L LC (j' + 1)%uint63 w xx xxC pp ppC hh ee) <= _)%nat) end.
-      all: lia.
+        have HI := (IH (j' + 1)%uint63 w xx xxC pp ppC hh ee Hk' : (@cost T (G' A AC m mC a aC L LC (j' + 1)%uint63 w xx xxC pp ppC hh ee) <= _)%nat) end;
+      lia.
     - lia. }
   match goal with |- context [@cost ?T (?G A AC m mC a aC L LC j jC x xC p pC H HC)] =>
     exact (HG _ j jC x xC p pC H HC (le_n _) : (@cost T (G A AC m mC a aC L LC j jC x xC p pC H HC) <= _)%nat) end.
 Qed.
-
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
 
 Lemma relax_time m mC a aC a' a'C L1 L1C j jC x xC cur curC A AC H HC :
   (cost (extract (extract (extract (extract (extract (extract (extract (extract (relax_cost stepsCM m mC) a aC) a' a'C) L1 L1C) j jC) x xC) cur curC) A AC) H HC) <= Z.to_nat (gap L1 j) * 60 + 10)%nat.
@@ -1280,13 +1272,14 @@ Proof.
   { induction k as [|k IH]; intros j' jC' x' xC' c' cC' A' AC' [h] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? L1) (bool_w (j' <? L1))) as HB;
-      cost_destruct (bdec (j' <? L1)); cost_simpl.
+       unfold bool_w in HB;
+       cost_destruct_witness (bdec (j' <? L1)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (gap_succ L1 j' e). lia.
     - lia.
     - pose proof (gap_succ L1 j' e).
       assert (Hk' : (Z.to_nat (gap L1 (j' + 1)) <= k)%nat) by lia.
       z0 nxt_cost; z1 nxt_cost. gen_nxt.
-      rewrite cost_if. destruct (c' + a <? A'.[nxt m a' x']); cost_simpl; set_simpl;
+      cost_destruct (c' + a <? A'.[nxt m a' x']); cost_simpl; simplify_array_set_costs;
       match goal with |- context [@cost ?T (?G' m mC a aC a' a'C L1 L1C (j' + 1)%uint63 ?w ?xx ?xxC ?cc ?ccC ?AA ?AAC ?hh ?ee)] =>
         have HI := (IH (j' + 1)%uint63 w xx xxC cc ccC AA AAC hh ee Hk' : (@cost T (G' m mC a aC a' a'C L1 L1C (j' + 1)%uint63 w xx xxC cc ccC AA AAC hh ee) <= _)%nat) end;
       lia.
@@ -1314,12 +1307,14 @@ Ltac gen_scan := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC =>
     let Hc := fresh "Hscan" in
     have Hc := (scan_time a aC b bC c cC d dC e eC f fC g gC h hC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Cscan" in set (C := @cost T X) in *; clearbody C end end.
 Ltac gen_relax := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (relax_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC) ?i ?iC =>
     let Hc := fresh "Hrelax" in
     have Hc := (relax_time a aC b bC c cC d dC e eC f fC g gC h hC i iC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Crelax" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma gap_L1 L : (1 <= φ L)%Z -> (Z.to_nat (gap (L - 1) 0) <= Z.to_nat (φ L))%nat.
 Proof.
@@ -1342,13 +1337,14 @@ Proof.
   { induction k as [|k IH]; intros c' cC' A' AC' [h] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (c' <? d) (bool_w (c' <? d))) as HB;
-      cost_destruct (bdec (c' <? d)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (c' <? d)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (gap_succ d c' e). lia.
     - lia.
     - pose proof (gap_succ d c' e).
       assert (Hk' : (Z.to_nat (gap d (c' + 1)) <= k)%nat) by lia.
       zall scan_cost. gen_scan. rewrite gap_0 -ENL in Hscan.
-      destruct (A'.[scan A' m a' L 0 c' c' (Zwf_well_founded 0 (gap L 0))] =? inf); cost_simpl.
+      cost_destruct (A'.[scan A' m a' L 0 c' c' (Zwf_well_founded 0 (gap L 0))] =? inf); cost_simpl.
       + match goal with |- context [@cost ?T (?G' m mC a aC a' a'C d dC L LC (c' + 1)%uint63 ?w ?AA ?AAC ?hh ?ee)] =>
           have HI := (IH (c' + 1)%uint63 w AA AAC hh ee Hk' : (@cost T (G' m mC a aC a' a'C d dC L LC (c' + 1)%uint63 w AA AAC hh ee) <= _)%nat) end.
         lia.
@@ -1368,12 +1364,14 @@ Ltac gen_gcd := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (gcd_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
     let Hc := fresh "Hgcd" in
     have Hc := (gcd_loop_time a aC b bC c cC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Cgcd" in set (C := @cost T X) in *; clearbody C end end.
 Ltac gen_classes HL := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (extract (extract (classes_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC) ?g ?gC) ?h ?hC =>
     let Hc := fresh "Hclasses" in
     have Hc := (classes_time a aC b bC c cC d dC e eC f fC g gC h hC HL : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Cclasses" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma dl_arith (D L M : Z) : (1 <= D)%Z -> (0 <= L)%Z -> (D * L <= M)%Z -> (D <= M)%Z ->
   (Z.to_nat D * (Z.to_nat L * 120 + 100) <= Z.to_nat M * 220)%nat.
@@ -1421,7 +1419,8 @@ Ltac gen_item HL := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (item_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC =>
     let Hc := fresh "Hitem" in
     have Hc := (item_time a aC b bC c cC HL : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Citem" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma items_time g gC n nC m mC i iC A AC H HC :
   (1 <= φ m)%Z ->
@@ -1435,7 +1434,8 @@ Proof.
   { induction k as [|k IH]; intros i' iC' A' AC' [h] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (i' <? n) (bool_w (i' <? n))) as HB;
-      cost_destruct (bdec (i' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (i' <? n)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (gap_succ n i' e). lia.
     - lia.
     - pose proof (gap_succ n i' e).
@@ -1456,17 +1456,20 @@ Ltac gen_min := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (min_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC =>
     let Hc := fresh "Hmin" in
     have Hc := (min_loop_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Cmin" in set (C := @cost T X) in *; clearbody C end end.
 Ltac gen_items HL := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (items_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
     let Hc := fresh "Hitems" in
     have Hc := (items_time a aC b bC c cC d dC e eC f fC HL : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    cost_align Hc;
+    let C := fresh "Citems" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma fillable_core_time k kC g gC :
   (1 <= φ (min_loop g (PArray.length g) 1 g.[0] (Zwf_well_founded 0 (gap (PArray.length g) 1))))%Z ->
   (cost (extract (fillable_core_cost stepsCM k kC) g gC) <=
-     Z.to_nat (φ (PArray.length g)) * (Z.to_nat (φ (min_loop g (PArray.length g) 1 g.[0] (Zwf_well_founded 0 (gap (PArray.length g) 1)))) * 300 + 250) + 100)%nat.
+     Z.to_nat (φ (PArray.length g)) * (Z.to_nat (φ (min_loop g (PArray.length g) 1 g.[0] (Zwf_well_founded 0 (gap (PArray.length g) 1)))) * 300 + 250) +
+     Z.to_nat (φ (min_loop g (PArray.length g) 1 g.[0] (Zwf_well_founded 0 (gap (PArray.length g) 1)))) + 100)%nat.
 Proof.
   intros Hm.
   remember (Z.to_nat (φ (PArray.length g))) as N eqn:EN.
@@ -1474,14 +1477,16 @@ Proof.
   unfold fillable_core_cost. cost_simpl.
   zall min_loop_cost. gen_min.
   zall items_cost. gen_items Hm.
-  set_simpl. zall make_cost.
-  repeat match goal with
-  | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
+  simplify_array_set_costs. zall make_cost.
+  cost_bound array_make_witness using cost_array_make_saturated_le as Hmake.
+  match type of Hmake with (?charge <= _)%nat =>
+    change (charge <= 1 + Z.to_nat (φ (min_loop g (PArray.length g) 1 g.[0]
+      (Zwf_well_founded 0 (gap (PArray.length g) 1)))))%nat in Hmake
   end.
+  rewrite -EM in Hmake.
   rewrite gap_0 -EN -EM in Hitems.
   assert (E1 : (Z.to_nat (gap (PArray.length g) 1) <= N)%nat) by (rewrite EN; unfold gap; lia).
-  clear -Hmin Hitems E1. nia.
+  clear -Hmin Hitems Hmake E1. nia.
 Qed.
 
 Lemma fold_max_ge (f : nat -> nat) (l : list nat) : forall acc,
@@ -1528,7 +1533,7 @@ Arguments fillable_core_cost : simpl never.
 Arguments fillable_impl_cost : simpl never.
 
 Lemma final_arith (t : array uint) (M c : nat) :
-  (M <= max_size t)%nat -> (c <= Z.to_nat (φ (@PArray.length int t)) * (M * 300 + 250) + 100)%nat ->
+  (M <= max_size t)%nat -> (c <= Z.to_nat (φ (@PArray.length int t)) * (M * 300 + 250) + M + 100)%nat ->
   (S (0 + S c) <= 600 * ((size t + 1) * (max_size t + 1)) + 200)%nat.
 Proof.
   intros H1 H2. change (size t) with (Z.to_nat (φ (@PArray.length int t))).

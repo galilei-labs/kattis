@@ -444,7 +444,8 @@ Proof.
       intros a' aC' b' bC' sa' saC' sb' sbC' [g] HC' Hle Hlt;
       cost_simpl;
       pose proof (bdec_time (b' =? 0) (bool_w (b' =? 0))) as HB;
-      cost_destruct (bdec (b' =? 0)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (b' =? 0)) as [e ew | e ew]; cost_simpl.
     - lia.
     - exfalso. pose proof (to_Z_bounded b'). pose proof (to_Z_bounded a').
       pose proof (eqb0_false b' e).
@@ -478,7 +479,8 @@ Proof.
   { rewrite Uint63.mod_spec. apply Z.mod_small. lia. }
   destruct H as [g]. unfold egcd_loop_cost. cost_simpl.
   pose proof (bdec_time (b =? 0) (bool_w (b =? 0))) as HB.
-  cost_destruct (bdec (b =? 0)); cost_simpl.
+  unfold bool_w in HB.
+  cost_destruct_witness (bdec (b =? 0)) as [e ew | e ew]; cost_simpl.
   - lia.
   - assert (Hle' : (φ (a mod b) <= φ b)%Z) by lia.
     assert (Hlt' : (φ b * φ (a mod b) < 2 ^ Z.of_nat n)%Z) by (rewrite Hm; lia).
@@ -533,6 +535,8 @@ Proof.
   match goal with w : prod_cost _ _ _ _ _ p |- _ =>
     destruct w as [g gC s sC] end.
   cbn [fst snd] in *.
+  unfold fst_cost, snd_cost.
+  cbn [extract pure step bind m_case].
   cost_simpl.
   cost_destruct (g =? 1); cost_simpl; [|lia].
   cost_destruct (s =? 0); cost_simpl.

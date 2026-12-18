@@ -1834,16 +1834,6 @@ Ltac bound_bdec :=
     have H := (bdec_time b w : (@cost T (bdec_cost stepsCM b w) <= _)%nat);
     let C := fresh "branch_cost" in
     set (C := @cost T (bdec_cost stepsCM b w)) in *; clearbody C end.
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [@cost ?T (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (@cost T (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [@cost ?T (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (@cost T (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [@cost ?T (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (@cost T (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [@cost ?T (set_cost ?a ?b ?c)] =>
-      change (@cost T (set_cost a b c)) with 0%nat end.
 Ltac cost_head f c :=
   lazymatch c with extract ?g _ _ => cost_head f g | f stepsCM _ _ => idtac end.
 Ltac zero_partial f :=
@@ -1853,7 +1843,7 @@ Lemma setmin_time T TC p pC s sC :
   cost (extract (extract (setmin_cost stepsCM T TC) p pC) s sC) <= 30.
 Proof.
   unfold setmin_cost. cost_simpl.
-  cost_destruct (s <? T.[p])%uint63; cost_simpl; set_simpl; lia.
+  cost_destruct (s <? T.[p])%uint63; cost_simpl; simplify_array_set_costs; lia.
 Qed.
 Ltac gen_setmin :=
   zero_partial setmin_cost;
@@ -1875,8 +1865,8 @@ Proof.
       cost (G n' nc i' ic T' tc h hc) <= 50*N+50)
   end.
   { induction N as [|N IH]; intros n' i' T' [g] HN nc ic tc hc;
-      cost_simpl; bound_bdec; set_simpl;
-      cost_destruct (bdec (i' <? n')%uint63); cost_simpl; set_simpl.
+      cost_simpl; bound_bdec; simplify_array_set_costs;
+      cost_destruct (bdec (i' <? n')%uint63); cost_simpl; simplify_array_set_costs.
     - pose proof (dec_step _ _ e). unfold Zwf, gap in *. lia.
     - lia.
     - pose proof (dec_step _ _ e) as [D E].
@@ -1929,7 +1919,7 @@ Proof.
     - exfalso. pose proof (proj1 (ltb_spec _ _) e). unfold gap in HN. lia.
     - lia.
     - unfold fst_cost, snd_cost.
-      set (wr := array_elems xrC e') in *.
+      set (wr := array_element xrC e') in *.
       set (r := xr.[e']) in *.
       clearbody r wr. destruct wr as [uv wuv road_w road_wC]. destruct wuv. cost_simpl.
       gen_setmin.
@@ -1977,7 +1967,7 @@ Proof.
       cost (G xs xsC t tC i ic V vc H hc) <= 100*N+50) end.
   { induction N as [|N IH]; intros i' ic V' vc [g] hc HN;
       match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
-      cost_simpl; bound_bdec; cost_destruct (bdec (i' <? t)%uint63); cost_simpl; set_simpl.
+      cost_simpl; bound_bdec; cost_destruct (bdec (i' <? t)%uint63); cost_simpl; simplify_array_set_costs.
     - exfalso. pose proof (proj1 (ltb_spec _ _) e). unfold gap in HN. lia.
     - lia.
     - pose proof (dec_step _ _ e) as [D E].
@@ -2004,9 +1994,11 @@ Proof.
     - exfalso. pose proof (proj1 (ltb_spec _ _) e). unfold gap in HN. lia.
     - lia.
     - pose proof (dec_step _ _ e) as [D E].
-      rewrite cost_if. lazymatch goal with |- context [if ?b then _ else _] => destruct b end;
-        cost_simpl; try (rewrite cost_if;
-          lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl);
+      set (wv := array_element visC i') in *.
+      set (v := vis.[i']) in *.
+      clearbody v wv. destruct wv;
+        cost_simpl; try (
+          lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl);
         match goal with |- context [@cost ?A (?G ?m ?mc ?v ?vc ?d ?dc ?i ?ic ?b ?bc ?bv ?bvc ?h ?hc)] =>
           have HI := (IH i ic b bc bv bvc h hc ltac:(lia)
             : (@cost A (G m mc v vc d dc i ic b bc bv bvc h hc) <= _)%nat) end; lia.
@@ -2017,8 +2009,12 @@ Qed.
 Ltac make_simpl :=
   zero_partial make_cost;
   repeat match goal with |- context [@cost ?T ?c] =>
-    lazymatch c with extract (extract (make_cost _ _ _) _ _) _ _ =>
-      change (@cost T c) with 1%nat end end.
+    lazymatch c with extract (extract (make_cost _ _ _) ?d _) _ _ =>
+      let H := fresh "Hmake" in
+      cost_bound c using cost_array_make_saturated_le as H;
+      lazymatch type of H with (?charge <= _)%nat =>
+        change (charge <= 1 + zn d)%nat in H end
+    end end.
 
 Lemma add_two_bound x : zn (x+2)%uint63 <= zn x+2.
 Proof.
@@ -2048,8 +2044,11 @@ Proof.
           : (@cost A (G m mc v vc t tc vis visc d dc ru ruc du duc b bc dist dc0 h hc) <= _)%nat) end.
       match type of HI with (?C <= _)%nat =>
         let c := fresh "recursive_cost" in set (c := C) in *; clearbody c end.
-      repeat (rewrite cost_if;
-        lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl);
+      set (wv := array_element visC b') in *.
+      set (v := vis.[b']) in *.
+      clearbody v wv. destruct wv; cost_simpl;
+      repeat (
+        lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl);
         gen_setmin; lia.
     - lia. }
   exact (HG _ _ _ _ _ _ _ (le_n _)).
@@ -2118,15 +2117,20 @@ Proof.
       cost (G n nC M MC tgt tgtC V VC T TC d dC r rc vis vc dist dc H hc)
       <= 500*(zn M+1)*N+100) end.
   { induction N as [|N IH]; intros r' rc vis' vc dist' dc [g] hc HN;
-      match goal with |- (_ <= ?rhs)%nat => remember rhs as budget eqn:Hbudget end;
-      cost_simpl; bound_bdec; cost_destruct (bdec (0 <? r')%uint63); cost_simpl; set_simpl.
+      match goal with |- (?lhs <= ?rhs)%nat =>
+        pose (budget := rhs);
+        assert (Hbudget : budget = rhs) by reflexivity;
+        change (lhs <= budget)%nat end.
+    all: cost_simpl.
+    all: bound_bdec.
+    all: cost_destruct_witness (bdec (0 <? r')%uint63) as [e ew | e ew]; cost_peel; simplify_array_set_costs.
     - exfalso. pose proof (proj1 (ltb_spec _ _) e). unfold zn in HN. change (φ 0) with 0%Z in H0. lia.
     - lia.
     - bound_named sel_loop_cost sel_loop_time.
-      repeat (rewrite cost_if;
-        lazymatch goal with |- context [if ?b then _ else _] => destruct b end; cost_simpl);
+      repeat (
+        lazymatch goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl);
         try (repeat match goal with H : context [Z.to_nat (gap ?x 0)] |- _ => rewrite (gap0 x) in H end; nia).
-      bound_named rel_loop_cost rel_loop_time. set_simpl.
+      bound_named rel_loop_cost rel_loop_time. simplify_array_set_costs.
       pose proof (dec_down _ e) as [D E].
       match goal with |- context [@cost ?A (?G ?n ?nc ?m ?mc ?tg ?tgc ?v ?vc ?t ?tc ?d ?dc ?r ?rc ?vis ?visc ?dist ?distc ?h ?hc)] =>
         have HI := (IH r rc vis visc dist distc h hc ltac:(unfold zn in *; lia)
@@ -2137,20 +2141,31 @@ Proof.
   exact (HG _ _ _ _ _ _ _ _ _ (le_n _)).
 Qed.
 
+Local Opaque diag_loop edge_loop fw_k vx_loop dij_loop
+  diag_loop_cost edge_loop_cost fw_k_cost vx_loop_cost dij_loop_cost.
+
 Lemma slowleak_time_raw x y xs xr :
   cost4 slowleak_cost x y xs xr <=
     3000 * (Cost.size x * Cost.size x * Cost.size x + Cost.size xr
       + Cost.size xs * Cost.size xs + 1) + 5000.
 Proof.
+  match goal with |- (?lhs <= ?rhs)%nat =>
+    pose (budget := rhs);
+    assert (Hbudget : budget = rhs) by reflexivity;
+    change (lhs <= budget)%nat; clearbody budget end.
   unfold cost4, slowleak_cost, slowleak_impl_cost. cost_simpl.
   bound_named diag_loop_cost diag_loop_time.
   bound_named edge_loop_cost edge_loop_time.
   bound_named fw_k_cost fw_k_time.
   bound_named vx_loop_cost vx_loop_time.
   bound_named dij_loop_cost dij_loop_time.
-  make_simpl. set_simpl.
+  make_simpl. simplify_array_set_costs.
   repeat match goal with H : context [Z.to_nat (gap ?x 0)] |- _ => rewrite (gap0 x) in H end.
   pose proof (add_two_bound (PArray.length@{Set} xs)) as HM.
+  pose proof (uint_mul_size_le x x) as Hmul.
+  change (zn (x*x)%uint63 <= zn x * zn x)%nat in Hmul.
+  assert (Hmatrix : charge <= 1 + zn x * zn x) by lia.
+  rewrite Hbudget.
   cbv delta [uint] in *.
   change (Cost.size x) with (zn x).
   change (Cost.size xr) with (zn (PArray.length@{Set} xr)).
@@ -2161,17 +2176,23 @@ Proof.
   set (M := zn (PArray.length@{Set} xs + 2)%uint63) in *; clearbody M.
   match goal with |- (?lhs <= _)%nat =>
     change (lhs <= 3000*(N*N*N+R+S*S+1)+5000)%nat end.
-  clear x y xs xr.
   assert (HN : N <= N*N*N) by (destruct N; nia).
   assert (HN2 : N*N <= N*N*N) by (destruct N; nia).
   assert (HS : S <= S*S+1) by nia.
-  clear - Hloop Hloop0 Hloop1 Hloop2 Hloop3 HM HN HN2 HS.
+  clear - Hloop Hloop0 Hloop1 Hloop2 Hloop3 HM HN HN2 HS
+    Hmatrix Hmake0 Hmake1 Hmake2.
   assert (HD : 500*(M+1)*M <= 500*(S+3)*(S+2)) by nia.
   assert (HD' : loop_cost3 <= 500*(S+3)*(S+2)+100) by lia.
-  clear Hloop3 HD HM M.
+  assert (Halloc : charge0 + charge1 + charge2 <= 3*(S+3)) by lia.
+  clear Hloop3 HD HM Hmake0 Hmake1 Hmake2 M.
   assert (HF : loop_cost1 <= 1200*(N*N*N)+50) by nia.
-  clear Hloop1 HN2.
-  nia.
+  assert (HSsquare : S <= S*S) by (destruct S; nia).
+  assert (HDpoly : 500*(S+3)*(S+2) <= 2800*S*S+3200).
+  { clear - S. destruct S as [|[|S]]; nia. }
+  assert (HDfinal : loop_cost3 <= 2800*S*S+3300) by lia.
+  assert (Hmatrix' : charge <= 1+N*N*N) by lia.
+  clear Hloop1 HN2 Hmatrix HD' HDpoly.
+  lia.
 Qed.
 
 Theorem slowleak_time : exists c1 c2 : nat,

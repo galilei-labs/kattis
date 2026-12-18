@@ -709,6 +709,7 @@ Lemma init_loop_eq : forall n1 k keys T H,
 Proof. intros. destruct H. reflexivity. Qed.
 
 Definition event_array := array (uint * uint).
+Elpi complexity event_array.
 
 Elpi complexity fst.
 Elpi complexity snd.
@@ -1525,7 +1526,7 @@ Ltac bal_bounds :=
       lazymatch m with
       | extract (extract (bal_cost _ ?l ?lC) ?k ?kC) ?r ?rC =>
           let c := fresh "c" in let Hc := fresh "Hc" in
-          pose proof (bal_time l lC k kC r rC) as Hc; unfold call_cost3, call_cost2 in Hc;
+          pose proof (bal_time l lC k kC r rC) as Hc; unfold call_cost3 in Hc; rewrite call_cost2_eq in Hc;
           change (cost (bal_cost stepsCM l lC)) with 0%nat in Hc;
           change (cost (extract (bal_cost stepsCM l lC) k kC)) with 0%nat in Hc;
           cost_align Hc;
@@ -1546,7 +1547,7 @@ Fixpoint depth (t : tree) : nat :=
 
 Lemma insert_time x xC t tC : (call_cost2 (insert_cost stepsCM) x xC t tC <= depth t * 250 + 50)%nat.
 Proof.
-  unfold call_cost2. change (cost (insert_cost stepsCM x xC)) with 0%nat.
+  rewrite call_cost2_eq. change (cost (insert_cost stepsCM x xC)) with 0%nat.
   induction tC as [| l lC IHl k kC r rC IHr s sC h hC].
   - unfold insert_cost. cost_simpl. tbounds. lia.
   - unfold insert_cost in *. cost_simpl. cbn in IHl, IHr. cost_align IHl. cost_align IHr. name_costs IHl. name_costs IHr. tbounds.
@@ -1560,7 +1561,9 @@ Proof.
   revert k kC r rC.
   induction lC as [| ll llC IHl lk lkC lr lrC IHr s sC h hC]; intros k kC r rC.
   - unfold remove_min_cost. cost_simpl. tbounds. lia.
-  - specialize (IHl lk lkC lr lrC). unfold call_cost3, call_cost2, remove_min_cost in *.
+  - specialize (IHl lk lkC lr lrC). unfold call_cost3 in *.
+    rewrite ?call_cost2_eq in *.
+    unfold remove_min_cost in *.
     cost_simpl. cbn in IHl. cost_align IHl. name_costs IHl. tbounds. clear IHr.
     cost_destruct_witness (remove_min ll lk lr) as [m mC l' l'C] eqn:E. cost_simpl. tbounds. cbn [depth]. lia.
 Qed.
@@ -1571,7 +1574,7 @@ Ltac rm_bounds :=
       lazymatch m with
       | extract (extract (remove_min_cost _ ?l ?lC) ?k ?kC) ?r ?rC =>
           let Hc := fresh "Hc" in
-          pose proof (remove_min_time l lC k kC r rC) as Hc; unfold call_cost3, call_cost2 in Hc;
+          pose proof (remove_min_time l lC k kC r rC) as Hc; unfold call_cost3 in Hc; rewrite call_cost2_eq in Hc;
           cost_align Hc; name_costs Hc
       end
   end.
@@ -1579,7 +1582,7 @@ Ltac rm_bounds :=
 Lemma merge_time l lC r rC :
   (call_cost2 (merge_cost stepsCM) l lC r rC <= depth r * 250 + 400)%nat.
 Proof.
-  unfold call_cost2, merge_cost.
+  rewrite call_cost2_eq. unfold merge_cost.
   destruct lC as [| ll llC lk lkC lr lrC ls lsC lh lhC];
   destruct rC as [| rl rlC rk rkC rr rrC rs rsC rh rhC];
   cost_simpl; tbounds; rm_bounds; try lia.
@@ -1588,18 +1591,18 @@ Qed.
 
 Lemma delete_time x xC t tC : (call_cost2 (delete_cost stepsCM) x xC t tC <= depth t * 260 + 500)%nat.
 Proof.
-  unfold call_cost2. change (cost (delete_cost stepsCM x xC)) with 0%nat.
+  rewrite call_cost2_eq. change (cost (delete_cost stepsCM x xC)) with 0%nat.
   induction tC as [| l lC IHl k kC r rC IHr s sC h hC].
   - unfold delete_cost. cost_simpl. tbounds. lia.
   - unfold delete_cost in *. cost_simpl. cbn in IHl, IHr. cost_align IHl. cost_align IHr. name_costs IHl. name_costs IHr. tbounds.
     repeat (match goal with |- context [if ?b then _ else _] => cost_destruct b end; cost_simpl; tbounds).
     all: cbn [depth]; try lia.
-    pose proof (merge_time l lC r rC) as Hm. unfold call_cost2 in Hm. cost_align Hm. name_costs Hm. lia.
+    pose proof (merge_time l lC r rC) as Hm. rewrite call_cost2_eq in Hm. cost_align Hm. name_costs Hm. lia.
 Qed.
 
 Lemma count_lt_time q qC t tC : (call_cost2 (count_lt_cost stepsCM) q qC t tC <= depth t * 50 + 50)%nat.
 Proof.
-  unfold call_cost2. change (cost (count_lt_cost stepsCM q qC)) with 0%nat.
+  rewrite call_cost2_eq. change (cost (count_lt_cost stepsCM q qC)) with 0%nat.
   induction tC as [| l lC IHl k kC r rC IHr s sC h hC].
   - unfold count_lt_cost. cost_simpl. lia.
   - unfold count_lt_cost in *. cost_simpl. cbn in IHl, IHr.
@@ -1830,17 +1833,17 @@ Ltac op_bounds :=
       | count_lt_cost _ _ _ => change (@cost T m) with 0%nat
       | extract (insert_cost _ ?x ?xC) ?t ?tC =>
           let Hc := fresh "Hc" in
-          pose proof (insert_time x xC t tC) as Hc; unfold call_cost2 in Hc;
+          pose proof (insert_time x xC t tC) as Hc; rewrite call_cost2_eq in Hc;
           change (cost (insert_cost stepsCM x xC)) with 0%nat in Hc;
           cost_align Hc; name_costs Hc
       | extract (delete_cost _ ?x ?xC) ?t ?tC =>
           let Hc := fresh "Hc" in
-          pose proof (delete_time x xC t tC) as Hc; unfold call_cost2 in Hc;
+          pose proof (delete_time x xC t tC) as Hc; rewrite call_cost2_eq in Hc;
           change (cost (delete_cost stepsCM x xC)) with 0%nat in Hc;
           cost_align Hc; name_costs Hc
       | extract (count_lt_cost _ ?x ?xC) ?t ?tC =>
           let Hc := fresh "Hc" in
-          pose proof (count_lt_time x xC t tC) as Hc; unfold call_cost2 in Hc;
+          pose proof (count_lt_time x xC t tC) as Hc; rewrite call_cost2_eq in Hc;
           change (cost (count_lt_cost stepsCM x xC)) with 0%nat in Hc;
           cost_align Hc; name_costs Hc
       end
@@ -1863,7 +1866,8 @@ Proof.
   induction m as [|m IH]; intros k kC keys keysC T TC [g] HC Hm Hk1 HA HO HS HC1;
     cost_simpl;
     pose proof (bdec_time (k <? n1) (bool_w (k <? n1))) as HB;
-    cost_destruct (bdec (k <? n1)); cost_simpl.
+    unfold bool_w in HB;
+    cost_destruct_witness (bdec (k <? n1)) as [e ew | e ew]; cost_peel.
   - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hm. lia.
   - lia.
   - op_bounds.
@@ -1879,6 +1883,7 @@ Proof.
     match goal with |- context [@cost ?Ty (?G' n1 n1C ?k' ?w1 ?ks ?w2 ?T' ?w3 ?h ?e)] =>
       pose proof (IH k' w1 ks w2 T' w3 h e : _ -> _ -> _ -> _ -> _ -> _ -> (@cost Ty (G' n1 n1C k' w1 ks w2 T' w3 h e) <= _)%nat) as HI end.
     specialize (HI ltac:(unfold gap in *; lia) ltac:(lia) HA' HO' ltac:(rewrite HE'; apply ins_sorted; exact HS) ltac:(lia)).
+    cost_align HI. name_costs HI.
     lia.
   - lia.
 Qed.
@@ -1917,7 +1922,9 @@ Proof.
       by (intros; apply HG; auto) end.
   induction z as [|z IH]; intros j jC keys keysC T TC out outC [g] HC Hz Hjm HI HA;
     cost_simpl;
-    match goal with |- context [bdec ?b] => pose proof (bdec_time b (bool_w b)) as HB; cost_destruct (bdec b) end; cost_simpl.
+    match goal with |- context [bdec ?b] =>
+      pose proof (bdec_time b (bool_w b)) as HB; unfold bool_w in HB;
+      cost_destruct_witness (bdec b) as [e ew | e ew] end; cost_peel.
   - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hz. lia.
   - lia.
   - op_bounds.
@@ -1934,14 +1941,16 @@ Proof.
     match goal with |- context [@cost ?Ty (?G' xt xtC ?m' mC ?k' ?w1 ?ks ?w2 ?T' ?w3 ?o ?w4 ?h ?e)] =>
       pose proof (IH k' w1 ks w2 T' w3 o w4 h e : _ -> _ -> _ -> _ -> (@cost Ty (G' xt xtC m' mC k' w1 ks w2 T' w3 o w4 h e) <= _)%nat) as HIH end.
     specialize (HIH ltac:(unfold gap in *; lia) ltac:(lia) HI' HA2).
+    cost_align HIH. name_costs HIH.
     match type of Hc0 with context [depth ?X] => assert (E0 : (depth X <= D)%nat) by (eapply Nat.le_trans; [exact HD1 | exact HdT]) end.
     match type of Hc1 with context [depth ?X] => assert (E1 : (depth X <= D)%nat) by exact HdT' end.
     clear -HIH E0 E1 Hc Hc0 Hc1 HB HdT.
-    set (eventC := array_elems xtC j) in *. clearbody eventC.
+    set (eventC := array_element xtC j) in *. clearbody eventC.
     set (event := @PArray.get (uint * uint) xt j) in *.
     change (prod_cost stepsCM uint (int_cost stepsCM) uint (int_cost stepsCM) event) in eventC.
     clearbody event. destruct eventC.
     cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+    unfold fst_cost, snd_cost; cbn [extract pure step bind m_case]; cost_simpl.
     lia.
   - lia.
 Qed.
@@ -2035,7 +2044,6 @@ Ltac layer_zero :=
       lazymatch m with
       | make_cost _ _ _ => change (@cost T m) with 0%nat
       | extract (make_cost _ _ _) _ _ => change (@cost T m) with 0%nat
-      | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost T m) with 1%nat
       | init_loop_cost _ _ _ => change (@cost T m) with 0%nat
       | extract (init_loop_cost _ _ _) _ _ => change (@cost T m) with 0%nat
       | extract (extract (init_loop_cost _ _ _) _ _) _ _ => change (@cost T m) with 0%nat
@@ -2101,6 +2109,12 @@ Proof.
                   ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded (PArray.length xt)); lia) IF1 IF2) as HE0
   end.
   cost_align HE0. name_costs HE0.
+  repeat match goal with
+  | |- context [@cost ?Ty (extract (extract (make_cost ?A ?AC ?sz) ?len ?lenC) ?v ?vC)] =>
+      let X := constr:(extract (extract (make_cost A AC sz) len lenC) v vC) in
+      let Hmake := fresh "Hmake" in
+      cost_bound X using cost_array_make_saturated_le as Hmake
+  end.
   assert (G1 : Z.to_nat (gap (xn + 1) 1) = N0) by (unfold gap; rewrite Hn1; change (φ 1) with 1%Z; lia).
   assert (S1 : Cost.size xn = N0) by (unfold Cost.size, size_uint; rewrite Hxn; lia).
   set (M := Cost.size xt) in *.
@@ -2110,11 +2124,14 @@ Proof.
   pose proof (Nat.log2_succ_le N0) as HLs.
   set (L := Nat.log2 N0) in *.
   assert (HDL : (D <= 3 * L + 5)%nat) by (unfold D; rewrite Nat.add_1_r; lia).
+  change (charge <= 1 + Z.to_nat (φ (xn + 1)))%nat in Hmake.
+  rewrite Hn1, Nat2Z.id in Hmake.
+  change (charge0 <= 1 + M)%nat in Hmake0.
   clearbody D. subst RHS.
   assert (A1 : (N0 * (D * 260 + 400) <= N0 * (L * 1800 + 3700))%nat) by (apply Nat.mul_le_mono_l; lia).
   assert (A2 : (M * (D * 600 + 700) <= M * (L * 1800 + 3700))%nat) by (apply Nat.mul_le_mono_l; lia).
-  assert (A3 : (N0 * (L * 1800 + 3700) + M * (L * 1800 + 3700) <= 4000 * ((N0 + M + 1) * (L + 1)))%nat) by nia.
-  clear -HI0 HE0 A1 A2 A3. lia.
+  assert (A3 : (N0 * (L * 1800 + 3700) + M * (L * 1800 + 3700) + N0 + M <= 4000 * ((N0 + M + 1) * (L + 1)))%nat) by nia.
+  clear -HI0 HE0 A1 A2 A3 Hmake Hmake0. lia.
 Qed.
 
 Print Assumptions gcpc_time.

@@ -447,7 +447,8 @@ Proof.
   { clear H HC. induction j as [|j IH]; intros r0' r0C' r1' r1C' s0' s0C' s1' s1C' [g] HC' Hle Hlt;
       cost_simpl;
       pose proof (bdec_time (r1' =? 0)%uint63 (bool_w (r1' =? 0)%uint63)) as HB;
-      cost_destruct (bdec (r1' =? 0)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (r1' =? 0)%uint63) as [e ew | e ew]; cost_simpl.
     - lia.
     - exfalso. pose proof (to_Z_bounded r1'). pose proof (to_Z_bounded r0').
       pose proof (eqb0_false r1' e).
@@ -482,7 +483,8 @@ Proof.
   destruct H as [g].
   unfold egcd_loop_cost. cost_simpl.
   pose proof (bdec_time (r1 =? 0)%uint63 (bool_w (r1 =? 0)%uint63)) as HB.
-  cost_destruct (bdec (r1 =? 0)%uint63); cost_simpl.
+  unfold bool_w in HB.
+  cost_destruct_witness (bdec (r1 =? 0)%uint63) as [e ew | e ew]; cost_simpl.
   - lia.
   - assert (Hle' : φ (r0 mod r1) <= φ r1) by lia.
     assert (Hlt' : φ r1 * φ (r0 mod r1) < 2 ^ Z.of_nat k) by (rewrite Hm; lia).

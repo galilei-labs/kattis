@@ -958,7 +958,7 @@ Qed.
    pass1 from x costs at most 200 (Xm - x) + 10 (pass1_time), pass2 from
    x at most 200 x + 10 (pass2_time), pass2r at most 200 Xm + 50
    (pass2r_time), rows from k at most k (500 Xm + 500) + 10 (rows_time),
-   helpfulcurrents_impl at most Y (500 X + 500) + 100 (impl_time).  No
+   helpfulcurrents_impl at most Y (500 X + 500) + 2 X + 100 (impl_time). No
    amortisation is needed: each iteration does a constant amount of work.
    helpfulcurrents_time: c1 = 500, c2 = 200.  The proofs keep the callees'
    twins folded (simpl never), bound each remaining cost subterm by a
@@ -1009,13 +1009,26 @@ Ltac bound_piece :=
     | ?F ?w => lazymatch type of w with bool_cost _ ?b =>
         assert (B : (@cost T X <= 4)%nat) by (generalize w; destruct b; intros; cbn; lia) end
     end;
-    try (revert B; generalize (@cost T X); intros ? B)
+    try (let C := fresh "charge" in set (C := @cost T X) in *; clearbody C)
   end.
 Ltac bound_ifs :=
   repeat match goal with |- context [if ?b then ?x else ?y] =>
     lazymatch type of x with nat =>
       let B := fresh "B" in pose proof (if_t b x y) as B;
-      revert B; generalize (if b then x else y); intros ? B end end.
+      let C := fresh "branch_charge" in
+      set (C := if b then x else y) in *; clearbody C end end.
+
+(* Keep the decision's charge and witness together while exposing the guard.
+   The recursive continuation then needs normalization in just one branch. *)
+Local Tactic Notation "split_decision" constr(b) "as" simple_intropattern(p) :=
+  let H := fresh "Hdecision" in pose proof (bdec_time b (bool_w b)) as H;
+  unfold bool_w in H;
+  match goal with |- context [bdec_cost stepsCM b ?bw] =>
+    let m := fresh "decision" in set (m := bdec_cost stepsCM b bw) in *; clearbody m;
+    let w := fresh "decision_witness" in let c := fresh "decision_charge" in
+    destruct m as [c w]; cbn [cost] in H;
+    generalize dependent w; generalize (bdec b); intros ? w; destruct w as p
+  end.
 
 Lemma pass1_time s sC sb sbC Ym YmC Xm XmC xim ximC y yC x xC wv wvC wf wfC cv cvC cf cfC H HC :
   (cost (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (extract (pass1_cost stepsCM s sC) sb sbC) Ym YmC) Xm XmC) xim ximC) y yC) x xC) wv wvC) wf wfC) cv cvC) cf cfC) H HC) <= Z.to_nat (gap Xm x) * 200 + 10)%nat.
@@ -1026,20 +1039,20 @@ Proof.
        (cost (G s sC sb sbC Ym YmC Xm XmC xim ximC y yC x xC wv wvC wf wfC cv cvC cf cfC H HC) <= k * 200 + 10)%nat) end.
   { intros k. induction k as [k IH] using lt_wf_ind.
     intros x' xC' wv' wvC' wf' wfC' cv' cvC' cf' cfC' [g] HC' Hk.
-    cost_simpl.
-    pose proof (bdec_time (x' <? Xm) (bool_w (x' <? Xm))) as HB.
-    cost_destruct (bdec (x' <? Xm)).
+    cbn. PhasedNormalization.reduce_goal.
+    split_decision (x' <? Xm) as [e | e].
     2: { cost_simpl. lia. }
-    cost_simpl.
+    PhasedNormalization.fold_cost. cost_peel.
     pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
     assert (Hk' : (Z.to_nat (gap Xm (x' + 1)) <= k - 1)%nat).
     { unfold gap in *. assert (φ (x' + 1) = φ x' + 1)%Z by (zify; Z.to_euclidean_division_equations; lia). lia. }
     assert (Hkk : (k - 1 < k)%nat) by (unfold gap in *; lia).
     match goal with |- context [@cost ?T (?G' s sC sb sbC Ym YmC Xm XmC xim ximC y yC (x' + 1)%uint63 ?w ?a ?aw ?b ?bw ?c ?cw ?d ?dw ?h ?ee)] =>
       pose proof (IH (k - 1)%nat Hkk (x' + 1)%uint63 w a aw b bw c cw d dw h ee Hk' : (@cost T (G' s sC sb sbC Ym YmC Xm XmC xim ximC y yC (x' + 1)%uint63 w a aw b bw c cw d dw h ee) <= _)%nat) as HI;
-      revert HI; generalize (@cost T (G' s sC sb sbC Ym YmC Xm XmC xim ximC y yC (x' + 1)%uint63 w a aw b bw c cw d dw h ee)); intros ? HI end.
+      let C := fresh "recursive_charge" in
+      set (C := @cost T (G' s sC sb sbC Ym YmC Xm XmC xim ximC y yC (x' + 1)%uint63 w a aw b bw c cw d dw h ee)) in *; clearbody C end.
     clear IH.
-    (repeat rewrite cost_if).
+    cost_simpl.
     (repeat bound_piece).
     bound_ifs.
     lia. }
@@ -1059,7 +1072,8 @@ Proof.
     intros x' xC' ev' evC' ef' efC' cv' cvC' cf' cfC' av' avC' af' afC' [g] HC' Hk.
     cost_simpl.
     pose proof (bdec_time (0 <? x') (bool_w (0 <? x'))) as HB.
-    cost_destruct (bdec (0 <? x')).
+    unfold bool_w in HB.
+    cost_destruct_witness (bdec (0 <? x')) as [e | e].
     2: { cost_simpl. lia. }
     cost_simpl.
     pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt. change (φ 0) with 0%Z in Hlt.
@@ -1068,7 +1082,8 @@ Proof.
     assert (Hkk : (k - 1 < k)%nat) by lia.
     match goal with |- context [@cost ?T (?G' s sC (x' - 1)%uint63 ?w ?a ?aw ?b ?bw ?c ?cw ?d ?dw ?a2 ?a2w ?b2 ?b2w ?h ?ee)] =>
       pose proof (IH (k - 1)%nat Hkk (x' - 1)%uint63 w a aw b bw c cw d dw a2 a2w b2 b2w h ee Hk' : (@cost T (G' s sC (x' - 1)%uint63 w a aw b bw c cw d dw a2 a2w b2 b2w h ee) <= _)%nat) as HI;
-      revert HI; generalize (@cost T (G' s sC (x' - 1)%uint63 w a aw b bw c cw d dw a2 a2w b2 b2w h ee)); intros ? HI end.
+      let C := fresh "recursive_charge" in
+      set (C := @cost T (G' s sC (x' - 1)%uint63 w a aw b bw c cw d dw a2 a2w b2 b2w h ee)) in *; clearbody C end.
     clear IH.
     (repeat bound_piece).
     bound_ifs.
@@ -1090,15 +1105,15 @@ Ltac bound_piece2 :=
         assert (B : (@cost T X <= 3)%nat) by (generalize w; generalize p; intros p' w'; destruct w'; cbn; lia) end
     | _ => change (@cost T X) with 0%nat
     end;
-    try (revert B; generalize (@cost T X); intros ? B)
+    try (let C := fresh "charge" in set (C := @cost T X) in *; clearbody C)
   end.
 
 Lemma pass2r_time s sC Xm XmC r1 r1C av avC af afC :
   (cost (extract (extract (extract (extract (pass2r_cost stepsCM s sC) Xm XmC) r1 r1C) av avC) af afC) <= Z.to_nat (φ Xm) * 200 + 50)%nat.
 Proof.
-  unfold pass2r_cost. cost_simpl.
+  destruct r1C.
+  unfold pass2r_cost, fst_cost, snd_cost. cost_simpl.
   (repeat (bound_piece || bound_piece2)).
-
   lia.
 Qed.
 
@@ -1124,7 +1139,7 @@ Ltac bound_row :=
     | extract (extract (fst_cost stepsCM ?A ?AC) ?B' ?BC) ?p ?pC => pose proof (fst_t0 A AC B' BC p pC : (@cost T X <= _)%nat) as B
     | extract (extract (snd_cost stepsCM ?A ?AC) ?B' ?BC) ?p ?pC => pose proof (snd_t0 A AC B' BC p pC : (@cost T X <= _)%nat) as B
     end;
-    revert B; generalize (@cost T X); intros ? B
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C
   end.
 
 Lemma rows_time m mC Ym YmC Xm XmC xim ximC k kC cv cvC cf cfC av avC af afC H HC :
@@ -1137,11 +1152,10 @@ Proof.
        (cost (G m mC Ym YmC Xm XmC xim ximC k kC cv cvC cf cfC av avC af afC H HC) <= n * CX + 10)%nat) end.
   { intros n. induction n as [n IH] using lt_wf_ind.
     intros k' kC' cv' cvC' cf' cfC' av' avC' af' afC' [g] HC' Hk.
-    cost_simpl.
-    pose proof (bdec_time (0 <? k') (bool_w (0 <? k'))) as HB.
-    cost_destruct (bdec (0 <? k')).
+    cbn. PhasedNormalization.reduce_goal. PhasedNormalization.fold_cost. cost_peel.
+    split_decision (0 <? k') as [e | e].
     2: { cost_simpl. lia. }
-    cost_simpl.
+    PhasedNormalization.fold_cost. cost_peel.
     pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt. change (φ 0) with 0%Z in Hlt.
     assert (Hk' : (Z.to_nat (φ (k' - 1)) <= n - 1)%nat).
     { assert (φ (k' - 1) = φ k' - 1)%Z by (zify; Z.to_euclidean_division_equations; lia). lia. }
@@ -1149,9 +1163,10 @@ Proof.
     assert (Hn1 : (1 <= n)%nat) by lia.
     match goal with |- context [@cost ?T (?G' m mC Ym YmC Xm XmC xim ximC (k' - 1)%uint63 ?w ?a ?aw ?b ?bw ?c ?cw ?d ?dw ?h ?ee)] =>
       pose proof (IH (n - 1)%nat Hkk (k' - 1)%uint63 w a aw b bw c cw d dw h ee Hk' : (@cost T (G' m mC Ym YmC Xm XmC xim ximC (k' - 1)%uint63 w a aw b bw c cw d dw h ee) <= _)%nat) as HI;
-      revert HI; generalize (@cost T (G' m mC Ym YmC Xm XmC xim ximC (k' - 1)%uint63 w a aw b bw c cw d dw h ee)); intros ? HI end.
+      let C := fresh "recursive_charge" in
+      set (C := @cost T (G' m mC Ym YmC Xm XmC xim ximC (k' - 1)%uint63 w a aw b bw c cw d dw h ee)) in *; clearbody C end.
     clear IH.
-    (repeat rewrite ?cost_price, ?cost_step, ?extract_step).
+    cost_simpl.
     (repeat (bound_row || bound_piece || bound_piece2)).
     bound_ifs.
     assert (E : ((n - 1) * CX + CX = n * CX)%nat) by nia.
@@ -1170,13 +1185,14 @@ Ltac bound_rows :=
     lazymatch X with
     | extract (extract (extract (extract (extract (extract (extract (extract (extract (rows_cost stepsCM ?m ?mC) ?Ym ?YmC) ?Xm ?XmC) ?xim ?ximC) ?k ?kC) ?cv ?cvC) ?cf ?cfC) ?av ?avC) ?af ?afC) ?H ?HC =>
         pose proof (rows_time m mC Ym YmC Xm XmC xim ximC k kC cv cvC cf cfC av avC af afC H HC : (@cost T X <= _)%nat) as B
-    | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost T X) with 1%nat
+    | extract (extract (make_cost _ ?A ?W) ?n ?wn) ?d ?wd =>
+        pose proof (cost_array_make_saturated_le A W n wn d wd) as B
     end;
-    try (revert B; generalize (@cost T X); intros ? B)
+    try (let C := fresh "charge" in set (C := @cost T X) in *; clearbody C)
   end.
 
 Lemma impl_time Ym YmC Xm XmC xim ximC m mC :
-  (cost (extract (extract (extract (helpfulcurrents_impl_cost stepsCM Ym YmC) Xm XmC) xim ximC) m mC) <= Z.to_nat (φ Ym) * (Z.to_nat (φ Xm) * 500 + 500) + 100)%nat.
+  (cost (extract (extract (extract (helpfulcurrents_impl_cost stepsCM Ym YmC) Xm XmC) xim ximC) m mC) <= Z.to_nat (φ Ym) * (Z.to_nat (φ Xm) * 500 + 500) + 2 * Z.to_nat (φ Xm) + 100)%nat.
 Proof.
   unfold helpfulcurrents_impl_cost. cost_simpl.
   cost_destruct (snd (rows m Ym Xm xim Ym (PArray.make Xm 0) (PArray.make Xm 0) 0 0 (Zwf_well_founded 0 (φ Ym))) =? 0);
@@ -1206,9 +1222,8 @@ Proof.
     lazymatch X with
     | extract (extract (extract (helpfulcurrents_impl_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
         let B := fresh "B" in pose proof (impl_time a aC b bC c cC d dC : (@cost T X <= _)%nat) as B;
-        revert B; generalize (@cost T X); intros ? B
+         let C := fresh "charge" in set (C := @cost T X) in *; clearbody C
     end end || bound_piece2).
   change (size y) with (Z.to_nat (φ y)) in ER. change (size x) with (Z.to_nat (φ x)) in ER.
   subst RHS. nia.
 Qed.
-

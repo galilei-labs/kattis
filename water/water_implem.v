@@ -105,6 +105,7 @@ Elpi complexity add_pipe.
 Arguments add_pipe_cost : simpl never.
 
 Definition pipe_array := array (uint * uint * uint).
+Elpi complexity pipe_array.
 Elpi complexity fst.
 Elpi complexity snd.
 
@@ -1851,16 +1852,19 @@ Elpi cost_fix_def "augment_F" "augment_cost".
 Elpi cost_fix_def "imp_loop_F" "imp_loop_cost".
 
 Ltac head_of t := match t with ?f _ => head_of f | _ => t end.
+Ltac abstract_bound_charge H charge :=
+  cost_align H;
+  let C := fresh "n" in set (C := charge) in *; clearbody C.
 Ltac gen_bound T X L :=
   let Hc := fresh "Hc" in
   pose proof (L : (@cost T X <= _)%nat) as Hc;
-  revert Hc; generalize (@cost T X); intros ? Hc.
+  abstract_bound_charge Hc (@cost T X).
 Ltac gen_call F B tac :=
   match goal with |- context [@cost ?T ?X] =>
     let h := head_of X in constr_eq h F;
     let Hc := fresh "Hc" in
     assert (Hc : (@cost T X <= B)%nat) by tac;
-    revert Hc; generalize (@cost T X); intros ? Hc end.
+    abstract_bound_charge Hc (@cost T X) end.
 Ltac zl := repeat match goal with |- context [@cost ?T ?X] =>
   change (@cost T X) with 0%nat end.
 Ltac prim_simpl :=
@@ -1872,7 +1876,12 @@ Ltac prim_simpl :=
     | extract (extract (extract (set_cost _ _ _) _ _) _ _) _ _ => change (@cost T X) with 1%nat
     | make_cost _ _ _ => change (@cost T X) with 0%nat
     | extract (make_cost _ _ _) _ _ => change (@cost T X) with 0%nat
-    | extract (extract (make_cost _ _ _) _ _) _ _ => change (@cost T X) with 1%nat
+    | extract (extract (make_cost _ _ _) ?d _) _ _ =>
+      let H := fresh "Hmake" in
+      cost_bound X using cost_array_make_saturated_le as H;
+      match type of H with (?c <= _)%nat =>
+        change (c <= 1 + Z.to_nat (φ d))%nat in H
+      end
     end end.
 
 Lemma bdec_time b (w : bool_cost stepsCM b) : (cost (bdec_cost stepsCM b w) <= 2)%nat.
@@ -1891,7 +1900,8 @@ Ltac gen_small :=
 Ltac bdestruct b :=
   let HB := fresh "HB" in
   pose proof (bdec_time b (bool_w b)) as HB;
-  cost_destruct (bdec b); cost_simpl.
+  unfold bool_w in HB;
+  cost_destruct_witness (bdec b) as [e ew | e ew]; cost_peel.
 
 Lemma gap_pos m lo : (lo <? m) = true -> (0 < Z.to_nat (gap m lo))%nat.
 Proof. intros H. rewrite ltb_spec in H. unfold gap. lia. Qed.
@@ -1947,6 +1957,17 @@ Proof.
   all: repeat match goal with w : prod_cost _ _ _ _ _ (_, _) |- _ => destruct w end.
   all: cost_simpl.
   all: zl.
+  all: match goal with
+    w : prod_cost _ _ _ _ _ (_, _, _, _) |- _ =>
+      let wa := fresh "wa" in let wb := fresh "wb" in
+      let wc := fresh "wc" in let wd := fresh "wd" in
+      let we := fresh "we" in let wf := fresh "wf" in
+      let E := fresh "Epair" in let E1 := fresh "Epair" in let E2 := fresh "Epair" in
+      destruct (pair_witness_components w) as [wa [wb E]]; rewrite E;
+      destruct (pair_witness_components wa) as [wc [wd E1]]; rewrite E1;
+      destruct (pair_witness_components wc) as [we [wf E2]]; rewrite E2
+    end.
+  all: cbn [extract pure step bind m_case]; cost_simpl; zl.
   all: gen_call bfs_loop_F (k * (Z.to_nat (gap m 1) * 100 + 100) + 10)%nat ltac:(apply IH; exact (gap_wf_le _ _ _ (dec_step m head e) Hk)).
   all: lia.
 Qed.
@@ -1978,7 +1999,10 @@ Proof.
   rewrite gap0 in Hc. pose proof (gap1 m).
   assert (zn m * (Z.to_nat (gap m 1) * 100 + 100) <= zn m * (zn m * 100 + 100))%nat
     by (apply Nat.mul_le_mono_l; lia).
-  lia.
+  unfold zn, gap in *.
+  change (φ 0) with 0%Z in *. change (φ 1) with 1%Z in *.
+  unfold fst_cost, snd_cost. cbn [extract pure step bind m_case].
+  cost_simpl. nia.
 Qed.
 
 Ltac gen_bfs := repeat match goal with |- context [@cost ?T ?X] =>
@@ -2023,7 +2047,7 @@ Ltac gen_add_pipe := repeat match goal with |- context [@cost ?T ?X] =>
 
 Ltac abstract_pipe a aC j :=
   let cell := fresh "cell" in let w := fresh "wc" in
-  set (w := array_elems aC j) in *;
+  set (w := array_element aC j) in *;
   set (cell := a.[j]) in *;
   lazymatch type of w with
   | ?P _ => clearbody w; change (P cell) in w
@@ -2031,7 +2055,9 @@ Ltac abstract_pipe a aC j :=
   clearbody cell;
   let ends := fresh "ends" in let endsC := fresh "endsC" in
   destruct w as [ends endsC ? ?]; destruct endsC;
-  cbn [fst_cost snd_cost extract projT1 projT2 fst snd cost] in *.
+  unfold fst_cost, snd_cost;
+  cbn [extract pure step bind m_case projT1 projT2 fst snd cost] in *;
+  cost_simpl.
 
 Lemma init_loop_F_time : forall k pa paC m mC p pC j jC r rC H HC,
   (Z.to_nat (gap p j) <= k)%nat ->
@@ -2136,6 +2162,10 @@ Proof.
   zl; prim_simpl; gen_small. gen_bfs.
   cost_destruct_prep (bfs r m).
   destruct (bfs r m) as [par bott] eqn:Eb. try rewrite Eb in Hres.
+  match goal with w : prod_cost _ _ _ _ _ (par, bott) |- _ =>
+    let wa := fresh "parC" in let wb := fresh "bottC" in let E := fresh "Epair" in
+    destruct (pair_witness_components w) as [wa [wb E]]; rewrite E
+  end.
   repeat match goal with w : prod_cost _ _ _ _ _ (_, _) |- _ => destruct w end.
   cost_simpl.
   cost_destruct_eqn (par.[2] =? 0) E2; cost_simpl; try rewrite E2 in Hres.
@@ -2154,7 +2184,7 @@ Proof.
         pose proof (IH a2 a4 a5 a6 a7 a8 a9 a10 a11 a12 r' val' Hk' HI2 ltac:(lia)
           ltac:(etransitivity; [apply (augment_pi k); exact Hk' | exact Hres])
           : (@cost T X + _ <= _)%nat) as Hc;
-        revert Hc; generalize (@cost T X); intros ? Hc
+        abstract_bound_charge Hc (@cost T X)
       end end.
     rewrite gap0 in Hc1.
     assert (Ez : zn (val + bott.[2]) = (zn val + zn bott.[2])%nat) by (unfold zn; lia).
@@ -2354,7 +2384,7 @@ Proof.
                       (fst (augment m B r v i H)) (snd (augment m B r v i H)) HIa
                       ltac:(change (φ 0) with 0%Z; pose proof (to_Z_bounded val); lia) (surjective_pairing _)
                   : (@cost T X + _ <= _)%nat) as Ha;
-      revert Ha; generalize (@cost T X); intros ca Ha
+      cost_align Ha; set (ca := @cost T X) in *; clearbody ca
     end end.
   match goal with |- context [augment ?a1 ?a2 ?a3 ?a4 ?a5 ?a6] =>
     pose proof (augment_spec n a1 Hm1 Hn1 _ Cok _ a3 a4 a5 a6 eq_refl HIa
@@ -2362,6 +2392,10 @@ Proof.
                   (fst (augment a1 a2 a3 a4 a5 a6)) (snd (augment a1 a2 a3 a4 a5 a6)) (surjective_pairing _)) as [HI2 _];
     cost_destruct_prep (augment a1 a2 a3 a4 a5 a6);
     destruct (augment a1 a2 a3 a4 a5 a6) as [r2 val2] eqn:Ea
+  end.
+  match goal with w : prod_cost _ _ _ _ _ (r2, val2) |- _ =>
+    let wa := fresh "rC" in let wb := fresh "valC" in let E := fresh "Epair" in
+    destruct (pair_witness_components w) as [wa [wb E]]; rewrite E
   end.
   repeat match goal with w : prod_cost _ _ _ _ _ (_, _) |- _ => destruct w end.
   cbn [fst snd] in *.
@@ -2373,7 +2407,7 @@ Proof.
     lazymatch X with imp_loop_F _ ?a2 _ ?a8 _ ?a10 ?a11 ?a12 ?a13 ?a14 ?a15 ?a16 ?a17 ?a18 ?a19 ?a20 =>
       pose proof (IH a2 a8 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 Hk' ltac:(lia) HI2
                   : (@cost T X + _ <= _)%nat) as Hr;
-      revert Hr; generalize (@cost T X); intros cr Hr
+      cost_align Hr; set (cr := @cost T X) in *; clearbody cr
     end end.
   assert (Eg : Z.to_nat (gap (length xia) t) = S (Z.to_nat (gap (length xia) (t + 1)))).
   { unfold gap. rewrite Ht1. lia. }
@@ -2395,7 +2429,8 @@ Lemma water_impl_time xnC paC iaC :
   (cost (extract (extract
      (water_impl_cost stepsCM xn xnC) xpa paC) xia iaC)
    <= AUG (xn + 1) * (CTn pa pc ia ic + 1) + zn (PArray.length xia) * (AUG (xn + 1) + 300)
-      + zn (PArray.length xpa) * 120 + 200)%nat.
+       + zn (PArray.length xpa) * 120 + 200
+       + zn (xn + 1) * zn (xn + 1) + zn (PArray.length xia) + 2)%nat.
 Proof.
   unfold water_impl_cost. cost_simpl.
   zl; prim_simpl; gen_small.
@@ -2414,7 +2449,7 @@ Proof.
                       (fst (augment m B r v i H)) (snd (augment m B r v i H)) HI0
                       ltac:(change (φ 0) with 0%Z; lia) (surjective_pairing _)
                   : (@cost T X + _ <= _)%nat) as Ha;
-      revert Ha; generalize (@cost T X); intros ca Ha
+      cost_align Ha; set (ca := @cost T X) in *; clearbody ca
     end end.
   match goal with |- context [augment ?a1 ?a2 ?a3 ?a4 ?a5 ?a6] =>
     pose proof (augment_spec n a1 Hm1 Hn1 _ Cok _ a3 a4 a5 a6 eq_refl HI0
@@ -2422,6 +2457,10 @@ Proof.
                   (fst (augment a1 a2 a3 a4 a5 a6)) (snd (augment a1 a2 a3 a4 a5 a6)) (surjective_pairing _)) as [HI1 _];
     cost_destruct_prep (augment a1 a2 a3 a4 a5 a6);
     destruct (augment a1 a2 a3 a4 a5 a6) as [r1 v0] eqn:Ea
+  end.
+  match goal with w : prod_cost _ _ _ _ _ (r1, v0) |- _ =>
+    let wa := fresh "rC" in let wb := fresh "valC" in let E := fresh "Epair" in
+    destruct (pair_witness_components w) as [wa [wb E]]; rewrite E
   end.
   cbn [fst snd] in *.
   cost_simpl.
@@ -2432,23 +2471,36 @@ Proof.
       pose proof (imp_loop_time iaC mC kC t tC r rC val valC out outC H HC
                     ltac:(change (φ 0) with 0%Z; apply to_Z_bounded) HI1
                   : (@cost T X + _ <= _)%nat) as Hi;
-      revert Hi; generalize (@cost T X); intros ci Hi
+      cost_align Hi; set (ci := @cost T X) in *; clearbody ci
     end end.
   rewrite gap0 in Hi.
   assert (E0 : zn 0 = 0%nat) by reflexivity. rewrite E0 in Ha.
-  clear - Ha Hi Hc. lia.
+  pose proof (uint_mul_size_le (xn + 1) (xn + 1)) as Hmatrix.
+  assert (Hadd : forall a b, (zn (a + b) <= zn a + zn b)%nat).
+  { intros a b. unfold zn. rewrite Uint63.add_spec.
+    pose proof (Z.mod_le (to_Z a + to_Z b) wB
+      ltac:(pose proof (to_Z_bounded a); pose proof (to_Z_bounded b); lia)
+      ltac:(rewrite wB_val; lia)) as H.
+    pose proof (to_Z_bounded a). pose proof (to_Z_bounded b).
+    rewrite <- (Z2Nat.inj_add (to_Z a) (to_Z b) ltac:(lia) ltac:(lia)).
+    apply Z2Nat.inj_le;
+      [apply Z.mod_pos_bound; rewrite wB_val; lia|lia|exact H]. }
+  pose proof (Hadd (length xia) 1) as Houtput.
+  change (zn 1) with 1%nat in Houtput.
+  clear - Ha Hi Hc Hmake Hmake0 Hmatrix Houtput.
+  unfold zn in *. cbv delta [sint uint] in *. lia.
 Qed.
 End Main2.
 
-Lemma final_arith N C k p n0 : (1 <= N)%nat ->
-  (n0 <= (N * (N * 100 + 100) + N * 100 + 300) * (C + 1) + k * ((N * (N * 100 + 100) + N * 100 + 300) + 300) + p * 120 + 200)%nat ->
+Lemma final_arith N C k p n0 : (2 <= N)%nat ->
+   (n0 <= (N * (N * 100 + 100) + N * 100 + 300) * (C + 1) + k * ((N * (N * 100 + 100) + N * 100 + 300) + 300) + p * 120 + 200 + N * N + k + 2)%nat ->
   (n0 <= 900 * (N * N * (C + k + 1) + p + 1) + 200)%nat.
 Proof.
   intros HN H.
   assert (HA : (N * (N * 100 + 100) + N * 100 + 300 <= N * N * 600)%nat) by nia.
   assert (H1 : ((N * (N * 100 + 100) + N * 100 + 300) * (C + 1) <= N * N * 600 * (C + 1))%nat)
     by (apply Nat.mul_le_mono_r; exact HA).
-  assert (H2 : (k * ((N * (N * 100 + 100) + N * 100 + 300) + 300) <= k * (N * N * 900))%nat)
+  assert (H2 : (k * ((N * (N * 100 + 100) + N * 100 + 300) + 300) <= k * (N * N * 800))%nat)
     by (apply Nat.mul_le_mono_l; nia).
   nia.
 Qed.
@@ -2481,5 +2533,8 @@ Proof.
   unfold AUG in Hc. rewrite EN, EC in Hc.
   change (zn (PArray.length xi)) with (size xi) in Hc.
   change (zn (PArray.length xp)) with (size xp) in Hc.
-  subst RHS. apply final_arith; [lia|]. lia.
+   assert (HNsize : (1 <= size xn)%nat).
+   { unfold size, size_uint. unfold repr, repr_uint in Rn.
+     pose proof (to_Z_bounded xn). lia. }
+   subst RHS. apply final_arith; [lia|]. lia.
 Qed.

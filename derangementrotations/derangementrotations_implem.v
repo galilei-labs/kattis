@@ -1159,7 +1159,8 @@ Proof.
   { clear H HC. induction j as [|j IH]; intros a' aC' b' bC' [g] HC' Hle Hlt;
       cost_simpl;
       pose proof (bdec_time (b' =? 0)%uint63 (bool_w (b' =? 0)%uint63)) as HB;
-      cost_destruct (bdec (b' =? 0)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (b' =? 0)%uint63) as [e0 ew | e0 ew]; cost_simpl.
     - lia.
     - exfalso. pose proof (to_Z_bounded b'). pose proof (to_Z_bounded a').
       pose proof (eqb0_false b' e0).
@@ -1192,7 +1193,8 @@ Proof.
   destruct H as [g].
   unfold gcd_loop_cost. cost_simpl.
   pose proof (bdec_time (b =? 0)%uint63 (bool_w (b =? 0)%uint63)) as HB.
-  cost_destruct (bdec (b =? 0)%uint63); cost_simpl.
+  unfold bool_w in HB.
+  cost_destruct_witness (bdec (b =? 0)%uint63) as [e ew | e ew]; cost_simpl.
   - lia.
   - assert (Hle' : (φ (a mod b) <= φ b)%Z) by lia.
     assert (Hlt' : (φ b * φ (a mod b) < 2 ^ Z.of_nat k)%Z) by (rewrite Hm; lia).
@@ -1236,7 +1238,8 @@ Proof.
   { clear H HC. induction j as [|j IH]; intros b' bC' e' eC' a' aC' [g] HC' Hlt;
       cost_simpl;
       pose proof (bdec_time (e' =? 0)%uint63 (bool_w (e' =? 0)%uint63)) as HB;
-      cost_destruct (bdec (e' =? 0)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (e' =? 0)%uint63) as [e0 ew | e0 ew]; cost_simpl.
     - lia.
     - exfalso. pose proof (to_Z_bounded e').
       pose proof (eqb0_false e' e0).
@@ -1277,7 +1280,11 @@ Proof.
   destruct (pow_layers p pC 2%uint63 (int_val stepsCM 2) g gC 1%uint63 (int_val stepsCM 1))
     as [L1 [L2 [L3 L4]]]. rewrite L1 L2 L3 L4.
   pose proof (pow_loop_time p pC 2%uint63 (int_val stepsCM 2) g gC 1%uint63 (int_val stepsCM 1)
-    (Zwf_well_founded 0 (φ g)) erased_I k Hlt). lia.
+    (Zwf_well_founded 0 (φ g)) erased_I k Hlt) as HP.
+  cost_align HP.
+  match type of HP with (?C <= _)%nat =>
+    set (c := C) in *; clearbody c end.
+  lia.
 Qed.
 
 Lemma pow2mod_layer p pC : cost (pow2mod_cost stepsCM p pC) = 0%nat.
@@ -1307,7 +1314,8 @@ Proof.
   { clear H HC. induction j as [|j IH]; intros d' dC' acc' accC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (d' <? m)%uint63 (bool_w (d' <? m)%uint63)) as HB;
-      cost_destruct (bdec (d' <? m)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (d' <? m)%uint63) as [e0 ew | e0 ew]; cost_simpl.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e0). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e0) as Hlt.
@@ -1353,7 +1361,10 @@ Proof.
   { rewrite sub_small; change (φ 1) with 1%Z; lia. }
   pose proof (sum_loop_time x (witness x) (x - 1)%uint63 (int_val stepsCM (x - 1)) y (witness y)
               1%uint63 (int_val stepsCM 1) 0%uint63 (int_val stepsCM 0)
-              (Zwf_well_founded 0 (gap (x - 1) 1)) erased_I K Hx Hm HK).
+              (Zwf_well_founded 0 (gap (x - 1) 1)) erased_I K Hx Hm HK) as Hloop.
+  cost_align Hloop.
+  match type of Hloop with (?charge <= _)%nat =>
+    set (Cloop := charge) in *; clearbody Cloop end.
   lia.
 Qed.
 
@@ -1386,4 +1397,3 @@ Proof.
   pose proof (final_arith (size x) (Nat.log2 (size x)) (Nat.log2 (size y)) _ HG).
   lia.
 Qed.
-

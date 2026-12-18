@@ -771,7 +771,8 @@ Proof.
   { induction k as [|k IH]; intros j' jC' h' hC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (j' <? len)%uint63 (bool_w (j' <? len)%uint63)) as HB;
-      cost_destruct (bdec (j' <? len)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (j' <? len)%uint63) as [e | e]; cost_bookkeeping.
     all: try lia.
     all: try (exfalso; pose proof (gap_succ len j' e); lia).
     pose proof (gap_succ len j' e) as Hg.
@@ -793,23 +794,11 @@ Ltac z3 f := repeat match goal with |- context [cost (extract (extract (extract 
 Ltac z4 f := repeat match goal with |- context [cost (extract (extract (extract (extract (f ?a ?b ?c) ?d ?e) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3)] =>
   change (cost (extract (extract (extract (extract (f a b c) d e) d1 e1) d2 e2) d3 e3)) with 0%nat end.
 
-Ltac set_simpl :=
-  repeat match goal with
-  | |- context [cost (extract (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g) ?h ?i)] =>
-      change (cost (extract (extract (extract (set_cost a b c) d e) f g) h i)) with 1%nat
-  | |- context [cost (extract (extract (set_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (set_cost a b c) d e) f g)) with 0%nat
-  | |- context [cost (extract (set_cost ?a ?b ?c) ?d ?e)] =>
-      change (cost (extract (set_cost a b c) d e)) with 0%nat
-  | |- context [cost (set_cost ?a ?b ?c)] =>
-      change (cost (set_cost a b c)) with 0%nat
-  end.
-
 Ltac gen_horner := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (extract (horner_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC) ?f ?fC =>
     let Hc := fresh "Hhorner" in
     have Hc := (horner_time a aC b bC c cC d dC e eC f fC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma eval_time y yC len lenC x xC d dC H HC :
   (cost (extract (extract (extract (extract (eval_loop_cost stepsCM y yC) len lenC) x xC) d dC) H HC)
@@ -823,13 +812,14 @@ Proof.
   { induction k as [|k IH]; intros x' xC' d' dC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (x' <? len)%uint63 (bool_w (x' <? len)%uint63)) as HB;
-      cost_destruct (bdec (x' <? len)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (x' <? len)%uint63) as [e | e]; cost_bookkeeping.
     all: try lia.
     all: try (exfalso; pose proof (gap_succ len x' e); lia).
     pose proof (gap_succ len x' e) as Hg.
     assert (Hk' : (Z.to_nat (gap len (x' + 1)) <= k)%nat) by lia.
     z0 horner_loop_cost; z1 horner_loop_cost; z2 horner_loop_cost; z3 horner_loop_cost; z4 horner_loop_cost.
-    gen_horner. rewrite <- EGL in Hhorner. set_simpl.
+    gen_horner. rewrite <- EGL in Hhorner. simplify_array_set_costs.
     match goal with |- context [@cost ?T (?G' y yC len lenC (x' + 1)%uint63 ?w1 ?dd ?w2 ?a ?e)] =>
       have HI := (IH (x' + 1)%uint63 w1 dd w2 a e Hk' : (@cost T (G' y yC len lenC (x' + 1)%uint63 w1 dd w2 a e) <= _)%nat) end.
     lia. }
@@ -852,12 +842,13 @@ Proof.
   { induction k as [|k IH]; intros i' iC' d' dC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (lo <? i')%uint63 (bool_w (lo <? i')%uint63)) as HB;
-      cost_destruct (bdec (lo <? i')%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (lo <? i')%uint63) as [e | e]; cost_bookkeeping.
     all: try lia.
     all: try (exfalso; pose proof (gap_down lo i' e); lia).
     pose proof (gap_down lo i' e) as Hg.
     assert (Hk' : (Z.to_nat (gap (i' - 1) lo) <= k)%nat) by lia.
-    set_simpl.
+    simplify_array_set_costs.
     match goal with |- context [@cost ?T (?G' lo loC (i' - 1)%uint63 ?w1 ?dd ?w2 ?a ?e)] =>
       have HI := (IH (i' - 1)%uint63 w1 dd w2 a e Hk' : (@cost T (G' lo loC (i' - 1)%uint63 w1 dd w2 a e) <= _)%nat) end.
     lia. }
@@ -869,7 +860,7 @@ Ltac gen_inner := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (diff_inner_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
     let Hc := fresh "Hinner" in
     have Hc := (diff_inner_time a aC b bC c cC d dC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 
 Lemma gap_inner len s : (s <? len)%uint63 = true ->
   (Z.to_nat (gap (len - 1) s) <= Z.to_nat (gap len 0))%nat.
@@ -890,7 +881,8 @@ Proof.
   { induction k as [|k IH]; intros s' sC' d' dC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (s' <? len)%uint63 (bool_w (s' <? len)%uint63)) as HB;
-      cost_destruct (bdec (s' <? len)%uint63); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (s' <? len)%uint63) as [e | e]; cost_bookkeeping.
     all: try lia.
     all: try (exfalso; pose proof (gap_succ len s' e); lia).
     pose proof (gap_succ len s' e) as Hg.
@@ -909,12 +901,12 @@ Ltac gen_eval := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (extract (eval_loop_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC) ?e ?eC =>
     let Hc := fresh "Heval" in
     have Hc := (eval_time a aC b bC c cC d dC e eC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 Ltac gen_outer := repeat match goal with |- context [@cost ?T ?X] =>
   lazymatch X with extract (extract (extract (diff_outer_cost stepsCM ?a ?aC) ?b ?bC) ?c ?cC) ?d ?dC =>
     let Hc := fresh "Houter" in
     have Hc := (diff_outer_time a aC b bC c cC d dC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
+    let C := fresh "charge" in set (C := @cost T X) in *; clearbody C end end.
 
 Theorem plot_time : exists c1 c2 : nat,
   forall (degree : N) (coefficients : list Z) (degree_int : uint)
@@ -934,7 +926,10 @@ Proof.
   z0 make_cost. z1 make_cost.
   repeat match goal with
   | |- context [cost (extract (extract (make_cost ?a ?b ?c) ?d ?e) ?f ?g)] =>
-      change (cost (extract (extract (make_cost a b c) d e) f g)) with 1%nat
+      let HM := fresh "Hmake" in
+      pose proof (cost_array_make_saturated_le b c d e f g) as HM;
+      let C := fresh "allocation_cost" in
+      set (C := cost (extract (extract (make_cost a b c) d e) f g)) in *; clearbody C
   end.
   assert (EG : Z.to_nat (gap (length y) 0) = (size x + 1)%nat).
   { pose proof Hv as [_ Hla _ _]. unfold len in Hla.
@@ -942,7 +937,15 @@ Proof.
     unfold gap, size, size_uint. change (φ 0) with 0%Z.
     unfold repr, repr_uint in Hx. rewrite Z.sub_0_r Ly.
     pose proof (to_Z_bounded x). lia. }
-  rewrite EG in Heval Houter. subst R. nia.
+  rewrite EG in Heval Houter.
+  assert (EL : Z.to_nat (φ (length y)) = (size x + 1)%nat).
+  { rewrite <- EG. unfold gap. change (φ 0) with 0%Z. rewrite Z.sub_0_r. reflexivity. }
+  match type of Hmake with (?C <= _)%nat =>
+    change (C <= 1 + Z.to_nat (φ (length y)))%nat in Hmake end.
+  rewrite EL in Hmake.
+  subst R.
+  clear -Heval Houter Hmake.
+  nia.
 Qed.
 
 Print Assumptions plot_correct.

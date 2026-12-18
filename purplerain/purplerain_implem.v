@@ -429,7 +429,9 @@ Ltac use_IH IH Hk' :=
     let HI := fresh "HI" in
     have HI := (IH k2 kC2 p2 pC2 mx2 mxC2 imx2 imxC2 mn2 mnC2 imn2 imnC2 h e Hk'
        : (@cost T (G' x1 xC1 n1 nC1 k2 kC2 p2 pC2 mx2 mxC2 imx2 imxC2 mn2 mnC2 imn2 imnC2 h e) <= _)%nat);
-    revert HI; generalize (@cost T (G' x1 xC1 n1 nC1 k2 kC2 p2 pC2 mx2 mxC2 imx2 imxC2 mn2 mnC2 imn2 imnC2 h e)); intros ? HI
+    cost_align HI;
+    let C := fresh "Crec" in
+    set (C := @cost T (G' x1 xC1 n1 nC1 k2 kC2 p2 pC2 mx2 mxC2 imx2 imxC2 mn2 mnC2 imn2 imnC2 h e)) in *; clearbody C
   end.
 
 Lemma scan_time x xC n nC k kC p pC mx mxC imx imxC mn mnC imn imnC H HC :
@@ -445,7 +447,8 @@ Proof.
   { induction m as [|m IH]; intros k' kC' p' pC' mx' mxC' imx' imxC' mn' mnC' imn' imnC' [g] HC' Hk;
       cost_simpl;
       pose proof (bdec_time (k' <? n) (bool_w (k' <? n))) as HB;
-      cost_destruct (bdec (k' <? n)); cost_simpl.
+      unfold bool_w in HB;
+      cost_destruct_witness (bdec (k' <? n)) as [e ew | e ew]; cost_peel.
     - exfalso. pose proof (proj1 (Uint63.ltb_spec _ _) e). unfold gap in Hk. lia.
     - lia.
     - pose proof (proj1 (Uint63.ltb_spec _ _) e) as Hlt.
@@ -464,38 +467,14 @@ Proof.
            : (@cost T (G x xC n nC k kC p pC mx mxC imx imxC mn mnC imn imnC H HC) <= _)%nat) end.
 Qed.
 
-Ltac zero_partial f :=
-  repeat match goal with
-  | |- context [cost (f ?a ?b ?c)] => change (cost (f a b c)) with 0%nat
-  | |- context [cost (extract (f ?a ?b ?c) ?d1 ?e1)] => change (cost (extract (f a b c) d1 e1)) with 0%nat
-  | |- context [cost (extract (extract (f ?a ?b ?c) ?d1 ?e1) ?d2 ?e2)] =>
-      change (cost (extract (extract (f a b c) d1 e1) d2 e2)) with 0%nat
-  | |- context [cost (extract (extract (extract (f ?a ?b ?c) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3)] =>
-      change (cost (extract (extract (extract (f a b c) d1 e1) d2 e2) d3 e3)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (f ?a ?b ?c) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3) ?d4 ?e4)] =>
-      change (cost (extract (extract (extract (extract (f a b c) d1 e1) d2 e2) d3 e3) d4 e4)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (f ?a ?b ?c) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3) ?d4 ?e4) ?d5 ?e5)] =>
-      change (cost (extract (extract (extract (extract (extract (f a b c) d1 e1) d2 e2) d3 e3) d4 e4) d5 e5)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (extract (f ?a ?b ?c) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3) ?d4 ?e4) ?d5 ?e5) ?d6 ?e6)] =>
-      change (cost (extract (extract (extract (extract (extract (extract (f a b c) d1 e1) d2 e2) d3 e3) d4 e4) d5 e5) d6 e6)) with 0%nat
-  | |- context [cost (extract (extract (extract (extract (extract (extract (extract (f ?a ?b ?c) ?d1 ?e1) ?d2 ?e2) ?d3 ?e3) ?d4 ?e4) ?d5 ?e5) ?d6 ?e6) ?d7 ?e7)] =>
-      change (cost (extract (extract (extract (extract (extract (extract (extract (f a b c) d1 e1) d2 e2) d3 e3) d4 e4) d5 e5) d6 e6) d7 e7)) with 0%nat
-  end.
-
-Ltac gen_scan := repeat match goal with |- context [@cost ?T ?X] =>
-  lazymatch X with extract (extract (extract (extract (extract (extract (extract (extract (scan_cost stepsCM ?x ?xC) ?n ?nC) ?k ?kC) ?p ?pC) ?mx ?mxC) ?imx ?imxC) ?mn ?mnC) ?imn ?imnC) ?H ?HC =>
-    let Hc := fresh "Hscan" in
-    have Hc := (scan_time x xC n nC k kC p pC mx mxC imx imxC mn mnC imn imnC H HC : (@cost T X <= _)%nat);
-    revert Hc; generalize (@cost T X); intros ? Hc end end.
-
 Theorem purplerain_time : exists c1 c2 : nat, forall colors_str : PrimString.string,
   (cost1 purplerain_cost colors_str <= c1 * size colors_str + c2)%nat.
 Proof.
   exists 60%nat, 40%nat. intros x.
   enough (Hc : (cost1 purplerain_cost x <= size x * 60 + 40)%nat) by lia.
   unfold cost1, purplerain_cost, purplerain_impl_cost. cost_simpl.
-  zero_partial scan_cost.
-  gen_scan.
+  zero_partial_calls scan_cost.
+  cost_bound scan_cost using scan_time as Hscan.
   cost_destruct_witness (scan x (PrimString.length x) 0 (PrimString.length x) (PrimString.length x) 0
      (PrimString.length x) 0 (Zwf_well_founded 0 (gap (PrimString.length x) 0))) as [a aC b bC] eqn:E.
   cost_simpl.
